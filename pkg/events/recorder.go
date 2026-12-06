@@ -1,0 +1,98 @@
+// Package events keeps a bounded, in-memory log of cluster events such as
+// "Scheduled", "Started" or "Unhealthy" – the equivalent of `kubectl get events`.
+package events
+
+import (
+	"fmt"
+	"sort"
+	"sync"
+	"time"
+
+	"github.com/Orestmega/flotilla/pkg/api"
+)
+
+// Recorder stores the most recent events. Repeated identical events are
+// folded into one entry with an increasing count.
+type Recorder struct {
+	mu       sync.Mutex
+	items    []*api.Event
+	capacity int
+	seq      uint64
+	now      func() time.Time
+	source   string
+}
+
+// NewRecorder creates a recorder keeping at most capacity events.
+func NewRecorder(capacity int) *Recorder {
+	if capacity <= 0 {
+		capacity = 1000
+	}
+	return &Recorder{capacity: capacity, now: time.Now, source: "control-plane"}
+}
+
+// Eventf records an event about an object.
+func (r *Recorder) Eventf(kind, name, typ, reason, format string, args ...any) {
+	r.Add(api.Event{
+		InvolvedObject: api.ObjectReference{Kind: kind, Name: name},
+		Type:           typ,
+		Reason:         reason,
+		Message:        fmt.Sprintf(format, args...),
+		Source:         r.source,
+	})
+}
+
+// Add records an event (e.g. one posted by an agent).
+func (r *Recorder) Add(ev api.Event) {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	now := r.now().UTC()
+
+	// Fold into a recent identical event.
+	for i := len(r.items) - 1; i >= 0 && i >= len(r.items)-50; i-- {
+		e := r.items[i]
+		if e.InvolvedObject == ev.InvolvedObject && e.Reason == ev.Reason && e.Message == ev.Message && e.Type == ev.Type {
+			e.Count++
+			e.LastTimestamp = now
+			// move to the end so the list stays ordered by last timestamp
+			r.items = append(append(r.items[:i:i], r.items[i+1:]...), e)
+			return
+		}
+	}
+
+	r.seq++
+	ev.TypeMeta = api.TypeMeta{Kind: api.KindEvent, APIVersion: api.APIVersion}
+	ev.Metadata = api.ObjectMeta{
+		Name:              fmt.Sprintf("%s.%d", ev.InvolvedObject.Name, r.seq),
+		CreationTimestamp: now,
+	}
+	if ev.Type == "" {
+		ev.Type = api.EventNormal
+	}
+	ev.Count = 1
+	ev.FirstTimestamp, ev.LastTimestamp = now, now
+	r.items = append(r.items, &ev)
+	if len(r.items) > r.capacity {
+		r.items = append([]*api.Event(nil), r.items[len(r.items)-r.capacity:]...)
+	}
+}
+
+// List returns events, optionally filtered by object kind and name, oldest first.
+func (r *Recorder) List(kind, name string) []api.Event {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := make([]api.Event, 0, len(r.items))
+	for _, e := range r.items {
+		if kind != "" && e.InvolvedObject.Kind != kind {
+			continue
+		}
+		if name != "" && e.InvolvedObject.Name != name {
+			continue
+		}
+		out = append(out, *e)
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].LastTimestamp.Before(out[j].LastTimestamp) })
+	return out
+}
