@@ -1,0 +1,172 @@
+package agent
+
+import (
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Orestmega/flotilla/pkg/api"
+)
+
+// The test binary doubles as the workload: when FLOTILLA_TEST_HELPER is set
+// it behaves like a small program instead of running tests.
+func TestMain(m *testing.M) {
+	switch mode := os.Getenv("FLOTILLA_TEST_HELPER"); {
+	case mode == "":
+		os.Exit(m.Run())
+	case strings.HasPrefix(mode, "exit:"):
+		code, _ := strconv.Atoi(strings.TrimPrefix(mode, "exit:"))
+		fmt.Println("helper exiting with", code)
+		os.Exit(code)
+	case mode == "http", mode == "http-sick":
+		http.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) {
+			if mode == "http-sick" {
+				w.WriteHeader(http.StatusInternalServerError)
+			}
+		})
+		fmt.Println("helper listening on", os.Getenv("PORT"))
+		_ = http.ListenAndServe("127.0.0.1:"+os.Getenv("PORT"), nil)
+		os.Exit(2)
+	default:
+		os.Exit(99)
+	}
+}
+
+func testWorker(t *testing.T, helper string, policy api.RestartPolicy, mutate func(*api.PodSpec)) (*podWorker, string) {
+	t.Helper()
+	spec := api.PodSpec{
+		Command:       []string{os.Args[0]},
+		Env:           []api.EnvVar{{Name: "FLOTILLA_TEST_HELPER", Value: helper}},
+		RestartPolicy: policy,
+		Ports:         []api.PortSpec{{Name: "http"}},
+	}
+	if mutate != nil {
+		mutate(&spec)
+	}
+	pod := &api.Pod{Metadata: api.ObjectMeta{Name: "test-pod", UID: "uid-1"}, Spec: spec}
+	api.SetDefaults(pod)
+	port, err := newPortAllocator(31000, 31999).allocate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	logPath := filepath.Join(t.TempDir(), "pod.log")
+	w := newPodWorker(pod, workerEnv{
+		nodeName: "n1", hostIP: "127.0.0.1", ports: map[string]int{"http": port}, logPath: logPath,
+		log: slog.New(slog.NewTextHandler(io.Discard, nil)), onChange: func() {}, event: func(_, _, _ string) {},
+	})
+	w.start()
+	t.Cleanup(w.stop)
+	return w, logPath
+}
+
+func waitFor(t *testing.T, timeout time.Duration, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		if cond() {
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatalf("timed out waiting for %s", what)
+}
+
+func TestWorkerNeverPolicyReportsExitCode(t *testing.T) {
+	w, logPath := testWorker(t, "exit:3", api.RestartNever, nil)
+	waitFor(t, 10*time.Second, "pod to fail", func() bool { return w.podStatus().Phase == api.PodFailed })
+	st := w.podStatus()
+	if st.LastExitCode == nil || *st.LastExitCode != 3 || st.RestartCount != 0 {
+		t.Fatalf("unexpected status %+v", st)
+	}
+	logs, _ := os.ReadFile(logPath)
+	if !strings.Contains(string(logs), "helper exiting with 3") || !strings.Contains(string(logs), "[flotilla]") {
+		t.Fatalf("logs not captured: %q", logs)
+	}
+}
+
+func TestWorkerOnFailureSucceeds(t *testing.T) {
+	w, _ := testWorker(t, "exit:0", api.RestartOnFailure, nil)
+	waitFor(t, 10*time.Second, "pod to succeed", func() bool { return w.podStatus().Phase == api.PodSucceeded })
+}
+
+func TestWorkerRestartsCrashingProcess(t *testing.T) {
+	w, _ := testWorker(t, "exit:1", api.RestartAlways, nil)
+	waitFor(t, 10*time.Second, "a restart", func() bool { return w.podStatus().RestartCount >= 1 })
+	if st := w.podStatus(); st.Phase == api.PodFailed {
+		t.Fatalf("Always policy must not end in Failed: %+v", st)
+	}
+}
+
+func TestWorkerReadinessAndStop(t *testing.T) {
+	w, _ := testWorker(t, "http", api.RestartAlways, func(s *api.PodSpec) {
+		s.ReadinessProbe = &api.Probe{HTTPGet: &api.HTTPGetAction{Path: "/healthz", Port: "http"}, PeriodSeconds: 1}
+	})
+	waitFor(t, 15*time.Second, "pod to become ready", func() bool {
+		st := w.podStatus()
+		return st.Phase == api.PodRunning && st.Ready
+	})
+	done := make(chan struct{})
+	go func() { w.stop(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(15 * time.Second):
+		t.Fatal("stop did not terminate the process")
+	}
+}
+
+func TestWorkerLivenessFailureRestarts(t *testing.T) {
+	w, _ := testWorker(t, "http-sick", api.RestartAlways, func(s *api.PodSpec) {
+		s.LivenessProbe = &api.Probe{HTTPGet: &api.HTTPGetAction{Path: "/healthz", Port: "http"}, PeriodSeconds: 1, FailureThreshold: 1}
+	})
+	waitFor(t, 20*time.Second, "liveness restart", func() bool { return w.podStatus().RestartCount >= 1 })
+}
+
+func TestExpandVars(t *testing.T) {
+	vars := map[string]string{"PORT": "8080", "NAME": "web"}
+	cases := map[string]string{
+		"--port=$(PORT)":    "--port=8080",
+		"$(NAME)-$(PORT)":   "web-8080",
+		"$(UNKNOWN)":        "$(UNKNOWN)",
+		"$$(PORT)":          "$(PORT)",
+		"plain":             "plain",
+		"unterminated $(PO": "unterminated $(PO",
+	}
+	for in, want := range cases {
+		if got := expandVars(in, vars); got != want {
+			t.Errorf("expandVars(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestLastLines(t *testing.T) {
+	data := []byte("a\nb\nc\nd\n")
+	cases := map[int]string{0: "", 1: "d\n", 2: "c\nd\n", 10: "a\nb\nc\nd\n"}
+	for n, want := range cases {
+		if got := string(lastLines(data, n)); got != want {
+			t.Errorf("lastLines(%d) = %q, want %q", n, got, want)
+		}
+	}
+}
+
+func TestPortAllocator(t *testing.T) {
+	a := newPortAllocator(32000, 32001)
+	p1, err1 := a.allocate()
+	p2, err2 := a.allocate()
+	if err1 != nil || err2 != nil || p1 == p2 {
+		t.Fatalf("allocate: %d %v, %d %v", p1, err1, p2, err2)
+	}
+	if _, err := a.allocate(); err == nil {
+		t.Fatal("expected exhaustion error")
+	}
+	a.release(p1)
+	if p, err := a.allocate(); err != nil || p != p1 {
+		t.Fatalf("released port not reused: %d %v", p, err)
+	}
+}

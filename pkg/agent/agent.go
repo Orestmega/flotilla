@@ -1,0 +1,485 @@
+// Package agent implements flotilla-agent, the node component (the
+// equivalent of the kubelet). It registers its node, sends heartbeats,
+// runs the pods bound to it as supervised OS processes and reports their
+// status back to the control plane.
+package agent
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"runtime"
+	"sync"
+	"time"
+
+	"github.com/Orestmega/flotilla/internal/version"
+	"github.com/Orestmega/flotilla/pkg/api"
+	"github.com/Orestmega/flotilla/pkg/client"
+)
+
+// Config configures an agent.
+type Config struct {
+	Server            string
+	NodeName          string
+	Labels            map[string]string
+	CPU               api.CPU
+	Memory            api.Memory
+	HostIP            string // address the workloads are reachable on
+	ListenAddr        string // agent API (logs); port 0 picks a free port
+	DataDir           string
+	PortRangeStart    int
+	PortRangeEnd      int
+	HeartbeatInterval time.Duration
+	ResyncInterval    time.Duration
+	// Token returns the cluster token used to authenticate with the
+	// control plane. The agent API requires the same token.
+	Token func() string
+}
+
+func (c *Config) setDefaults() {
+	if c.HostIP == "" {
+		c.HostIP = "127.0.0.1"
+	}
+	if c.ListenAddr == "" {
+		c.ListenAddr = net.JoinHostPort(c.HostIP, "0")
+	}
+	if c.Token == nil {
+		c.Token = func() string { return "" }
+	}
+	if c.DataDir == "" {
+		c.DataDir = filepath.Join(os.TempDir(), "flotilla-agent-"+c.NodeName)
+	}
+	if c.PortRangeStart == 0 {
+		c.PortRangeStart, c.PortRangeEnd = 20000, 29999
+	}
+	if c.HeartbeatInterval == 0 {
+		c.HeartbeatInterval = 3 * time.Second
+	}
+	if c.ResyncInterval == 0 {
+		c.ResyncInterval = 5 * time.Second
+	}
+	if c.CPU == 0 {
+		c.CPU = api.CPU(runtime.NumCPU() * 1000)
+	}
+	if c.Memory == 0 {
+		c.Memory = 4 << 30
+	}
+}
+
+// Agent runs pods on one node.
+type Agent struct {
+	cfg    Config
+	client *client.Client
+	log    *slog.Logger
+	ports  *portAllocator
+	logDir string
+	addr   string // actual agent API address
+
+	mu       sync.Mutex
+	workers  map[string]*podWorker // by pod UID
+	reported map[string]api.PodStatus
+
+	syncKick   chan struct{}
+	statusKick chan struct{}
+	wg         sync.WaitGroup
+}
+
+// New creates an agent.
+func New(cfg Config, log *slog.Logger) (*Agent, error) {
+	if cfg.NodeName == "" {
+		return nil, errors.New("node name is required")
+	}
+	if cfg.Server == "" {
+		return nil, errors.New("server address is required")
+	}
+	cfg.setDefaults()
+	logDir := filepath.Join(cfg.DataDir, "logs")
+	if err := os.MkdirAll(logDir, 0o755); err != nil {
+		return nil, fmt.Errorf("create log dir: %w", err)
+	}
+	return &Agent{
+		cfg:        cfg,
+		client:     client.New(cfg.Server).WithToken(cfg.Token),
+		log:        log,
+		ports:      newPortAllocator(cfg.PortRangeStart, cfg.PortRangeEnd),
+		logDir:     logDir,
+		workers:    map[string]*podWorker{},
+		reported:   map[string]api.PodStatus{},
+		syncKick:   make(chan struct{}, 1),
+		statusKick: make(chan struct{}, 1),
+	}, nil
+}
+
+// Run runs the agent until ctx is cancelled, then stops all pods.
+func (a *Agent) Run(ctx context.Context) error {
+	ln, err := net.Listen("tcp", a.cfg.ListenAddr)
+	if err != nil {
+		return fmt.Errorf("listen on %s: %w", a.cfg.ListenAddr, err)
+	}
+	a.addr = ln.Addr().String()
+	srv := &http.Server{Handler: a.httpHandler(), ReadHeaderTimeout: 10 * time.Second}
+	go func() { _ = srv.Serve(ln) }()
+	defer srv.Close()
+
+	a.log.Info("agent starting", "node", a.cfg.NodeName, "server", a.cfg.Server, "api", a.addr,
+		"cpu", a.cfg.CPU.String(), "memory", a.cfg.Memory.String())
+
+	if err := a.register(ctx); err != nil {
+		return err
+	}
+
+	loops := []func(context.Context){a.heartbeatLoop, a.statusLoop, a.watchLoop}
+	for _, loop := range loops {
+		a.wg.Add(1)
+		go func() {
+			defer a.wg.Done()
+			loop(ctx)
+		}()
+	}
+
+	ticker := time.NewTicker(a.cfg.ResyncInterval)
+	defer ticker.Stop()
+	a.sync(ctx)
+	for {
+		select {
+		case <-ctx.Done():
+			a.shutdown()
+			a.wg.Wait()
+			return nil
+		case <-ticker.C:
+			a.sync(ctx)
+		case <-a.syncKick:
+			a.sync(ctx)
+		}
+	}
+}
+
+func kick(ch chan struct{}) {
+	select {
+	case ch <- struct{}{}:
+	default:
+	}
+}
+
+// ---------------------------------------------------------------- node registration
+
+func (a *Agent) nodeStatus() api.NodeStatus {
+	return api.NodeStatus{
+		State:        api.NodeReady,
+		Address:      a.addr,
+		HostIP:       a.cfg.HostIP,
+		Capacity:     api.ResourceList{CPU: a.cfg.CPU, Memory: a.cfg.Memory},
+		AgentVersion: version.Version,
+		OS:           runtime.GOOS,
+		Arch:         runtime.GOARCH,
+	}
+}
+
+func (a *Agent) register(ctx context.Context) error {
+	backoff := time.Second
+	for {
+		err := a.tryRegister(ctx)
+		if err == nil {
+			a.log.Info("node registered", "node", a.cfg.NodeName)
+			return nil
+		}
+		a.log.Warn("register node failed, retrying", "err", err, "in", backoff)
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(backoff):
+		}
+		backoff = min(backoff*2, 15*time.Second)
+	}
+}
+
+func (a *Agent) tryRegister(ctx context.Context) error {
+	node := &api.Node{
+		Metadata: api.ObjectMeta{Name: a.cfg.NodeName, Labels: a.cfg.Labels},
+		Status:   a.nodeStatus(),
+	}
+	err := a.client.Create(ctx, "nodes", node, nil)
+	if err == nil {
+		return a.heartbeat(ctx)
+	}
+	if !client.IsConflict(err) {
+		return err
+	}
+	// The node already exists (agent restart): refresh labels and status.
+	var cur api.Node
+	if err := a.client.Get(ctx, "nodes", a.cfg.NodeName, &cur); err != nil {
+		return err
+	}
+	if !api.JSONEqual(cur.Metadata.Labels, a.cfg.Labels) && a.cfg.Labels != nil {
+		cur.Metadata.Labels = a.cfg.Labels
+		if err := a.client.Update(ctx, "nodes", a.cfg.NodeName, &cur, nil); err != nil {
+			return err
+		}
+	}
+	return a.heartbeat(ctx)
+}
+
+func (a *Agent) heartbeat(ctx context.Context) error {
+	node := &api.Node{Metadata: api.ObjectMeta{Name: a.cfg.NodeName}, Status: a.nodeStatus()}
+	return a.client.UpdateStatus(ctx, "nodes", a.cfg.NodeName, node, nil)
+}
+
+func (a *Agent) heartbeatLoop(ctx context.Context) {
+	ticker := time.NewTicker(a.cfg.HeartbeatInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			err := a.heartbeat(ctx)
+			if client.IsNotFound(err) {
+				a.log.Warn("node object was deleted, registering again")
+				err = a.tryRegister(ctx)
+			}
+			if err != nil && ctx.Err() == nil {
+				a.log.Warn("heartbeat failed", "err", err)
+			}
+		}
+	}
+}
+
+// watchLoop wakes up the sync loop whenever a pod changes.
+func (a *Agent) watchLoop(ctx context.Context) {
+	for ctx.Err() == nil {
+		events, err := a.client.Watch(ctx, api.KindPod)
+		if err != nil {
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(2 * time.Second):
+				continue
+			}
+		}
+		kick(a.syncKick) // we may have missed changes while disconnected
+		for range events {
+			kick(a.syncKick)
+		}
+	}
+}
+
+// ---------------------------------------------------------------- pod sync
+
+// sync reconciles the processes running locally with the pods bound to this node.
+func (a *Agent) sync(ctx context.Context) {
+	var list api.List[*api.Pod]
+	if err := a.client.List(ctx, "pods", client.ListOptions{NodeName: a.cfg.NodeName}, &list); err != nil {
+		if ctx.Err() == nil {
+			a.log.Warn("list pods failed", "err", err)
+		}
+		return
+	}
+
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	seen := map[string]bool{}
+	for _, pod := range list.Items {
+		uid := pod.Metadata.UID
+		seen[uid] = true
+		w := a.workers[uid]
+		switch {
+		case pod.IsTerminating():
+			if w == nil {
+				a.finalize(pod.Metadata.Name, uid)
+			} else if !w.stopping {
+				a.stopWorker(w, true)
+			}
+		case w == nil && !pod.IsTerminal():
+			if err := a.startWorker(pod); err != nil {
+				a.log.Error("start pod failed", "pod", pod.Metadata.Name, "err", err)
+				a.event(pod.Metadata.Name, api.EventWarning, "FailedStart", err.Error())
+			}
+		}
+	}
+	for uid, w := range a.workers {
+		if !seen[uid] && !w.stopping {
+			// The pod object is gone (e.g. force-deleted): stop the process.
+			a.stopWorker(w, false)
+		}
+	}
+}
+
+func (a *Agent) startWorker(pod *api.Pod) error {
+	ports, err := a.allocatePorts(pod)
+	if err != nil {
+		return err
+	}
+	w := newPodWorker(pod, workerEnv{
+		nodeName: a.cfg.NodeName,
+		hostIP:   a.cfg.HostIP,
+		ports:    ports,
+		logPath:  filepath.Join(a.logDir, pod.Metadata.Name+".log"),
+		log:      a.log.With("pod", pod.Metadata.Name),
+		onChange: func() { kick(a.statusKick) },
+		event: func(typ, reason, msg string) {
+			a.event(pod.Metadata.Name, typ, reason, msg)
+		},
+	})
+	a.workers[pod.Metadata.UID] = w
+	w.start()
+	a.log.Info("starting pod", "pod", pod.Metadata.Name, "ports", ports)
+	return nil
+}
+
+func (a *Agent) allocatePorts(pod *api.Pod) (map[string]int, error) {
+	ports := map[string]int{}
+	for _, p := range pod.Spec.Ports {
+		var port int
+		var err error
+		if p.HostPort > 0 {
+			if !a.ports.reserve(p.HostPort) {
+				err = fmt.Errorf("host port %d is already in use", p.HostPort)
+			}
+			port = p.HostPort
+		} else {
+			port, err = a.ports.allocate()
+		}
+		if err != nil {
+			for _, used := range ports {
+				a.ports.release(used)
+			}
+			return nil, err
+		}
+		ports[p.Name] = port
+	}
+	return ports, nil
+}
+
+// stopWorker stops a pod's process in the background. If finalize is set,
+// the pod object is deleted from the API once the process has exited.
+// Must be called with a.mu held.
+func (a *Agent) stopWorker(w *podWorker, finalize bool) {
+	w.stopping = true
+	a.wg.Add(1)
+	go func() {
+		defer a.wg.Done()
+		w.stop()
+		a.mu.Lock()
+		delete(a.workers, w.pod.Metadata.UID)
+		delete(a.reported, w.pod.Metadata.UID)
+		a.mu.Unlock()
+		for _, p := range w.env.ports {
+			a.ports.release(p)
+		}
+		a.log.Info("pod stopped", "pod", w.pod.Metadata.Name)
+		if finalize {
+			a.finalize(w.pod.Metadata.Name, w.pod.Metadata.UID)
+		}
+	}()
+}
+
+// finalize removes a terminated pod from the API.
+func (a *Agent) finalize(name, uid string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	// Guard against deleting a new pod that reuses the name.
+	var cur api.Pod
+	if err := a.client.Get(ctx, "pods", name, &cur); err != nil || cur.Metadata.UID != uid {
+		return
+	}
+	if err := a.client.Delete(ctx, "pods", name, true); err != nil && !client.IsNotFound(err) {
+		a.log.Warn("finalize pod failed", "pod", name, "err", err)
+	}
+}
+
+func (a *Agent) shutdown() {
+	a.log.Info("stopping all pods")
+	a.mu.Lock()
+	var ws []*podWorker
+	for _, w := range a.workers {
+		ws = append(ws, w)
+	}
+	a.mu.Unlock()
+	var wg sync.WaitGroup
+	for _, w := range ws {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			w.stop()
+		}()
+	}
+	wg.Wait()
+}
+
+// ---------------------------------------------------------------- status reporting
+
+func (a *Agent) statusLoop(ctx context.Context) {
+	ticker := time.NewTicker(a.cfg.ResyncInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-a.statusKick:
+			// small delay to batch bursts of changes
+			select {
+			case <-time.After(100 * time.Millisecond):
+			case <-ctx.Done():
+				return
+			}
+		case <-ticker.C:
+		}
+		a.reportStatuses(ctx)
+	}
+}
+
+func (a *Agent) reportStatuses(ctx context.Context) {
+	type item struct {
+		w  *podWorker
+		st api.PodStatus
+	}
+	var todo []item
+	a.mu.Lock()
+	for uid, w := range a.workers {
+		if w.stopping {
+			continue
+		}
+		st := w.podStatus()
+		if prev, ok := a.reported[uid]; ok && api.JSONEqual(prev, st) {
+			continue
+		}
+		todo = append(todo, item{w, st})
+	}
+	a.mu.Unlock()
+
+	for _, it := range todo {
+		pod := &api.Pod{Metadata: api.ObjectMeta{Name: it.w.pod.Metadata.Name, UID: it.w.pod.Metadata.UID}, Status: it.st}
+		err := a.client.UpdateStatus(ctx, "pods", pod.Metadata.Name, pod, nil)
+		switch {
+		case err == nil:
+			a.mu.Lock()
+			a.reported[it.w.pod.Metadata.UID] = it.st
+			a.mu.Unlock()
+		case client.IsNotFound(err), client.IsConflict(err):
+			kick(a.syncKick) // the pod is gone or was replaced
+		default:
+			if ctx.Err() == nil {
+				a.log.Warn("report pod status failed", "pod", pod.Metadata.Name, "err", err)
+			}
+		}
+	}
+}
+
+func (a *Agent) event(pod, typ, reason, msg string) {
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = a.client.RecordEvent(ctx, api.Event{
+			InvolvedObject: api.ObjectReference{Kind: api.KindPod, Name: pod},
+			Type:           typ,
+			Reason:         reason,
+			Message:        msg,
+			Source:         "agent/" + a.cfg.NodeName,
+		})
+	}()
+}
