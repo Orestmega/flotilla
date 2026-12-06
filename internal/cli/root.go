@@ -1,0 +1,178 @@
+// Package cli implements the flotilla command: running the control plane
+// and nodes, and controlling a cluster from the command line.
+package cli
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/spf13/cobra"
+
+	"github.com/Orestmega/flotilla/internal/version"
+	"github.com/Orestmega/flotilla/pkg/api"
+	"github.com/Orestmega/flotilla/pkg/auth"
+	"github.com/Orestmega/flotilla/pkg/client"
+	"github.com/Orestmega/flotilla/pkg/server"
+)
+
+type rootOptions struct {
+	server string
+	token  string
+}
+
+// client returns an API client. Without --token it reuses the token of a
+// flotilla running on this machine, so local commands just work.
+func (o *rootOptions) client() *client.Client {
+	tok := o.token
+	if tok == "" && isLocalURL(o.server) {
+		tok, _ = auth.TokenFile(localDataDir())
+	}
+	return client.New(o.server).WithStaticToken(tok)
+}
+
+// localDataDir is the data directory of a flotilla running on this computer
+// (FLOTILLA_DATA_DIR or the per-user default).
+func localDataDir() string {
+	if dir := os.Getenv("FLOTILLA_DATA_DIR"); dir != "" {
+		return dir
+	}
+	return server.DefaultDataDir()
+}
+
+func isLocalURL(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return false
+	}
+	host := u.Hostname()
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+// NewRootCommand builds the flotilla command tree.
+func NewRootCommand() *cobra.Command {
+	opts := &rootOptions{}
+	cmd := &cobra.Command{
+		Use:   "flotilla",
+		Short: "flotilla runs and looks after your apps",
+		Long: `flotilla runs your programs, keeps them healthy and spreads them across computers.
+
+Run "flotilla" without arguments (or double-click it) to start everything on
+this computer and open the dashboard in your browser.`,
+		SilenceUsage:  true,
+		SilenceErrors: true,
+		Args:          cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			return runUp(cmd, defaultUpOptions())
+		},
+	}
+	def := os.Getenv("FLOTILLA_SERVER")
+	if def == "" {
+		def = "http://127.0.0.1:7070"
+	}
+	cmd.PersistentFlags().StringVarP(&opts.server, "server", "s", def, "flotilla API server URL (env FLOTILLA_SERVER)")
+	cmd.PersistentFlags().StringVar(&opts.token, "token", os.Getenv("FLOTILLA_TOKEN"), "cluster token (env FLOTILLA_TOKEN; found automatically on this computer)")
+
+	cmd.AddGroup(
+		&cobra.Group{ID: "run", Title: "Running flotilla:"},
+		&cobra.Group{ID: "apps", Title: "Managing apps:"},
+		&cobra.Group{ID: "cluster", Title: "Cluster and computers:"},
+	)
+	add := func(group string, cmds ...*cobra.Command) {
+		for _, c := range cmds {
+			c.GroupID = group
+			cmd.AddCommand(c)
+		}
+	}
+	add("run", newUpCommand(), newServerCommand(), newAgentCommand(), newResetPasswordCommand(), newDemoAppCommand())
+	add("apps",
+		newApplyCommand(opts), newGetCommand(opts), newDescribeCommand(opts), newDeleteCommand(opts),
+		newLogsCommand(opts), newScaleCommand(opts), newRolloutCommand(opts),
+	)
+	add("cluster", newEventsCommand(opts), newCordonCommand(opts, true), newCordonCommand(opts, false), newDrainCommand(opts))
+	cmd.AddCommand(&cobra.Command{
+		Use:   "version",
+		Short: "Print client and server versions",
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			fmt.Fprintf(cmd.OutOrStdout(), "Client: %s (%s)\n", version.Version, version.Commit)
+			var v map[string]string
+			if err := opts.client().Do(cmd.Context(), "GET", "/version", nil, &v); err != nil {
+				fmt.Fprintf(cmd.OutOrStdout(), "Server: unreachable (%v)\n", err)
+				return nil
+			}
+			fmt.Fprintf(cmd.OutOrStdout(), "Server: %s (%s)\n", v["version"], v["commit"])
+			return nil
+		},
+	})
+	return cmd
+}
+
+// Execute runs flotilla.
+func Execute() {
+	cmd := NewRootCommand()
+	if err := cmd.ExecuteContext(context.Background()); err != nil {
+		fmt.Fprintln(os.Stderr, "error:", err)
+		var ae *client.APIError
+		if errors.As(err, &ae) && ae.Code == http.StatusUnauthorized {
+			fmt.Fprintln(os.Stderr, "hint: run this on the computer where flotilla runs, or pass --token (shown in the dashboard under Settings)")
+		}
+		pauseIfDoubleClicked()
+		os.Exit(1)
+	}
+}
+
+// parseTarget accepts "kind/name", "kind name" or (with a default kind) "name".
+func parseTarget(args []string, defaultKind string) (api.ResourceInfo, string, error) {
+	var res, name string
+	switch {
+	case len(args) == 1 && strings.Contains(args[0], "/"):
+		parts := strings.SplitN(args[0], "/", 2)
+		res, name = parts[0], parts[1]
+	case len(args) == 2:
+		res, name = args[0], args[1]
+	case len(args) == 1 && defaultKind != "":
+		res, name = defaultKind, args[0]
+	default:
+		return api.ResourceInfo{}, "", fmt.Errorf("expected RESOURCE/NAME or RESOURCE NAME")
+	}
+	ri, ok := api.LookupResource(res)
+	if !ok {
+		return api.ResourceInfo{}, "", fmt.Errorf("unknown resource type %q", res)
+	}
+	return ri, name, nil
+}
+
+func humanAge(t time.Time) string {
+	if t.IsZero() {
+		return "<unknown>"
+	}
+	return humanDuration(time.Since(t))
+}
+
+func humanDuration(d time.Duration) string {
+	if d < 0 {
+		d = 0
+	}
+	switch {
+	case d < 2*time.Minute:
+		return fmt.Sprintf("%ds", int(d.Seconds()))
+	case d < 10*time.Minute:
+		return fmt.Sprintf("%dm%ds", int(d.Minutes()), int(d.Seconds())%60)
+	case d < 3*time.Hour:
+		return fmt.Sprintf("%dm", int(d.Minutes()))
+	case d < 48*time.Hour:
+		return fmt.Sprintf("%dh", int(d.Hours()))
+	default:
+		return fmt.Sprintf("%dd", int(d.Hours()/24))
+	}
+}
