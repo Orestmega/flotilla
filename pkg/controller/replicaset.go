@@ -2,7 +2,6 @@ package controller
 
 import (
 	"context"
-	"errors"
 	"log/slog"
 	"sort"
 	"time"
@@ -114,27 +113,7 @@ func (c *ReplicaSetController) reconcile(rs *api.ReplicaSet, pods []*api.Pod) er
 }
 
 func (c *ReplicaSetController) createPod(rs *api.ReplicaSet) (*api.Pod, error) {
-	tmpl := api.DeepCopy(&rs.Spec.Template)
-	for attempt := 0; ; attempt++ {
-		pod := &api.Pod{
-			Metadata: api.ObjectMeta{
-				Name:            rs.Metadata.Name + "-" + randomSuffix(5),
-				Labels:          tmpl.Metadata.Labels,
-				Annotations:     tmpl.Metadata.Annotations,
-				OwnerReferences: []api.OwnerReference{{Kind: api.KindReplicaSet, Name: rs.Metadata.Name, UID: rs.Metadata.UID}},
-			},
-			Spec:   tmpl.Spec,
-			Status: api.PodStatus{Phase: api.PodPending},
-		}
-		api.SetDefaults(pod)
-		err := c.Store.Create(pod)
-		if err == nil {
-			return pod, nil
-		}
-		if !errors.Is(err, store.ErrAlreadyExists) || attempt > 3 {
-			return nil, err
-		}
-	}
+	return createOwnedPod(c.Store, &rs.Spec.Template, rs.Metadata, api.KindReplicaSet, nil, "")
 }
 
 // deletionLess orders pods so that the ones that are cheapest to lose come

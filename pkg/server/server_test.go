@@ -19,6 +19,7 @@ func TestControlPlaneWithAuth(t *testing.T) {
 		Listen:       "127.0.0.1:0",
 		DataDir:      t.TempDir(),
 		DisableProxy: true,
+		IngressAddr:  "off",
 		Log:          slog.New(slog.NewTextHandler(io.Discard, nil)),
 	})
 	if err != nil {
@@ -90,13 +91,13 @@ func TestControlPlaneWithAuth(t *testing.T) {
 }
 
 func TestSecondInstanceReportsAddressInUse(t *testing.T) {
-	cp, err := New(Config{Listen: "127.0.0.1:0", DataDir: t.TempDir(), DisableProxy: true})
+	cp, err := New(Config{Listen: "127.0.0.1:0", DataDir: t.TempDir(), DisableProxy: true, IngressAddr: "off"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer cp.store.Close()
 	defer cp.ln.Close()
-	_, err = New(Config{Listen: cp.Addr(), DataDir: t.TempDir(), DisableProxy: true})
+	_, err = New(Config{Listen: cp.Addr(), DataDir: t.TempDir(), DisableProxy: true, IngressAddr: "off"})
 	if err == nil || !strings.Contains(err.Error(), ErrAddressInUse.Error()) {
 		t.Fatalf("expected address-in-use error, got %v", err)
 	}

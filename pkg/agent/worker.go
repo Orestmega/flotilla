@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -29,6 +30,7 @@ type workerEnv struct {
 	log      *slog.Logger
 	onChange func()
 	event    func(typ, reason, msg string)
+	prepare  func(ctx context.Context, logw io.Writer, setReason func(reason, msg string)) (*preparation, error)
 }
 
 // podWorker supervises the process of one pod: it starts it, restarts it
@@ -46,6 +48,15 @@ type podWorker struct {
 	stopOnce sync.Once
 	stopCh   chan struct{}
 	done     chan struct{}
+	oomCh    chan string
+}
+
+// signalOOM asks the worker to kill its process for exceeding the memory limit.
+func (w *podWorker) signalOOM(msg string) {
+	select {
+	case w.oomCh <- msg:
+	default:
+	}
 }
 
 func newPodWorker(pod *api.Pod, env workerEnv) *podWorker {
@@ -55,6 +66,7 @@ func newPodWorker(pod *api.Pod, env workerEnv) *podWorker {
 		status: api.PodStatus{Phase: api.PodPending, RestartCount: pod.Status.RestartCount},
 		stopCh: make(chan struct{}),
 		done:   make(chan struct{}),
+		oomCh:  make(chan string, 1),
 	}
 }
 
@@ -149,7 +161,33 @@ func (w *podWorker) runOnce() (exitCode int, reason string, stopped bool) {
 	}
 	defer logf.Close()
 
-	cmd, err := buildCommand(w.pod, w.env)
+	var prep *preparation
+	if w.env.prepare != nil {
+		ctx, cancel := context.WithCancel(context.Background())
+		go func() {
+			select {
+			case <-w.stopCh:
+				cancel()
+			case <-ctx.Done():
+			}
+		}()
+		prep, err = w.env.prepare(ctx, logf, func(reason, msg string) {
+			w.update(func(st *api.PodStatus) { st.Reason, st.Message = reason, msg })
+		})
+		cancel()
+		if err != nil {
+			select {
+			case <-w.stopCh:
+				return 0, "Stopped", true
+			default:
+			}
+			fmt.Fprintf(logf, "[flotilla] cannot prepare the process: %v\n", err)
+			w.env.event(api.EventWarning, "FailedStart", err.Error())
+			return -1, "StartError", false
+		}
+	}
+
+	cmd, err := buildCommand(w.pod, w.env, prep)
 	if err == nil {
 		cmd.Stdout, cmd.Stderr = logf, logf
 		fmt.Fprintf(logf, "[flotilla] %s starting: %s\n", time.Now().Format(time.RFC3339), strings.Join(cmd.Args, " "))
@@ -184,9 +222,19 @@ func (w *podWorker) runOnce() (exitCode int, reason string, stopped bool) {
 	unhealthy := make(chan string, 1)
 	w.startProbes(probeCtx, unhealthy)
 
+	select { // drop a stale OOM signal from the previous run
+	case <-w.oomCh:
+	default:
+	}
 	reason = "Exited"
 	select {
 	case <-exited:
+	case msg := <-w.oomCh:
+		reason = "OOMKilled"
+		fmt.Fprintf(logf, "[flotilla] %s, killing process\n", msg)
+		w.env.event(api.EventWarning, "OOMKilled", "Out of memory: "+msg+"; restarting")
+		terminate(cmd.Process, w.gracePeriod(), exited)
+		<-exited
 	case msg := <-unhealthy:
 		reason = "LivenessProbeFailed"
 		fmt.Fprintf(logf, "[flotilla] liveness probe failed (%s), killing process\n", msg)
@@ -222,7 +270,7 @@ func exitCodeOf(err error) int {
 }
 
 // buildCommand prepares the exec.Cmd for a pod, including its environment.
-func buildCommand(pod *api.Pod, env workerEnv) (*exec.Cmd, error) {
+func buildCommand(pod *api.Pod, env workerEnv, prep *preparation) (*exec.Cmd, error) {
 	vars := map[string]string{
 		"FLOTILLA_POD_NAME":  pod.Metadata.Name,
 		"FLOTILLA_POD_UID":   pod.Metadata.UID,
@@ -239,8 +287,17 @@ func buildCommand(pod *api.Pod, env workerEnv) (*exec.Cmd, error) {
 			vars["PORT"] = port
 		}
 	}
+	workDir := pod.Spec.WorkingDir
+	if prep != nil {
+		for k, v := range prep.env {
+			vars[k] = v
+		}
+		workDir = prep.workDir
+	}
 	for _, e := range pod.Spec.Env {
-		vars[e.Name] = expandVars(e.Value, vars)
+		if e.ValueFrom == nil {
+			vars[e.Name] = expandVars(e.Value, vars)
+		}
 	}
 
 	argv := append(append([]string{}, pod.Spec.Command...), pod.Spec.Args...)
@@ -251,7 +308,7 @@ func buildCommand(pod *api.Pod, env workerEnv) (*exec.Cmd, error) {
 	if cmd.Err != nil {
 		return nil, cmd.Err
 	}
-	cmd.Dir = pod.Spec.WorkingDir
+	cmd.Dir = workDir
 	cmd.Env = os.Environ()
 	for k, v := range vars {
 		cmd.Env = append(cmd.Env, k+"="+v)

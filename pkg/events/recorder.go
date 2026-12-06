@@ -20,6 +20,15 @@ type Recorder struct {
 	seq      uint64
 	now      func() time.Time
 	source   string
+	hooks    []func(api.Event)
+}
+
+// OnEvent registers a function called (in the recorder's goroutine, so it
+// must not block) for every recorded or repeated event.
+func (r *Recorder) OnEvent(fn func(api.Event)) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.hooks = append(r.hooks, fn)
 }
 
 // NewRecorder creates a recorder keeping at most capacity events.
@@ -47,7 +56,14 @@ func (r *Recorder) Add(ev api.Event) {
 		return
 	}
 	r.mu.Lock()
-	defer r.mu.Unlock()
+	var fired api.Event
+	defer func() {
+		hooks := r.hooks
+		r.mu.Unlock()
+		for _, h := range hooks {
+			h(fired)
+		}
+	}()
 	now := r.now().UTC()
 
 	// Fold into a recent identical event.
@@ -58,6 +74,7 @@ func (r *Recorder) Add(ev api.Event) {
 			e.LastTimestamp = now
 			// move to the end so the list stays ordered by last timestamp
 			r.items = append(append(r.items[:i:i], r.items[i+1:]...), e)
+			fired = *e
 			return
 		}
 	}
@@ -74,6 +91,7 @@ func (r *Recorder) Add(ev api.Event) {
 	ev.Count = 1
 	ev.FirstTimestamp, ev.LastTimestamp = now, now
 	r.items = append(r.items, &ev)
+	fired = ev
 	if len(r.items) > r.capacity {
 		r.items = append([]*api.Event(nil), r.items[len(r.items)-r.capacity:]...)
 	}

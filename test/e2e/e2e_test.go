@@ -23,8 +23,12 @@ import (
 
 // When FLOTILLA_E2E_APP is set, the test binary acts as the deployed app.
 func TestMain(m *testing.M) {
-	if os.Getenv("FLOTILLA_E2E_APP") == "" {
+	switch os.Getenv("FLOTILLA_E2E_APP") {
+	case "":
 		os.Exit(m.Run())
+	case "exit":
+		fmt.Println("job done")
+		os.Exit(0)
 	}
 	pod, version := os.Getenv("FLOTILLA_POD_NAME"), os.Getenv("VERSION")
 	http.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
@@ -38,6 +42,7 @@ func TestMain(m *testing.M) {
 type cluster struct {
 	client  *client.Client
 	proxyIP string
+	ingress string
 }
 
 // startCluster runs a real control plane (with authentication) and agents
@@ -54,6 +59,7 @@ func startCluster(t *testing.T, ctx context.Context, agents int) *cluster {
 		ProxyBind:          "127.0.0.1",
 		NodeGracePeriod:    15 * time.Second,
 		PodEvictionTimeout: 15 * time.Second,
+		IngressAddr:        "127.0.0.1:0",
 		Log:                log,
 	})
 	if err != nil {
@@ -95,7 +101,7 @@ func startCluster(t *testing.T, ctx context.Context, agents int) *cluster {
 			}
 		}
 	})
-	return &cluster{client: client.New(cp.LocalURL()).WithStaticToken(cp.Token()), proxyIP: "127.0.0.1"}
+	return &cluster{client: client.New(cp.LocalURL()).WithStaticToken(cp.Token()), proxyIP: "127.0.0.1", ingress: cp.IngressAddr()}
 }
 func eventually(t *testing.T, timeout time.Duration, what string, cond func() (bool, string)) {
 	t.Helper()
@@ -271,6 +277,46 @@ func TestClusterEndToEnd(t *testing.T) {
 			}
 		}
 		return true, ""
+	})
+
+	// The ingress gateway routes /app/* to the service, stripping the prefix.
+	ing := &api.Ingress{Metadata: api.ObjectMeta{Name: "web"}, Spec: api.IngressSpec{Rules: []api.IngressRule{
+		{Paths: []api.IngressPath{{Path: "/app", Service: "app", StripPrefix: true}}}}}}
+	if err := cl.Create(ctx, "ingresses", ing, nil); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, 15*time.Second, "ingress route", func() (bool, string) {
+		resp, err := httpc.Get("http://" + c.ingress + "/app/")
+		if err != nil {
+			return false, err.Error()
+		}
+		defer resp.Body.Close()
+		var body map[string]string
+		_ = json.NewDecoder(resp.Body).Decode(&body)
+		return resp.StatusCode == 200 && body["version"] == "v2", fmt.Sprintf("%d %v", resp.StatusCode, body)
+	})
+
+	// Agents report resource usage.
+	eventually(t, 20*time.Second, "metrics", func() (bool, string) {
+		var m struct {
+			Pods map[string]api.Usage `json:"pods"`
+		}
+		if err := cl.Do(ctx, "GET", "/api/v1/metrics", nil, &m); err != nil {
+			return false, err.Error()
+		}
+		return len(m.Pods) >= replicas, fmt.Sprintf("%d pods with metrics", len(m.Pods))
+	})
+
+	// A job runs a process to completion.
+	job := &api.Job{Metadata: api.ObjectMeta{Name: "once"}, Spec: api.JobSpec{Template: api.PodTemplate{Spec: api.PodSpec{
+		Command: []string{os.Args[0]}, Env: []api.EnvVar{{Name: "FLOTILLA_E2E_APP", Value: "exit"}}}}}}
+	if err := cl.Create(ctx, "jobs", job, nil); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, 30*time.Second, "job completion", func() (bool, string) {
+		var j api.Job
+		_ = cl.Get(ctx, "jobs", "once", &j)
+		return j.Status.Phase == api.JobComplete, fmt.Sprintf("%+v", j.Status)
 	})
 
 	// A deleted pod is replaced.
