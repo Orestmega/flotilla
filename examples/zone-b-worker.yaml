@@ -1,0 +1,32 @@
+# Scheduling constraints: run only on nodes labelled zone=b and reserve
+# resources. The dev cluster has a single zone=b node with 2 CPUs, so the
+# replicas that do not fit stay Pending with an explanation from the scheduler:
+#
+#   flotctl apply -f examples/zone-b-worker.yaml
+#   flotctl get pods -o wide -l app=worker
+#   flotctl describe pod <pending-pod>
+apiVersion: flotilla/v1
+kind: Deployment
+metadata:
+  name: worker
+spec:
+  replicas: 3
+  template:
+    metadata:
+      labels:
+        app: worker
+    spec:
+      command: ["./bin/flotilla", "demo-app"]
+      env:
+        - name: VERSION
+          value: worker
+      ports:
+        - name: http
+      nodeSelector:
+        zone: b
+      resources:
+        requests:
+          cpu: "900m"
+          memory: 256Mi
+  strategy:
+    type: Recreate
