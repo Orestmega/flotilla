@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -171,7 +172,14 @@ func (cp *ControlPlane) Handler() http.Handler {
 		NotifyTest:  cp.notifier.Test,
 	})
 	if cp.cfg.DisableAuth {
-		return api
+		// The dashboard asks whether a login is needed: it is not.
+		mux := http.NewServeMux()
+		mux.HandleFunc("GET /api/auth/status", func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"configured":true,"authenticated":true,"setupAllowed":false,"minPasswordLength":8}`)
+		})
+		mux.Handle("/", api)
+		return securityHeaders(mux)
 	}
 	h := auth.NewHTTP(cp.auth)
 	mux := http.NewServeMux()

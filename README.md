@@ -34,21 +34,39 @@ Building from source is a single command (requires Go 1.25+):
 go build -o bin/ ./cmd/flotilla && ./bin/flotilla
 ```
 
-## What you can do in the dashboard
+## What you can do
 
 | | |
 |---|---|
-| **Add apps with a form** | Command, working folder, number of instances, environment variables, health check, public port. A YAML editor is there for power users |
-| **Zero-downtime updates** | Every change creates a new version that is rolled out instance by instance; progress is shown live |
-| **One-click rollback** | Version history with change notes, and a *Roll back* button for each version |
-| **Self-healing** | Crashed processes restart with back-off; instances that fail their health check are restarted and get no traffic |
-| **Load balancing** | Each published app gets a stable port; connections are spread across healthy instances |
-| **Live logs and events** | Stream the output of any instance; see a readable event log ("Keeps crashing", "No room", …) |
-| **Detail pages** | Every app, instance, service and computer has its own page with status, settings, logs and events |
-| **Several computers** | Optional: other machines join with one command and the scheduler spreads work across them. If one goes offline, its apps move |
+| **One-click templates** | Static website, Python or Node.js app, Telegram bot, website from GitHub, scheduled folder backup, demo app, or any program |
+| **Zero-downtime updates & rollback** | Every change is a new version rolled out instance by instance, with live progress, history and a *Roll back* button |
+| **Self-healing** | Crashed processes restart with back-off; failed health checks restart instances and take them out of traffic; memory limits restart runaway processes |
+| **Live metrics & autoscaling** | CPU and memory charts for the cluster, every app, instance and computer; autoscaling adds and removes instances by load |
+| **Jobs & schedules** | Run scripts once or on a cron schedule (with a human-readable description), with retries, history and logs |
+| **Config & secrets** | Shared settings and secrets (encrypted on disk) as environment variables or files; persistent, temporary and host folders |
+| **Routes** | An HTTP gateway routes `host/path` to apps, so several apps share one address |
+| **Deploy from Git** | Point at a repository: flotilla clones, builds and runs it; *Pull latest* or auto-update rolls out new commits without downtime |
+| **Notifications** | Telegram, Discord, Slack or webhook alerts when an app crashes, a computer goes offline, a job fails or a rollout finishes |
+| **Projects** | Group apps, jobs and settings and switch between them |
+| **Several computers** | Other machines join with one command; work is spread across them; "on every computer" apps; failover when a computer goes offline |
+| **Polished dashboard** | Dark and light themes, command palette (Ctrl+K), Ukrainian and English, live updates, detail pages with logs and events |
 | **Secure by default** | Password-protected dashboard (first-run setup), token-protected API and agents, localhost-only unless you pass `--remote` |
-| **Ukrainian and English UI** | Switch at any time |
 
+### Compared to Kubernetes
+
+| Kubernetes | flotilla |
+|---|---|
+| Deployment, ReplicaSet, Pod | ✓ same model (rolling update, recreate, rollback, history) |
+| DaemonSet, Job, CronJob | ✓ |
+| Service, Ingress | ✓ (L4 proxy per service, HTTP gateway with host/path rules) |
+| ConfigMap, Secret, volumes | ✓ (env, envFrom, file volumes; emptyDir, persistent, hostPath) |
+| HorizontalPodAutoscaler, metrics-server | ✓ (CPU / memory, with downscale stabilization) |
+| Liveness / readiness probes, resource requests & memory limits | ✓ |
+| Namespaces | projects (labels; names stay cluster-wide) |
+| kubectl | `flotilla` CLI (`get`, `apply`, `logs -f`, `rollout`, `top`, `drain`, …) |
+| Dashboard, GitOps, alerting | **built in** (separate add-ons in Kubernetes) |
+| One-click templates, single binary, runs on Windows | **built in** |
+| Containers, multi-tenant RBAC, HA control plane, network policies | not (yet) |
 <p align="center"><img src="docs/app.jpg" width="49%" alt="app page"> <img src="docs/new-app.jpg" width="49%" alt="new app form"></p>
 
 Everything is also scriptable through the `flotilla` CLI and a REST API.
@@ -56,7 +74,7 @@ Everything is also scriptable through the `flotilla` CLI and a REST API.
 ## How it works
 
 flotilla has the same architecture as Kubernetes, scaled down to a size you can
-read in a weekend (~7k lines of Go, plus tests):
+read in a weekend (~10k lines of Go, plus tests):
 
 ```mermaid
 flowchart LR
@@ -64,13 +82,18 @@ flowchart LR
         API[API server<br/>REST + watch + auth]
         Store[(bbolt store)]
         Sched[Scheduler]
-        Ctrl[Controllers<br/>deployment · replicaset<br/>endpoints · node lifecycle · gc]
+        Ctrl[Controllers<br/>deployment · daemonset · job · cronjob<br/>autoscaler · git · endpoints · gc]
+        Metrics[(Metrics)]
+        Gateway[HTTP gateway<br/>host/path routes]
+        Notify[Notifications<br/>Telegram · Discord · webhook]
         Proxy[Service proxy<br/>L4 load balancer]
         UI[Web dashboard]
         API <--> Store
         Sched -- watch / bind --> Store
         Ctrl -- watch / reconcile --> Store
         Proxy -- watch services --> Store
+        Metrics -- autoscaler --> Ctrl
+        Ctrl -- events --> Notify
     end
     Browser -- HTTP + SSE --> UI
     CLI[flotilla CLI] -- HTTP + token --> API
@@ -83,7 +106,9 @@ flowchart LR
     end
     A1 -- heartbeat · status --> API
     A2 -- heartbeat · status --> API
+    A1 -- usage --> Metrics
     Client[visitors] -- :8080 --> Proxy -- round robin --> P1 & P3
+    Client -- host / path --> Gateway --> P1
 ```
 
 **What happens when you click *Create app*:**
@@ -135,6 +160,7 @@ flotilla describe deploy echo
 | `flotilla agent --server URL --token T` | join a computer to a cluster |
 | `flotilla reset-password` | forget the dashboard password |
 | `get`, `describe`, `apply`, `delete`, `logs`, `scale`, `rollout`, `events`, `cordon`, `uncordon`, `drain` | kubectl-style cluster management |
+| `top`, `trigger cronjob/NAME`, `pull deploy/NAME` | live usage, run a schedule now, deploy the newest Git commit |
 
 ## Manifest reference
 
@@ -184,6 +210,50 @@ spec:
     - {name: http, port: 8080, targetPort: http}   # proxy port → pod port name
 ```
 
+More kinds use the same structure:
+
+```yaml
+kind: CronJob                         # Job is the same without schedule/jobTemplate
+metadata: {name: backup}
+spec:
+  schedule: "0 3 * * *"               # or @daily, @hourly, "@every 10m"
+  concurrencyPolicy: Forbid           # Allow | Forbid | Replace
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      template:
+        spec:
+          command: ["python", "backup.py"]
+          envFrom: [{secretRef: {name: backup-creds}}]
+          volumes: [{name: archive, persistent: {}}]   # path in 
+---
+kind: Secret                          # encrypted at rest; ConfigMap is the same, unencrypted
+metadata: {name: backup-creds}
+data: {S3_KEY: "…"}
+---
+kind: Autoscaler
+metadata: {name: echo}
+spec: {target: echo, minReplicas: 2, maxReplicas: 10, targetCPUPercent: 70}
+---
+kind: Ingress
+metadata: {name: main}
+spec:
+  rules:
+    - paths: [{path: /, service: web}, {path: /api, service: api, stripPrefix: true}]
+    - host: blog.local
+      paths: [{service: blog}]
+---
+kind: DaemonSet                       # one instance on every (matching) computer
+metadata: {name: monitor}
+spec: {template: {spec: {command: ["node-exporter"]}}}
+---
+kind: NotificationChannel
+metadata: {name: phone}
+spec: {type: telegram, telegramToken: "123:ABC", telegramChatID: "42", events: [crash, nodeDown]}
+```
+
+A pod template can also be built from Git: `source: {git: {url, branch, build: "npm ci", pollIntervalSeconds: 60}}`.
+
 The agent sets these environment variables for every process: `PORT`,
 `FLOTILLA_PORT_<NAME>`, `FLOTILLA_POD_NAME`, `FLOTILLA_NODE_NAME`,
 `FLOTILLA_HOST_IP` and `PYTHONUNBUFFERED=1`.
@@ -205,9 +275,12 @@ All endpoints except `/api/auth/*` require a session cookie (the dashboard) or
 | `GET` | `/api/v1/watch?kind=Pod,Node` | server-sent events stream of changes |
 | `GET` | `/api/v1/events`, `/api/v1/info` | event log, server info |
 | `POST` | `/api/v1/demo` | deploy the built-in demo app |
+| `GET` / `POST` | `/api/v1/metrics`, `/api/v1/metrics/{pods,nodes,deployments}/{name}` | current usage and 30-minute history (agents post samples) |
+| `POST` | `/api/v1/cronjobs/{name}/run`, `/api/v1/jobs/{name}/rerun`, `/api/v1/deployments/{name}/pull` | run now, run again, deploy newest commit |
+| `POST` | `/api/v1/notificationchannels/{name}/test` | send a test notification |
 | | `/api/auth/status \| setup \| login \| logout \| password \| token` | authentication |
 
-`{resource}` is one of `nodes`, `pods`, `replicasets`, `deployments` or `services`.
+`{resource}` is one of `nodes`, `pods`, `replicasets`, `deployments`, `daemonsets`, `services`, `jobs`, `cronjobs`, `autoscalers`, `configmaps`, `secrets`, `ingresses`, `notificationchannels` or `projects`.
 
 ## Project layout
 
@@ -220,8 +293,12 @@ pkg/
   apiserver/         REST API, watch (SSE), apply, log proxy, deployment actions
   server/            assembles the control plane
   scheduler/         filter & score scheduler
-  controller/        deployment, replicaset, endpoints, node lifecycle, gc
-  agent/             registration, heartbeats, pod sync, process supervisor, probes, logs
+  controller/        deployment, replicaset, daemonset, job, cronjob, autoscaler, git, endpoints, node lifecycle, gc
+  metrics/           in-memory usage time series
+  ingress/           HTTP gateway (host/path routing)
+  notify/            Telegram / Discord / Slack / webhook alerts
+  secretbox/         AES-GCM encryption of secrets at rest
+  agent/             registration, heartbeats, pod sync, supervisor, probes, logs, metrics, config/volumes/git preparation
   proxy/             service load balancer
   client/            typed Go client for the API
   ui/                embedded dashboard (vanilla JS modules, no build step)
@@ -289,6 +366,8 @@ CI runs everything on Linux, macOS and Windows.
 
 - [ ] TLS for the API (currently meant for trusted networks; use `--remote` only on a LAN)
 - [ ] Startup probes for slow-starting apps
+- [ ] CPU limits (only memory limits are enforced today)
+- [ ] Real namespaces with per-namespace names and quotas
 - [ ] Container runtime driver (containerd / Docker) behind a runtime interface
 - [ ] Resource limits via cgroups (Linux) / job objects (Windows)
 - [ ] Highly available control plane (Raft-replicated store)

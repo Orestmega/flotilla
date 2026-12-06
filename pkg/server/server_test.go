@@ -2,10 +2,12 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/cookiejar"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -100,5 +102,26 @@ func TestSecondInstanceReportsAddressInUse(t *testing.T) {
 	_, err = New(Config{Listen: cp.Addr(), DataDir: t.TempDir(), DisableProxy: true, IngressAddr: "off"})
 	if err == nil || !strings.Contains(err.Error(), ErrAddressInUse.Error()) {
 		t.Fatalf("expected address-in-use error, got %v", err)
+	}
+}
+
+func TestInsecureModeTellsDashboardNoLoginNeeded(t *testing.T) {
+	cp, err := New(Config{Listen: "127.0.0.1:0", DataDir: t.TempDir(), DisableProxy: true, DisableAuth: true, IngressAddr: "off"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cp.store.Close()
+	defer cp.ln.Close()
+	srv := httptest.NewServer(cp.Handler())
+	defer srv.Close()
+	resp, err := http.Get(srv.URL + "/api/auth/status")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var st struct{ Configured, Authenticated bool }
+	_ = json.NewDecoder(resp.Body).Decode(&st)
+	if resp.StatusCode != 200 || !st.Configured || !st.Authenticated {
+		t.Fatalf("status: %d %+v", resp.StatusCode, st)
 	}
 }
