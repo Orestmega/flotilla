@@ -184,7 +184,7 @@ type PodSpec struct {
 // either literal or taken from a ConfigMap / Secret.
 type EnvVar struct {
 	Name      string        `json:"name"`
-	Value     string        `json:"value,omitempty"`
+	Value     string        `json:"value"`
 	ValueFrom *EnvVarSource `json:"valueFrom,omitempty"`
 }
 
@@ -200,6 +200,21 @@ type PortSpec struct {
 type ResourceRequirements struct {
 	Requests ResourceList `json:"requests,omitempty"`
 	Limits   ResourceList `json:"limits,omitempty"`
+}
+
+// MarshalJSON omits empty limits. Template hashes are computed from the
+// JSON encoding, so adding fields must not change the encoding of existing
+// templates (that would restart every app after an upgrade).
+func (r ResourceRequirements) MarshalJSON() ([]byte, error) {
+	type out struct {
+		Requests ResourceList  `json:"requests"`
+		Limits   *ResourceList `json:"limits,omitempty"`
+	}
+	o := out{Requests: r.Requests}
+	if r.Limits != (ResourceList{}) {
+		o.Limits = &r.Limits
+	}
+	return json.Marshal(o)
 }
 
 // ResourceList is a set of resource amounts.

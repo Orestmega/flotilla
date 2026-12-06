@@ -1,12 +1,13 @@
 // First-run password setup and login.
 import { post } from "../api.js";
 import { h, mount } from "../dom.js";
+import { shipLoader } from "../icons.js";
 import { t, lang, setLang, languages } from "../i18n.js";
 
 export function renderAuth(root, status, done) {
   const setup = !status.configured;
   const error = h("div", { class: "alert bad hidden" });
-  const pw = h("input", { type: "password", autocomplete: setup ? "new-password" : "current-password", required: true, minlength: setup ? status.minPasswordLength : undefined, autofocus: true });
+  const pw = h("input", { type: "password", autocomplete: setup ? "new-password" : "current-password", required: true, autofocus: true });
   const pw2 = setup ? h("input", { type: "password", autocomplete: "new-password", required: true }) : null;
   const submit = h("button", { class: "btn primary block", type: "submit" }, setup ? t("auth.create") : t("auth.login"));
 
@@ -40,13 +41,13 @@ export function renderAuth(root, status, done) {
   const blocked = setup && !status.setupAllowed;
   mount(root, h("div", { class: "auth" },
     h("div", { class: "auth-card" },
-      h("div", { class: "auth-brand" }, h("span", { class: "logo" }, "⛵"), "flotilla"),
+      shipLoader(),
       h("h2", null, setup ? t("auth.welcome") : t("auth.signIn")),
       h("p", { class: "muted" }, setup ? t("auth.setupHint") : t("auth.loginHint")),
       blocked ? h("div", { class: "alert warn" }, t("auth.setupLocalOnly")) : form,
       h("div", { class: "auth-foot" },
-        h("select", { class: "lang", onchange: (e) => { setLang(e.target.value); renderAuth(root, status, done); } },
+        h("select", { class: "compact", onchange: (e) => { setLang(e.target.value); renderAuth(root, status, done); } },
           languages.map(([code, label]) => h("option", { value: code, selected: code === lang() }, label))),
-        !setup ? h("span", { class: "muted small" }, t("auth.forgot")) : null))));
+        !setup ? h("span", { class: "faint small" }, t("auth.forgot")) : null))));
   pw.focus();
 }

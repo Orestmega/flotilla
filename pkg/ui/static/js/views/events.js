@@ -6,7 +6,7 @@ import { pageHeader, eventsTable } from "./common.js";
 
 export function render(root) {
   let query = "", type = "", kind = "";
-  const body = h("div", { class: "card" });
+  const body = h("div");
   mount(root,
     pageHeader(t("nav.events"), t("events.subtitle")),
     h("div", { class: "toolbar" },
@@ -15,7 +15,7 @@ export function render(root) {
         h("option", { value: "" }, t("events.allTypes")), h("option", { value: "Warning" }, t("events.onlyWarnings"))),
       h("select", { onchange: (e) => { kind = e.target.value; draw(); } },
         h("option", { value: "" }, t("events.allObjects")),
-        ["Deployment", "Pod", "Service", "Node", "ReplicaSet"].map((k) => h("option", { value: k }, t("kind." + k, {}, k))))),
+        ["Deployment", "DaemonSet", "Pod", "Job", "CronJob", "Service", "Node", "ReplicaSet"].map((k) => h("option", { value: k }, t("kind." + k, {}, k))))),
     body);
   function draw() {
     const evs = state.events.filter((e) =>

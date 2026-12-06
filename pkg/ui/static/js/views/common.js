@@ -1,12 +1,14 @@
 // Components shared by several pages.
-import { h, mount, pill, age, button, toast, modal, dateTime } from "../dom.js";
+import { h, mount, pill, age, button, toast, modal, dateTime, parseCPU, parseMem, fmtCPU, fmtMem } from "../dom.js";
+import { icon } from "../icons.js";
+import { areaChart } from "../charts.js";
 import { t } from "../i18n.js";
-import { appStatus, podStatus, podApp } from "../state.js";
-import { enc } from "../api.js";
+import { appStatus, dsStatus, podStatus, podOwner, ownerHref } from "../state.js";
+import { get, enc } from "../api.js";
 
 export function pageHeader(title, subtitle, ...actions) {
   return h("div", { class: "page-head" },
-    h("div", null, h("h1", null, title), subtitle ? h("div", { class: "muted" }, subtitle) : null),
+    h("div", null, h("div", { class: "page-title" }, typeof title === "string" ? h("h1", null, title) : title), subtitle ? h("div", { class: "sub" }, subtitle) : null),
     h("div", { class: "row" }, actions));
 }
 
@@ -15,8 +17,8 @@ export function breadcrumb(...items) {
 }
 
 const appCls = { healthy: "ok", updating: "info", degraded: "warn", stopped: "muted" };
-export function appStatusPill(d) {
-  const s = appStatus(d);
+export function appStatusPill(d, kind = "Deployment") {
+  const s = kind === "DaemonSet" ? dsStatus(d) : appStatus(d);
   return pill(t("status.app." + s), appCls[s]);
 }
 
@@ -24,9 +26,9 @@ export function podStatusPill(p) {
   const s = podStatus(p);
   const cls = s === "Running" ? (p.status.ready ? "ok" : "warn")
     : ["CrashLoopBackOff", "Failed", "Unschedulable", "StartError"].includes(s) ? "bad"
-    : s === "Succeeded" ? "info" : "warn";
-  const label = t("status.pod." + s, {}, s);
-  return pill(s === "Running" && !p.status.ready ? t("status.pod.Starting") : label, cls, p.status.message || undefined);
+    : s === "Succeeded" ? "muted" : s === "Preparing" ? "info" : "warn";
+  const label = s === "Running" && !p.status.ready ? t("status.pod.Starting") : t("status.pod." + s, {}, s);
+  return pill(label, cls, p.status.message || undefined);
 }
 
 export function nodeStatusPill(n) {
@@ -35,72 +37,114 @@ export function nodeStatusPill(n) {
   return pill(t("status.node.Ready"), "ok");
 }
 
+export function jobStatusPill(j) {
+  const phase = j.status.phase || "Pending";
+  const cls = { Complete: "ok", Failed: "bad", Running: "info", Pending: "muted" }[phase];
+  return pill(t("status.job." + phase, {}, phase), cls);
+}
+
 export function readyDots(ready, want) {
   return h("span", { class: "progress" }, Array.from({ length: Math.min(want, 12) }, (_, i) => h("span", { class: i < ready ? "on" : "" })));
 }
 
-/** Simple tabs. items: [[key, label, renderFn]] */
+/** Simple tabs. items: [[key, label, renderFn, iconName?]] */
 export function tabs(items, initial) {
   const body = h("div", { class: "tab-body" });
   const bar = h("div", { class: "tabs" });
-  let active = initial || items[0][0];
+  let active = items.some((i) => i[0] === initial) ? initial : items[0][0];
   const show = (key) => {
     active = key;
     for (const b of bar.children) b.classList.toggle("active", b.dataset.key === key);
     const item = items.find((i) => i[0] === key);
-    mount(body, item[2]());
+    mount(body, h("div", { class: "page" }, item[2]()));
   };
-  for (const [key, label] of items) {
-    bar.appendChild(h("button", { class: "tab", "data-key": key, onclick: () => show(key) }, label));
+  for (const [key, label, , ico] of items) {
+    bar.appendChild(h("button", { class: "tab", "data-key": key, onclick: () => show(key) }, ico ? icon(ico, 14) : null, label));
   }
   show(active);
   return { el: h("div", null, bar, body), refresh: () => show(active), active: () => active };
 }
 
-export function eventsTable(events, { showObject = true, compact = false } = {}) {
+export function eventsTable(events, { showObject = true, compact = false, limit = 200 } = {}) {
   if (!events.length) return h("div", { class: "empty small" }, t("events.none"));
+  const list = events.slice(-limit).reverse();
   if (compact) {
-    return h("div", { class: "event-list" }, events.slice().reverse().map((e) => h("div", { class: "event-item" },
-      h("div", { class: "row" },
-        h("b", { class: e.type === "Warning" ? "warn-text" : "" }, e.reason), e.count > 1 ? h("span", { class: "muted" }, `×${e.count}`) : null,
-        h("span", { class: "spacer" }),
-        h("span", { class: "muted small", title: dateTime(e.lastTimestamp) }, age(e.lastTimestamp))),
-      h("div", { class: "small" }, objectLink(e.involvedObject.kind, e.involvedObject.name)),
-      h("div", { class: "muted small wrap" }, e.message))));
+    return h("div", { class: "event-list" }, list.map((e) => h("div", { class: `event-item ${e.type === "Warning" ? "warn" : ""}` },
+      icon(e.type === "Warning" ? "alert" : "dot", 14),
+      h("div", { class: "row" }, h("b", null, e.reason), e.count > 1 ? h("span", { class: "faint small" }, `×${e.count}`) : null, showObject ? h("span", { class: "small" }, objectLink(e.involvedObject.kind, e.involvedObject.name)) : null),
+      h("span", { class: "faint small nowrap", title: dateTime(e.lastTimestamp) }, age(e.lastTimestamp)),
+      h("div", { class: "ev-msg wrap" }, e.message))));
   }
-  return h("table", null,
+  return h("div", { class: "table-wrap" }, h("table", null,
     h("thead", null, h("tr", null, h("th", null, t("events.when")), h("th", null, t("events.type")), h("th", null, t("events.reason")),
       showObject ? h("th", null, t("events.object")) : null, h("th", null, t("events.message")))),
-    h("tbody", null, events.slice().reverse().map((e) => h("tr", null,
+    h("tbody", null, list.map((e) => h("tr", null,
       h("td", { class: "nowrap muted", title: dateTime(e.lastTimestamp) }, age(e.lastTimestamp)),
       h("td", null, e.type === "Warning" ? pill(t("events.warning"), "warn") : pill(t("events.normal"), "muted")),
-      h("td", { class: "nowrap" }, h("b", null, e.reason), e.count > 1 ? h("span", { class: "muted" }, ` ×${e.count}`) : null),
-      showObject ? h("td", { class: "mono nowrap" }, objectLink(e.involvedObject.kind, e.involvedObject.name)) : null,
-      h("td", { class: "wrap message" }, e.message)))));
+      h("td", { class: "nowrap" }, h("b", null, e.reason), e.count > 1 ? h("span", { class: "faint" }, ` ×${e.count}`) : null),
+      showObject ? h("td", { class: "nowrap" }, objectLink(e.involvedObject.kind, e.involvedObject.name)) : null,
+      h("td", { class: "wrap message" }, e.message))))));
 }
+
 export function objectLink(kind, name) {
-  const routes = { Deployment: "apps", Pod: "pods", Service: "services", Node: "nodes" };
+  const routes = { Deployment: "apps", Pod: "pods", Service: "services", Node: "nodes", DaemonSet: "daemonsets", Job: "jobs", CronJob: "cronjobs" };
   const r = routes[kind];
-  const label = `${t("kind." + kind, {}, kind)}: ${name}`;
+  const label = `${t("kind." + kind, {}, kind)} ${name}`;
   return r ? h("a", { href: `#/${r}/${enc(name)}` }, label) : h("span", null, label);
 }
 
-export function podAppLink(p) {
-  const app = podApp(p);
-  return app ? h("a", { href: `#/apps/${enc(app)}` }, app) : h("span", { class: "muted" }, "—");
+export function podOwnerLink(p) {
+  const o = podOwner(p);
+  return o ? h("a", { href: ownerHref(o) }, o.name) : h("span", { class: "faint" }, "—");
+}
+
+export function usageText(u) {
+  if (!u) return h("span", { class: "faint" }, "—");
+  return h("span", { class: "usage" }, `${fmtCPU(parseCPU(u.cpu))} CPU · ${fmtMem(parseMem(u.memory))}`);
+}
+
+/**
+ * metricsCard(title, url): a card with live CPU and memory charts fed from
+ * /api/v1/metrics/{resource}/{name}. Returns {el, stop}.
+ */
+export function metricsCard(title, url, { cpuMax, memMax } = {}) {
+  const body = h("div", { class: "grid-2" });
+  const card = h("div", { class: "card" },
+    h("div", { class: "card-head" }, h("h3", null, icon("activity", 15), title), h("span", { class: "faint small" }, t("metrics.last30"))),
+    body);
+  let timer = null;
+  let alive = true;
+  const load = async () => {
+    try {
+      const points = await get(url);
+      if (!alive) return;
+      const cpu = points.map((p) => [p.t, parseCPU(p.cpu)]);
+      const mem = points.map((p) => [p.t, parseMem(p.memory)]);
+      mount(body,
+        h("div", null, h("div", { class: "chart-legend" }, h("span", { style: { "--c": "var(--accent)" } }, "CPU")),
+          areaChart({ series: [{ label: "CPU", color: "#3b82f6", points: cpu }], format: (v) => fmtCPU(Math.round(v)) + " CPU", max: cpuMax, empty: t("metrics.waiting") })),
+        h("div", null, h("div", { class: "chart-legend" }, h("span", { style: { "--c": "var(--violet)" } }, t("metrics.memory"))),
+          areaChart({ series: [{ label: t("metrics.memory"), color: "#a78bfa", points: mem }], format: (v) => fmtMem(v), max: memMax, empty: t("metrics.waiting") })));
+    } catch (e) {
+      mount(body, h("div", { class: "faint" }, e.message));
+    }
+  };
+  load();
+  timer = setInterval(load, 5000);
+  return { el: card, stop: () => { alive = false; clearInterval(timer); } };
 }
 
 /** A live log viewer that streams a pod's output. Call stop() when done. */
 export function logViewer(podName) {
   const pre = h("pre", { class: "logs" });
-  const status = h("span", { class: "muted small" });
+  const status = h("span", { class: "faint small" });
   let follow = true;
   let controller = null;
   let buffer = "";
 
   const render = () => {
     const atBottom = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 30;
-    pre.textContent = buffer;
+    pre.textContent = buffer || t("logs.empty");
     if (follow && atBottom) pre.scrollTop = pre.scrollHeight;
   };
   async function connect() {
@@ -118,7 +162,7 @@ export function logViewer(podName) {
         render();
         return;
       }
-      status.textContent = t("logs.streaming");
+      status.textContent = "● " + t("logs.streaming");
       const reader = res.body.getReader();
       const dec = new TextDecoder();
       for (;;) {
@@ -160,4 +204,29 @@ export function errorBox(err) {
 
 export function notify(msg) {
   toast(msg);
+}
+
+/** Human description of common cron schedules. */
+export function describeSchedule(s) {
+  s = (s || "").trim();
+  const shortcuts = { "@hourly": "cron.hourly", "@daily": "cron.daily", "@midnight": "cron.daily", "@weekly": "cron.weekly", "@monthly": "cron.monthly", "@yearly": "cron.yearly", "@annually": "cron.yearly" };
+  if (shortcuts[s]) return t(shortcuts[s]);
+  let m = s.match(/^@every\s+(\S+)$/);
+  if (m) return t("cron.every", { d: m[1] });
+  const f = s.split(/\s+/);
+  if (f.length !== 5) return s;
+  const [min, hour, dom, mon, dow] = f;
+  const pad = (n) => String(n).padStart(2, "0");
+  if (min === "*" && hour === "*" && dom === "*" && mon === "*" && dow === "*") return t("cron.everyMinute");
+  if ((m = min.match(/^\*\/(\d+)$/)) && hour === "*" && dom === "*" && mon === "*" && dow === "*") return t("cron.everyNMinutes", { n: m[1] });
+  if (/^\d+$/.test(min) && hour === "*" && dom === "*" && mon === "*" && dow === "*") return t("cron.hourlyAt", { m: pad(min) });
+  if ((m = hour.match(/^\*\/(\d+)$/)) && /^\d+$/.test(min) && dom === "*" && mon === "*" && dow === "*") return t("cron.everyNHours", { n: m[1] });
+  if (/^\d+$/.test(min) && /^\d+$/.test(hour) && dom === "*" && mon === "*") {
+    const time = `${pad(hour)}:${pad(min)}`;
+    if (dow === "*") return t("cron.dailyAt", { time });
+    if (dow === "1-5") return t("cron.weekdaysAt", { time });
+    if (/^\d$/.test(dow)) return t("cron.weeklyAt", { day: t("cron.day" + dow), time });
+  }
+  if (/^\d+$/.test(min) && /^\d+$/.test(hour) && /^\d+$/.test(dom) && mon === "*" && dow === "*") return t("cron.monthlyAt", { day: dom, time: `${pad(hour)}:${pad(min)}` });
+  return s;
 }

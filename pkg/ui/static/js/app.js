@@ -1,14 +1,20 @@
-// Entry point: authentication gate, layout and hash router.
+// Entry point: authentication gate, layout, router, palette.
 import { get, post } from "./api.js";
 import { h, mount, toast } from "./dom.js";
+import { icon, logo, shipLoader } from "./icons.js";
 import { t, lang, setLang, languages } from "./i18n.js";
-import { state, start, stop, subscribe } from "./state.js";
+import { state, start, stop, subscribe, setProject } from "./state.js";
+import { initPalette, showPalette } from "./palette.js";
 import { renderAuth } from "./views/auth.js";
 import * as overview from "./views/overview.js";
 import * as apps from "./views/apps.js";
 import * as appForm from "./views/appform.js";
+import * as templates from "./views/templates.js";
+import * as jobs from "./views/jobs.js";
 import * as pods from "./views/pods.js";
 import * as services from "./views/services.js";
+import * as routesView from "./views/routes.js";
+import * as config from "./views/config.js";
 import * as nodes from "./views/nodes.js";
 import * as eventsView from "./views/events.js";
 import * as settings from "./views/settings.js";
@@ -16,15 +22,31 @@ import * as settings from "./views/settings.js";
 const routes = [
   ["/", overview.render],
   ["/apps", apps.renderList],
-  ["/apps/new", appForm.render],
+  ["/apps/new", templates.render],
+  ["/apps/new/blank", (r) => appForm.render(r, {})],
+  ["/apps/new/:template", templates.renderTemplate],
   ["/apps/:name", apps.renderDetail],
   ["/apps/:name/edit", appForm.render],
+  ["/daemonsets/:name", apps.renderDaemonSet],
+  ["/daemonsets/:name/edit", (r, p) => appForm.render(r, { name: p.name, kind: "DaemonSet" })],
+  ["/jobs", jobs.renderList],
+  ["/jobs/new", (r) => jobs.renderForm(r, { kind: "Job" })],
+  ["/jobs/:name", jobs.renderJob],
+  ["/cronjobs/new", (r) => jobs.renderForm(r, { kind: "CronJob" })],
+  ["/cronjobs/:name", jobs.renderCronJob],
+  ["/cronjobs/:name/edit", (r, p) => jobs.renderForm(r, { kind: "CronJob", name: p.name })],
   ["/pods", pods.renderList],
   ["/pods/:name", pods.renderDetail],
   ["/services", services.renderList],
   ["/services/new", services.renderForm],
   ["/services/:name", services.renderDetail],
   ["/services/:name/edit", services.renderForm],
+  ["/routes", routesView.renderList],
+  ["/routes/new", routesView.renderForm],
+  ["/routes/:name/edit", routesView.renderForm],
+  ["/config", config.renderList],
+  ["/config/new", config.renderForm],
+  ["/config/:kind/:name", config.renderDetail],
   ["/nodes", nodes.renderList],
   ["/nodes/:name", nodes.renderDetail],
   ["/events", eventsView.render],
@@ -32,13 +54,12 @@ const routes = [
 ];
 
 const nav = [
-  ["/", "nav.overview", "◎"],
-  ["/apps", "nav.apps", "▣"],
-  ["/pods", "nav.pods", "◫"],
-  ["/services", "nav.services", "⇄"],
-  ["/nodes", "nav.nodes", "▤"],
-  ["/events", "nav.events", "≡"],
-  ["/settings", "nav.settings", "⚙"],
+  [null, [["/", "nav.overview", "home"]]],
+  ["nav.workloads", [["/apps", "nav.apps", "apps"], ["/jobs", "nav.jobs", "clock"], ["/pods", "nav.pods", "layers"]]],
+  ["nav.network", [["/services", "nav.services", "globe"], ["/routes", "nav.routes", "route"]]],
+  ["nav.configuration", [["/config", "nav.config", "key"]]],
+  ["nav.cluster", [["/nodes", "nav.nodes", "server"], ["/events", "nav.events", "activity"]]],
+  [null, [["/settings", "nav.settings", "settings"]]],
 ];
 
 function match(path) {
@@ -49,11 +70,12 @@ function match(path) {
     const params = {};
     let ok = true;
     for (let i = 0; i < pp.length; i++) {
-      if (pp[i].startsWith(":")) params[pp[i].slice(1)] = decodeURIComponent(parts[i]);
-      else if (pp[i] !== parts[i]) { ok = false; break; }
+      if (pp[i].startsWith(":")) {
+        params[pp[i].slice(1)] = decodeURIComponent(parts[i]);
+        if (parts[i] === "new") ok = false; // "/apps/new" is not an app called "new"
+      } else if (pp[i] !== parts[i]) ok = false;
+      if (!ok) break;
     }
-    // "/apps/new" must not be treated as an app called "new"
-    if (ok && params.name === "new" && pattern.includes(":name")) ok = false;
     if (ok) return { view, params };
   }
   return null;
@@ -63,24 +85,68 @@ const root = document.getElementById("app");
 let current = null;
 let unsubscribe = null;
 
-function currentPath() {
-  const p = location.hash.replace(/^#/, "") || "/";
-  return p.split("?")[0];
+const currentPath = () => (location.hash.replace(/^#/, "") || "/").split("?")[0];
+
+export function setTheme(theme) {
+  document.documentElement.dataset.theme = theme;
+  localStorage.setItem("flotilla.theme", theme);
+}
+const toggleTheme = () => setTheme(document.documentElement.dataset.theme === "light" ? "dark" : "light");
+
+function paletteActions() {
+  return [
+    { label: t("apps.new"), icon: "plus", run: () => { location.hash = "#/apps/new"; } },
+    { label: t("jobs.newCron"), icon: "calendar", run: () => { location.hash = "#/cronjobs/new"; } },
+    { label: t("config.new"), icon: "key", run: () => { location.hash = "#/config/new"; } },
+    { label: t("routes.new"), icon: "route", run: () => { location.hash = "#/routes/new"; } },
+    { label: t("palette.toggleTheme"), icon: "sun", run: toggleTheme },
+    { label: t("palette.switchLang"), icon: "globe", run: () => { setLang(lang() === "uk" ? "en" : "uk"); boot(); } },
+    { label: t("nav.logout"), icon: "logout", run: logout },
+  ];
+}
+
+function projectSwitcher() {
+  const wrap = h("div", { class: "menu-wrap" });
+  const label = () => {
+    const p = state.projects.find((x) => x.metadata.name === state.project);
+    return [h("span", { class: "project-dot", style: { background: p?.spec.color || "var(--faint)" } }), h("span", null, p ? p.metadata.name : t("projects.all"))];
+  };
+  const btn = h("button", { class: "btn small", onclick: (e) => { e.stopPropagation(); toggle(); } }, label(), icon("chevronDown", 14));
+  let menu = null;
+  const close = () => { menu?.remove(); menu = null; document.removeEventListener("click", close); };
+  const toggle = () => {
+    if (menu) return close();
+    const item = (name, color, text) => h("button", { class: `menu-item ${state.project === name ? "active" : ""}`, onclick: () => { setProject(name); close(); mount(btn, label(), icon("chevronDown", 14)); } },
+      h("span", { class: "project-dot", style: { background: color } }), text, state.project === name ? icon("check", 14) : null);
+    menu = h("div", { class: "menu left" },
+      item("", "var(--faint)", t("projects.all")),
+      state.projects.length ? h("div", { class: "menu-sep" }) : null,
+      state.projects.map((p) => item(p.metadata.name, p.spec.color || "var(--accent)", p.metadata.name)),
+      h("div", { class: "menu-sep" }),
+      h("button", { class: "menu-item", onclick: () => { close(); location.hash = "#/settings?projects"; } }, icon("folder", 14), t("projects.manage")));
+    wrap.appendChild(menu);
+    setTimeout(() => document.addEventListener("click", close), 0);
+  };
+  wrap.appendChild(btn);
+  return wrap;
 }
 
 function layout() {
   const content = h("main", { class: "content", id: "content" });
   const sidebar = h("aside", { class: "sidebar" },
-    h("a", { class: "brand", href: "#/" }, h("span", { class: "logo" }, "⛵"), "flotilla"),
+    h("a", { class: "brand", href: "#/" }, logo(22), "flotilla", h("span", { class: "version" }, state.info.version ? "v" + state.info.version.replace(/-dev$/, "") : "")),
     h("nav", { id: "nav" }),
     h("div", { class: "sidebar-foot" },
       h("div", { class: "live", id: "live" }, h("span", { class: "dot" }), h("span", { id: "live-text" })),
-      h("div", { class: "muted small" }, state.info.version ? "v" + state.info.version : "")));
+      h("div", { class: "faint small" }, h("kbd", null, "Ctrl"), " ", h("kbd", null, "K"), " ", t("palette.hint"))));
   const top = h("header", { class: "topbar" },
+    projectSwitcher(),
+    h("button", { class: "search-btn", onclick: () => showPalette(paletteActions) }, icon("search", 15), h("span", null, t("palette.search")), h("kbd", null, "Ctrl K")),
     h("div", { class: "spacer" }),
-    h("select", { class: "lang", "aria-label": t("settings.language"), onchange: (e) => { setLang(e.target.value); boot(); } },
-      languages.map(([code, label]) => h("option", { value: code, selected: code === lang() }, label))),
-    h("button", { class: "btn small", onclick: logout }, t("nav.logout")));
+    h("button", { class: "icon-btn", title: t("palette.toggleTheme"), onclick: toggleTheme }, icon("sun", 17)),
+    h("select", { class: "compact", "aria-label": t("settings.language"), onchange: (e) => { setLang(e.target.value); boot(); } },
+      languages.map(([code, l]) => h("option", { value: code, selected: code === lang() }, l))),
+    h("button", { class: "icon-btn", title: t("nav.logout"), onclick: logout }, icon("logout", 17)));
   mount(root, h("div", { class: "shell" }, sidebar, h("div", { class: "main" }, top, content)));
   renderNav();
 }
@@ -90,18 +156,23 @@ function renderNav() {
   if (!el) return;
   const path = currentPath();
   const counts = {
-    "/apps": state.deployments.length,
+    "/apps": state.deployments.length + state.daemonsets.length,
+    "/jobs": state.cronjobs.length + state.jobs.filter((j) => !["Complete", "Failed"].includes(j.status.phase)).length,
     "/pods": state.pods.length,
     "/services": state.services.length,
+    "/routes": state.ingresses.length,
+    "/config": state.configmaps.length + state.secrets.length,
     "/nodes": state.nodes.length,
   };
-  const problems = state.pods.filter((p) => ["CrashLoopBackOff", "Unschedulable", "Failed"].includes(p.status.reason || p.status.phase)).length
+  const problems = state.pods.filter((p) => ["CrashLoopBackOff", "Unschedulable", "StartError"].includes(p.status.reason)).length
     + state.nodes.filter((n) => n.status.state !== "Ready").length;
-  mount(el, nav.map(([href, key, icon]) => {
-    const active = href === "/" ? path === "/" : path.startsWith(href);
-    const badge = href === "/" && problems ? h("span", { class: "badge bad" }, problems) : counts[href] !== undefined ? h("span", { class: "badge" }, counts[href]) : null;
-    return h("a", { href: "#" + href, class: active ? "active" : "" }, h("span", { class: "icon" }, icon), h("span", null, t(key)), badge);
-  }));
+  mount(el, nav.map(([title, links]) => h("div", { class: "nav-section" },
+    title ? h("div", { class: "nav-title" }, t(title)) : null,
+    links.map(([href, key, ico]) => {
+      const active = href === "/" ? path === "/" : path.startsWith(href) || (href === "/apps" && path.startsWith("/daemonsets")) || (href === "/jobs" && path.startsWith("/cronjobs"));
+      const badge = href === "/" && problems ? h("span", { class: "badge bad" }, problems) : counts[href] ? h("span", { class: "badge" }, counts[href]) : null;
+      return h("a", { href: "#" + href, class: `nav-link ${active ? "active" : ""}` }, icon(ico, 16), h("span", null, t(key)), badge);
+    }))));
   const live = document.getElementById("live");
   if (live) {
     live.classList.toggle("on", state.connected);
@@ -116,11 +187,13 @@ function route() {
   current = null;
   const m = match(currentPath());
   window.scrollTo(0, 0);
+  const page = h("div", { class: "page" });
+  mount(content, page);
   if (!m) {
-    mount(content, h("div", { class: "empty" }, h("h2", null, t("common.notFound")), h("a", { href: "#/" }, t("nav.overview"))));
+    mount(page, h("div", { class: "empty" }, shipLoader(), h("h3", null, t("common.notFound")), h("a", { href: "#/" }, t("nav.overview"))));
     return;
   }
-  current = m.view(content, m.params) || {};
+  current = m.view(page, m.params) || {};
   renderNav();
 }
 
@@ -130,9 +203,16 @@ async function logout() {
   boot();
 }
 
+function hideBoot() {
+  const b = document.getElementById("boot");
+  if (b) {
+    b.classList.add("done");
+    setTimeout(() => b.remove(), 400);
+  }
+}
+
 async function boot() {
   document.documentElement.lang = lang();
-  document.title = "flotilla";
   unsubscribe?.();
   current?.destroy?.();
   current = null;
@@ -140,16 +220,19 @@ async function boot() {
   try {
     status = await get("/api/auth/status");
   } catch (e) {
-    mount(root, h("div", { class: "empty" }, h("h2", null, t("common.serverUnreachable")), h("p", null, e.message)));
+    hideBoot();
+    mount(root, h("div", { class: "auth" }, h("div", { class: "auth-card" }, shipLoader(t("common.serverUnreachable")), h("p", { class: "muted" }, e.message))));
     setTimeout(boot, 3000);
     return;
   }
   if (!status.configured || !status.authenticated) {
     stop();
+    hideBoot();
     renderAuth(root, status, boot);
     return;
   }
   if (!state.loaded) await start();
+  hideBoot();
   layout();
   unsubscribe = subscribe(() => {
     renderNav();
@@ -164,5 +247,5 @@ window.addEventListener("flotilla:unauthorized", () => {
   stop();
   boot();
 });
-
+initPalette(paletteActions);
 boot();

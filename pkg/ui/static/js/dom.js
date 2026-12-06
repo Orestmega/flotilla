@@ -1,5 +1,6 @@
 // Small DOM toolkit: element builder, formatting helpers, dialogs and toasts.
 import { t } from "./i18n.js";
+import { icon } from "./icons.js";
 
 /** h("div", {class: "x", onclick: fn}, child, [children], "text") */
 export function h(tag, attrs, ...children) {
@@ -124,6 +125,25 @@ export function empty(text, ...actions) {
   return h("div", { class: "empty" }, h("p", null, text), actions.length ? h("div", { class: "row center" }, actions) : null);
 }
 
+/** emptyState("apps", title, text, ...actions) — a richer empty placeholder. */
+export function emptyState(ico, title, text, ...actions) {
+  return h("div", { class: "empty" }, icon(ico, 28), h("h3", null, title), text ? h("p", null, text) : null,
+    actions.length ? h("div", { class: "row center" }, actions) : null);
+}
+
+/** Small colored square with the initials of a name. */
+export function avatar(name) {
+  let hash = 0;
+  for (const ch of name) hash = (hash * 31 + ch.charCodeAt(0)) >>> 0;
+  const hue = hash % 360;
+  return h("span", { class: "avatar", style: { background: `linear-gradient(135deg, hsl(${hue} 70% 50%), hsl(${(hue + 40) % 360} 70% 40%))` } }, name.replace(/[^a-z0-9]/gi, "").slice(0, 2) || "?");
+}
+
+/** iconButton("edit", label, onclick, cls) */
+export function iconButton(ico, label, onclick, cls = "") {
+  return h("button", { class: `btn ${cls}`, type: "button", onclick, title: label }, icon(ico, 15), label ? h("span", null, label) : null);
+}
+
 export function infoGrid(rows) {
   return h("dl", { class: "info" }, rows.filter(Boolean).map(([k, v]) => [h("dt", null, k), h("dd", null, v === "" || v == null ? "—" : v)]));
 }
@@ -160,7 +180,7 @@ export function toast(message, type = "ok") {
     box = h("div", { id: "toasts" });
     document.body.appendChild(box);
   }
-  const el = h("div", { class: `toast ${type}` }, message);
+  const el = h("div", { class: `toast ${type}` }, icon(type === "bad" ? "alert" : "check", 16), h("span", null, message));
   box.appendChild(el);
   setTimeout(() => el.classList.add("hide"), 3500);
   setTimeout(() => el.remove(), 4000);
@@ -176,7 +196,7 @@ export function modal({ title, body, actions = [], wide = false, onClose }) {
   const onKey = (e) => { if (e.key === "Escape") close(); };
   const overlay = h("div", { class: "modal", onclick: (e) => { if (e.target === overlay) close(); } },
     h("div", { class: `modal-box ${wide ? "wide" : ""}` },
-      h("div", { class: "modal-head" }, h("span", null, title), h("button", { class: "icon-btn", onclick: close, "aria-label": t("common.close") }, "✕")),
+      h("div", { class: "modal-head" }, h("span", null, title), h("button", { class: "icon-btn", onclick: close, "aria-label": t("common.close") }, icon("x", 16))),
       h("div", { class: "modal-body" }, body),
       actions.length ? h("div", { class: "modal-foot" }, actions.map((a) => button(a.label, () => a.onClick(close), a.class))) : null));
   document.body.appendChild(overlay);

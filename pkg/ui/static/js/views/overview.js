@@ -1,9 +1,11 @@
-// Overview: health at a glance, things that need attention, quick start.
+// Overview: health at a glance, live usage, things that need attention.
 import { post } from "../api.js";
-import { h, mount, link, busy, meter, parseCPU, parseMem, fmtCPU, fmtMem, toast } from "../dom.js";
+import { h, mount, link, busy, meter, parseCPU, parseMem, fmtCPU, fmtMem, toast, avatar } from "../dom.js";
+import { icon, shipLoader } from "../icons.js";
+import { areaChart, sparkline } from "../charts.js";
 import { t } from "../i18n.js";
-import { state, appStatus, appPods, podStatus, podProblem, appServices, serviceURL, podApp } from "../state.js";
-import { pageHeader, appStatusPill, readyDots, eventsTable, nodeStatusPill } from "./common.js";
+import { state, appStatus, dsStatus, appPods, podStatus, podProblem, appServices, serviceURL, podOwner, usageOf } from "../state.js";
+import { pageHeader, appStatusPill, readyDots, eventsTable, nodeStatusPill, usageText } from "./common.js";
 
 export function render(root) {
   const update = () => mount(root, view());
@@ -11,14 +13,27 @@ export function render(root) {
   return { update };
 }
 
+function capacity() {
+  let cpu = 0, mem = 0;
+  for (const n of state.nodes) {
+    if (n.status.state !== "Ready") continue;
+    cpu += parseCPU(n.status.capacity.cpu);
+    mem += parseMem(n.status.capacity.memory);
+  }
+  return { cpu, mem };
+}
+
 function view() {
-  const deps = state.deployments;
+  const empty = state.deployments.length + state.daemonsets.length + state.cronjobs.length === 0;
   return h("div", null,
-    pageHeader(t("overview.title"), t("overview.subtitle"), h("a", { class: "btn primary", href: "#/apps/new" }, "+ " + t("apps.new"))),
-    deps.length === 0 ? welcome() : null,
+    pageHeader(t("overview.title"), t("overview.subtitle"),
+      h("a", { class: "btn", href: "#/apps/new" }, icon("sparkles", 15), t("overview.templates")),
+      h("a", { class: "btn primary", href: "#/apps/new/blank" }, icon("plus", 15), t("apps.new"))),
+    empty ? welcome() : null,
     stats(),
     attention(),
-    deps.length ? appsCard() : null,
+    !empty ? clusterChart() : null,
+    !empty ? appsCard() : null,
     h("div", { class: "grid-2" }, nodesCard(), recentEvents()));
 }
 
@@ -30,30 +45,38 @@ function welcome() {
       toast(t("overview.demoStarted", { port: res.port }));
       location.hash = "#/apps/demo";
     }),
-  }, "▶ " + t("overview.launchDemo")) : null;
-  return h("div", { class: "card welcome" },
+  }, icon("play", 15), t("overview.launchDemo")) : null;
+  return h("div", { class: "hero" },
+    shipLoader(),
     h("h2", null, t("overview.welcomeTitle")),
     h("p", null, t("overview.welcomeText")),
-    h("ol", { class: "steps" },
-      h("li", null, t("overview.step1")),
-      h("li", null, t("overview.step2")),
-      h("li", null, t("overview.step3"))),
-    h("div", { class: "row" }, demoBtn, h("a", { class: "btn big", href: "#/apps/new" }, t("overview.createOwn"))));
+    h("ol", { class: "steps" }, h("li", null, t("overview.step1")), h("li", null, t("overview.step2")), h("li", null, t("overview.step3"))),
+    h("div", { class: "row" }, demoBtn, h("a", { class: "btn big", href: "#/apps/new" }, icon("sparkles", 15), t("overview.createOwn"))));
 }
 
-function stat(value, label, href, cls = "") {
-  return h("a", { class: `stat-card ${cls}`, href }, h("div", { class: "stat-value" }, value), h("div", { class: "muted" }, label));
+function clusterSeries() {
+  const pts = state.metrics.cluster || [];
+  return { cpu: pts.map((p) => [p.t, parseCPU(p.cpu)]), mem: pts.map((p) => [p.t, parseMem(p.memory)]) };
+}
+
+function stat(ico, label, value, href, extra, cls = "") {
+  return h("a", { class: `stat-card ${cls}`, href }, h("div", { class: "stat-label" }, icon(ico, 14), label), h("div", { class: "stat-value" }, value), extra);
 }
 
 function stats() {
-  const healthy = state.deployments.filter((d) => appStatus(d) === "healthy").length;
-  const readyPods = state.pods.filter((p) => p.status.phase === "Running" && p.status.ready).length;
+  const workloads = [...state.deployments.map((d) => appStatus(d)), ...state.daemonsets.map((d) => dsStatus(d))];
+  const healthy = workloads.filter((s) => s === "healthy").length;
   const readyNodes = state.nodes.filter((n) => n.status.state === "Ready").length;
+  const cap = capacity();
+  const s = clusterSeries();
+  const lastCPU = s.cpu.length ? s.cpu[s.cpu.length - 1][1] : 0;
+  const lastMem = s.mem.length ? s.mem[s.mem.length - 1][1] : 0;
+  const pct = (v, total) => (total ? Math.round((v / total) * 100) : 0);
   return h("div", { class: "stats" },
-    stat(`${healthy}/${state.deployments.length}`, t("overview.appsHealthy"), "#/apps", healthy < state.deployments.length ? "warn" : ""),
-    stat(`${readyPods}/${state.pods.length}`, t("overview.podsReady"), "#/pods"),
-    stat(`${readyNodes}/${state.nodes.length}`, t("overview.nodesReady"), "#/nodes", readyNodes < state.nodes.length ? "bad" : ""),
-    stat(state.services.length, t("overview.services"), "#/services"));
+    stat("apps", t("overview.appsHealthy"), [healthy, h("small", null, ` / ${workloads.length}`)], "#/apps", null, healthy < workloads.length ? "warn" : ""),
+    stat("server", t("overview.nodesReady"), [readyNodes, h("small", null, ` / ${state.nodes.length}`)], "#/nodes", null, readyNodes < state.nodes.length ? "bad" : ""),
+    stat("cpu", t("overview.cpuUsed"), [pct(lastCPU, cap.cpu), h("small", null, "%")], "#/nodes", sparkline(s.cpu.slice(-60).map((p) => p[1]), "#3b82f6", 140, 22)),
+    stat("memory", t("overview.memUsed"), [pct(lastMem, cap.mem), h("small", null, "%")], "#/nodes", sparkline(s.mem.slice(-60).map((p) => p[1]), "#a78bfa", 140, 22)));
 }
 
 function attention() {
@@ -63,48 +86,67 @@ function attention() {
   }
   for (const p of state.pods) {
     if (podProblem(p)) {
-      const app = podApp(p);
-      items.push([t("overview.podProblem", { name: p.metadata.name, status: t("status.pod." + podStatus(p), {}, podStatus(p)), app: app || "—" }) + (p.status.message ? ` — ${p.status.message}` : ""), `#/pods/${p.metadata.name}`]);
+      const o = podOwner(p);
+      items.push([t("overview.podProblem", { name: p.metadata.name, status: t("status.pod." + podStatus(p), {}, podStatus(p)), app: o?.name || "—" }) + (p.status.message ? ` — ${p.status.message}` : ""), `#/pods/${p.metadata.name}`]);
     }
   }
+  for (const j of state.jobs) {
+    if (j.status.phase === "Failed") items.push([t("overview.jobFailed", { name: j.metadata.name }), `#/jobs/${j.metadata.name}`]);
+  }
   if (!items.length) return null;
-  return h("div", { class: "card attention" },
-    h("h3", null, "⚠ " + t("overview.attention")),
-    h("ul", null, items.map(([text, href]) => h("li", null, link(href, text)))));
+  return h("div", { class: "banner warn" },
+    h("div", { class: "row strong" }, icon("alert", 16), t("overview.attention")),
+    h("div", { class: "col" }, items.slice(0, 8).map(([text, href]) => link(href, text))));
+}
+
+function clusterChart() {
+  const s = clusterSeries();
+  const cap = capacity();
+  return h("div", { class: "grid-2" },
+    h("div", { class: "card" },
+      h("div", { class: "card-head" }, h("h3", null, icon("cpu", 15), t("overview.cpuChart")), h("span", { class: "faint small" }, `${fmtCPU(cap.cpu)} ${t("overview.cores")}`)),
+      areaChart({ series: [{ label: "CPU", color: "#3b82f6", points: s.cpu }], format: (v) => fmtCPU(Math.round(v)), max: cap.cpu || undefined, empty: t("metrics.waiting") })),
+    h("div", { class: "card" },
+      h("div", { class: "card-head" }, h("h3", null, icon("memory", 15), t("overview.memChart")), h("span", { class: "faint small" }, fmtMem(cap.mem))),
+      areaChart({ series: [{ label: t("metrics.memory"), color: "#a78bfa", points: s.mem }], format: (v) => fmtMem(v), max: cap.mem || undefined, empty: t("metrics.waiting") })));
 }
 
 function appsCard() {
-  return h("div", { class: "card" },
-    h("div", { class: "card-head" }, h("h3", null, t("nav.apps")), link("#/apps", t("common.all") + " →")),
-    h("table", null, h("tbody", null, state.deployments.map((d) => {
-      const want = d.spec.replicas ?? 1;
-      const svcs = appServices(d);
-      return h("tr", null,
-        h("td", null, h("a", { href: `#/apps/${d.metadata.name}`, class: "strong" }, d.metadata.name)),
-        h("td", null, appStatusPill(d)),
-        h("td", null, `${d.status.readyReplicas}/${want} `, readyDots(d.status.readyReplicas, want)),
-        h("td", null, svcs.flatMap((s) => s.spec.ports.map((p) => h("a", { href: serviceURL(p.port), target: "_blank", rel: "noopener", class: "ext" }, `:${p.port}`)))),
-        h("td", { class: "muted right" }, appPods(d.metadata.name).reduce((a, p) => a + (p.status.restartCount || 0), 0) ? t("overview.restarts", { n: appPods(d.metadata.name).reduce((a, p) => a + (p.status.restartCount || 0), 0) }) : ""));
+  const rows = [
+    ...state.deployments.map((d) => ({ d, kind: "Deployment", href: `#/apps/${d.metadata.name}`, want: d.spec.replicas ?? 1, ready: d.status.readyReplicas })),
+    ...state.daemonsets.map((d) => ({ d, kind: "DaemonSet", href: `#/daemonsets/${d.metadata.name}`, want: d.status.desired, ready: d.status.ready })),
+  ];
+  return h("div", { class: "card flush" },
+    h("div", { class: "card-head", style: { padding: "16px 20px 0" } }, h("h3", null, icon("apps", 15), t("nav.apps")), link("#/apps", t("common.all") + " →")),
+    h("table", null, h("tbody", null, rows.map(({ d, kind, href, want, ready }) => {
+      const pods = appPods(d.metadata.name, kind);
+      const restarts = pods.reduce((a, p) => a + (p.status.restartCount || 0), 0);
+      return h("tr", { class: "clickable", onclick: (e) => { if (!e.target.closest("a")) location.hash = href; } },
+        h("td", null, h("div", { class: "name-cell" }, avatar(d.metadata.name), h("a", { href, class: "strong" }, d.metadata.name), kind === "DaemonSet" ? h("span", { class: "tag" }, t("apps.everyNode")) : null)),
+        h("td", null, appStatusPill(d, kind)),
+        h("td", { class: "nowrap" }, `${ready}/${want} `, readyDots(ready, want)),
+        h("td", null, usageText(usageOf(pods, parseCPU, parseMem))),
+        h("td", null, kind === "Deployment" ? appServices(d).flatMap((s) => s.spec.ports.map((p) => h("a", { href: serviceURL(p.port), target: "_blank", rel: "noopener", class: "ext" }, `:${p.port}`, icon("external", 12)))) : null),
+        h("td", { class: "faint right small nowrap" }, restarts ? t("overview.restarts", { n: restarts }) : ""));
     }))));
 }
 
 function nodesCard() {
   return h("div", { class: "card" },
-    h("div", { class: "card-head" }, h("h3", null, t("nav.nodes")), link("#/nodes", t("common.all") + " →")),
+    h("div", { class: "card-head" }, h("h3", null, icon("server", 15), t("nav.nodes")), link("#/nodes", t("common.all") + " →")),
     state.nodes.length === 0 ? h("p", { class: "muted" }, t("nodes.none")) : state.nodes.map((n) => {
+      const used = state.metrics.nodes?.[n.metadata.name];
+      const capCPU = parseCPU(n.status.capacity.cpu), capMem = parseMem(n.status.capacity.memory);
       const pods = state.pods.filter((p) => p.spec.nodeName === n.metadata.name && !["Succeeded", "Failed"].includes(p.status.phase));
-      const cpu = pods.reduce((a, p) => a + parseCPU(p.spec.resources?.requests?.cpu), 0);
-      const mem = pods.reduce((a, p) => a + parseMem(p.spec.resources?.requests?.memory), 0);
       return h("div", { class: "node-row" },
-        h("div", { class: "row" }, h("a", { href: `#/nodes/${n.metadata.name}`, class: "strong" }, n.metadata.name), nodeStatusPill(n), h("span", { class: "muted small" }, t("nodes.podsCount", { n: pods.length }))),
-        meter(t("nodes.cpuReserved"), cpu, parseCPU(n.status.capacity.cpu), fmtCPU),
-        meter(t("nodes.memReserved"), mem, parseMem(n.status.capacity.memory), fmtMem));
+        h("div", { class: "row" }, h("a", { href: `#/nodes/${n.metadata.name}`, class: "strong" }, n.metadata.name), nodeStatusPill(n), h("span", { class: "spacer" }), h("span", { class: "faint small" }, t("nodes.podsCount", { n: pods.length }))),
+        meter(t("nodes.cpuUsed"), used ? parseCPU(used.cpu) : 0, capCPU, fmtCPU),
+        meter(t("nodes.memUsed"), used ? parseMem(used.memory) : 0, capMem, fmtMem));
     }));
 }
 
 function recentEvents() {
   return h("div", { class: "card" },
-    h("div", { class: "card-head" }, h("h3", null, t("overview.recentEvents")), link("#/events", t("common.all") + " →")),
-    eventsTable(state.events.slice(-8), { compact: true }));
+    h("div", { class: "card-head" }, h("h3", null, icon("activity", 15), t("overview.recentEvents")), link("#/events", t("common.all") + " →")),
+    eventsTable(state.events.slice(-7), { compact: true }));
 }
-

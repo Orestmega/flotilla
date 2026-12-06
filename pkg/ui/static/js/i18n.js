@@ -1,4 +1,5 @@
 // Translations (Ukrainian and English).
+import { extra } from "./i18n-extra.js";
 
 export const languages = [["uk", "Українська"], ["en", "English"]];
 
@@ -437,6 +438,9 @@ const dict = {
     "settings.cliHint": "Усе, що є в панелі, можна зробити й з терміналу на цьому комп'ютері, напр. «flotilla get pods». Виконайте «flotilla --help», щоб побачити всі команди.",
   },
 };
+
+Object.assign(dict.en, extra.en);
+Object.assign(dict.uk, extra.uk);
 
 let current = localStorage.getItem("flotilla.lang") || (navigator.language || "en").slice(0, 2);
 if (!dict[current]) current = navigator.language?.startsWith("ru") ? "uk" : "en";
