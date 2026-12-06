@@ -1,0 +1,18 @@
+# A process that crashes 3 seconds after start. Watch the agent restart it
+# with exponential backoff (1s, 2s, 4s, ... up to 30s):
+#
+#   flotctl apply -f examples/crashloop.yaml
+#   flotctl get pods -w
+#   flotctl describe deployment crashy
+apiVersion: flotilla/v1
+kind: Deployment
+metadata:
+  name: crashy
+spec:
+  replicas: 1
+  template:
+    spec:
+      command: ["./bin/flotilla", "demo-app", "--crash-after=3s"]
+      ports:
+        - name: http
+      restartPolicy: Always

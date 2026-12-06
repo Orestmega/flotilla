@@ -1,0 +1,27 @@
+# Any executable can be a workload. This one serves the current directory
+# with Python's built-in web server on the port assigned by the agent.
+# Requires `python` on the agent's PATH (use python3 on Linux/macOS).
+apiVersion: flotilla/v1
+kind: Deployment
+metadata:
+  name: files
+spec:
+  replicas: 2
+  template:
+    spec:
+      command: ["python", "-m", "http.server", "$(PORT)"]
+      ports:
+        - name: http
+      readinessProbe:
+        tcpSocket:
+          port: http
+---
+apiVersion: flotilla/v1
+kind: Service
+metadata:
+  name: files
+spec:
+  selector:
+    app: files
+  ports:
+    - port: 8081
