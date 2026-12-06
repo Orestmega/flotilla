@@ -1,0 +1,26 @@
+version: "2"
+
+linters:
+  enable:
+    - misspell
+    - unconvert
+    - bodyclose
+    - copyloopvar
+  settings:
+    errcheck:
+      exclude-functions:
+        - (net.Listener).Close
+        - (net.Conn).Close
+        - (io.Closer).Close
+  exclusions:
+    presets:
+      - std-error-handling
+
+formatters:
+  enable:
+    - gofmt
+    - goimports
+  settings:
+    goimports:
+      local-prefixes:
+        - github.com/Orestmega/flotilla

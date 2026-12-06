@@ -1,0 +1,46 @@
+version: 2
+project_name: flotilla
+
+before:
+  hooks:
+    - go mod tidy
+
+builds:
+  - main: ./cmd/flotilla
+    binary: flotilla
+    env:
+      - CGO_ENABLED=0
+    goos: [windows, linux, darwin]
+    goarch: [amd64, arm64]
+    ldflags:
+      - -s -w
+      - -X github.com/Orestmega/flotilla/internal/version.Version={{ .Version }}
+      - -X github.com/Orestmega/flotilla/internal/version.Commit={{ .ShortCommit }}
+
+archives:
+  - formats: [tar.gz]
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    files:
+      - README.md
+      - LICENSE
+      - docs/USER_GUIDE.uk.md
+      - examples/*.yaml
+
+checksum:
+  name_template: checksums.txt
+
+changelog:
+  use: github
+  sort: asc
+  filters:
+    exclude:
+      - "^docs:"
+      - "^test:"
+
+release:
+  footer: |
+    **Windows:** download `flotilla_*_windows_amd64.zip`, unzip it and double-click `flotilla.exe`.
+    **macOS / Linux:** download the archive for your system, unpack it and run `./flotilla`.
