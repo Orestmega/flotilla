@@ -68,6 +68,8 @@ func Validate(obj Object) error {
 		validateDeployment(v, o)
 	case *Service:
 		validateService(v, o)
+	default:
+		validateMoreKinds(v, obj)
 	}
 	return v.err()
 }
@@ -114,7 +116,7 @@ func validatePodSpec(v *validator, field string, s *PodSpec) {
 		v.addf("%s.restartPolicy: must be Always, OnFailure or Never", field)
 	}
 	for i, e := range s.Env {
-		if !envNameRe.MatchString(e.Name) {
+		if e.Name == "" || !envNameRe.MatchString(e.Name) {
 			v.addf("%s.env[%d].name: invalid environment variable name %q", field, i, e.Name)
 		}
 	}
@@ -135,6 +137,7 @@ func validatePodSpec(v *validator, field string, s *PodSpec) {
 	if s.Resources.Requests.CPU < 0 || s.Resources.Requests.Memory < 0 {
 		v.addf("%s.resources.requests: must not be negative", field)
 	}
+	validatePodExtras(v, field, s)
 	validateProbe(v, field+".livenessProbe", s.LivenessProbe, names)
 	validateProbe(v, field+".readinessProbe", s.ReadinessProbe, names)
 	if s.TerminationGracePeriodSeconds < 0 {

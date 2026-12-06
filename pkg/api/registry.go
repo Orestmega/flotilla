@@ -21,6 +21,15 @@ var Resources = []ResourceInfo{
 	{Kind: KindReplicaSet, Plural: "replicasets", Aliases: []string{"replicaset", "rs"}, New: func() Object { return &ReplicaSet{} }},
 	{Kind: KindDeployment, Plural: "deployments", Aliases: []string{"deployment", "deploy"}, New: func() Object { return &Deployment{} }},
 	{Kind: KindService, Plural: "services", Aliases: []string{"service", "svc"}, New: func() Object { return &Service{} }},
+	{Kind: KindJob, Plural: "jobs", Aliases: []string{"job"}, New: func() Object { return &Job{} }},
+	{Kind: KindCronJob, Plural: "cronjobs", Aliases: []string{"cronjob", "cj"}, New: func() Object { return &CronJob{} }},
+	{Kind: KindDaemonSet, Plural: "daemonsets", Aliases: []string{"daemonset", "ds"}, New: func() Object { return &DaemonSet{} }},
+	{Kind: KindAutoscaler, Plural: "autoscalers", Aliases: []string{"autoscaler", "hpa"}, New: func() Object { return &Autoscaler{} }},
+	{Kind: KindConfigMap, Plural: "configmaps", Aliases: []string{"configmap", "cm"}, New: func() Object { return &ConfigMap{} }},
+	{Kind: KindSecret, Plural: "secrets", Aliases: []string{"secret"}, New: func() Object { return &Secret{} }},
+	{Kind: KindIngress, Plural: "ingresses", Aliases: []string{"ingress", "ing", "routes"}, New: func() Object { return &Ingress{} }},
+	{Kind: KindNotificationChannel, Plural: "notificationchannels", Aliases: []string{"notificationchannel", "notifiers", "notifier"}, New: func() Object { return &NotificationChannel{} }},
+	{Kind: KindProject, Plural: "projects", Aliases: []string{"project", "proj"}, New: func() Object { return &Project{} }},
 }
 
 // PersistedKinds lists the kinds stored in the state store.
@@ -61,6 +70,16 @@ func ResetStatus(obj Object) {
 		o.Status = DeploymentStatus{}
 	case *Service:
 		o.Status = ServiceStatus{}
+	case *Job:
+		o.Status = JobStatus{}
+	case *CronJob:
+		o.Status = CronJobStatus{}
+	case *DaemonSet:
+		o.Status = DaemonSetStatus{}
+	case *Autoscaler:
+		o.Status = AutoscalerStatus{}
+	case *NotificationChannel:
+		o.Status = NotificationChannelStatus{}
 	}
 }
 
@@ -77,6 +96,16 @@ func CopyStatus(dst, src Object) {
 		d.Status = src.(*Deployment).Status
 	case *Service:
 		d.Status = src.(*Service).Status
+	case *Job:
+		d.Status = src.(*Job).Status
+	case *CronJob:
+		d.Status = src.(*CronJob).Status
+	case *DaemonSet:
+		d.Status = src.(*DaemonSet).Status
+	case *Autoscaler:
+		d.Status = src.(*Autoscaler).Status
+	case *NotificationChannel:
+		d.Status = src.(*NotificationChannel).Status
 	}
 }
 
@@ -92,6 +121,24 @@ func SpecOf(obj Object) any {
 	case *Deployment:
 		return o.Spec
 	case *Service:
+		return o.Spec
+	case *Job:
+		return o.Spec
+	case *CronJob:
+		return o.Spec
+	case *DaemonSet:
+		return o.Spec
+	case *Autoscaler:
+		return o.Spec
+	case *ConfigMap:
+		return o.Data
+	case *Secret:
+		return o.Data
+	case *Ingress:
+		return o.Spec
+	case *NotificationChannel:
+		return o.Spec
+	case *Project:
 		return o.Spec
 	}
 	return nil

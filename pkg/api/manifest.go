@@ -63,7 +63,8 @@ type manifest struct {
 	APIVersion string           `json:"apiVersion"`
 	Kind       string           `json:"kind"`
 	Metadata   manifestMetadata `json:"metadata"`
-	Spec       any              `json:"spec"`
+	Spec       any              `json:"spec,omitempty"`
+	Data       any              `json:"data,omitempty"`
 }
 
 type manifestMetadata struct {
@@ -77,12 +78,18 @@ func ManifestYAML(objs ...Object) ([]byte, error) {
 	var out bytes.Buffer
 	for i, obj := range objs {
 		m := obj.GetObjectMeta()
-		b, err := yaml.Marshal(manifest{
+		mf := manifest{
 			APIVersion: APIVersion,
 			Kind:       obj.GetKind(),
 			Metadata:   manifestMetadata{Name: m.Name, Labels: m.Labels, Annotations: m.Annotations},
-			Spec:       SpecOf(obj),
-		})
+		}
+		switch obj.(type) {
+		case *ConfigMap, *Secret:
+			mf.Data = SpecOf(obj)
+		default:
+			mf.Spec = SpecOf(obj)
+		}
+		b, err := yaml.Marshal(mf)
 		if err != nil {
 			return nil, err
 		}

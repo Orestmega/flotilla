@@ -18,8 +18,12 @@ import (
 	"github.com/Orestmega/flotilla/pkg/auth"
 	"github.com/Orestmega/flotilla/pkg/controller"
 	"github.com/Orestmega/flotilla/pkg/events"
+	"github.com/Orestmega/flotilla/pkg/ingress"
+	"github.com/Orestmega/flotilla/pkg/metrics"
+	"github.com/Orestmega/flotilla/pkg/notify"
 	"github.com/Orestmega/flotilla/pkg/proxy"
 	"github.com/Orestmega/flotilla/pkg/scheduler"
+	"github.com/Orestmega/flotilla/pkg/secretbox"
 	"github.com/Orestmega/flotilla/pkg/store"
 	"github.com/Orestmega/flotilla/pkg/ui"
 )
@@ -35,16 +39,25 @@ type Config struct {
 	PodEvictionTimeout time.Duration
 	DemoCommand        []string
 	Log                *slog.Logger
+	// IngressAddr is the HTTP gateway address. Empty = <proxy bind>:80,
+	// falling back to :8000 if port 80 is taken; "off" disables it.
+	IngressAddr string
 }
 
 // ControlPlane is a configured, listening control plane.
 type ControlPlane struct {
-	cfg   Config
-	store *store.BoltStore
-	auth  *auth.Store
-	rec   *events.Recorder
-	ln    net.Listener
-	log   *slog.Logger
+	cfg       Config
+	store     *store.BoltStore
+	auth      *auth.Store
+	rec       *events.Recorder
+	ln        net.Listener
+	ingressLn net.Listener
+	log       *slog.Logger
+	secrets   *secretbox.Box
+	metrics   *metrics.Store
+	git       *controller.GitController
+	notifier  *notify.Notifier
+	gateway   *ingress.Gateway
 }
 
 // ErrAddressInUse is returned when the listen address is taken.
@@ -82,7 +95,47 @@ func New(cfg Config) (*ControlPlane, error) {
 		_ = st.Close()
 		return nil, err
 	}
-	return &ControlPlane{cfg: cfg, store: st, auth: as, rec: events.NewRecorder(2000), ln: ln, log: cfg.Log}, nil
+	box, err := secretbox.LoadOrCreate(cfg.DataDir)
+	if err != nil {
+		_ = ln.Close()
+		_ = st.Close()
+		return nil, err
+	}
+	cp := &ControlPlane{cfg: cfg, store: st, auth: as, rec: events.NewRecorder(2000), ln: ln, log: cfg.Log,
+		secrets: box, metrics: metrics.NewStore()}
+	cp.git = &controller.GitController{Store: st, Recorder: cp.rec, Log: cfg.Log.With("controller", "git")}
+	cp.notifier = &notify.Notifier{Store: st, Secrets: box, Log: cfg.Log.With("component", "notify")}
+	cp.rec.OnEvent(cp.notifier.Handle)
+	cp.gateway = ingress.New(st, cfg.Log.With("component", "ingress"))
+	cp.ingressLn = cp.listenIngress()
+	return cp, nil
+}
+
+// listenIngress binds the HTTP gateway port, trying :80 then :8000.
+func (cp *ControlPlane) listenIngress() net.Listener {
+	addr := cp.cfg.IngressAddr
+	if addr == "off" {
+		return nil
+	}
+	candidates := []string{addr}
+	if addr == "" {
+		candidates = []string{net.JoinHostPort(cp.cfg.ProxyBind, "80"), net.JoinHostPort(cp.cfg.ProxyBind, "8000")}
+	}
+	for _, a := range candidates {
+		if ln, err := net.Listen("tcp", a); err == nil {
+			return ln
+		}
+	}
+	cp.log.Warn("ingress gateway disabled: no free port", "tried", candidates)
+	return nil
+}
+
+// IngressAddr returns the gateway address (empty if disabled).
+func (cp *ControlPlane) IngressAddr() string {
+	if cp.ingressLn == nil {
+		return ""
+	}
+	return cp.ingressLn.Addr().String()
 }
 
 // Addr returns the actual listen address.
@@ -112,6 +165,10 @@ func (cp *ControlPlane) Handler() http.Handler {
 		AgentToken:  cp.Token,
 		DemoCommand: cp.cfg.DemoCommand,
 		Info:        cp.info,
+		Secrets:     cp.secrets,
+		Metrics:     cp.metrics,
+		GitPull:     func(ctx context.Context, name string) (string, error) { return cp.git.Pull(ctx, name, "manual") },
+		NotifyTest:  cp.notifier.Test,
 	})
 	if cp.cfg.DisableAuth {
 		return api
@@ -139,6 +196,7 @@ func (cp *ControlPlane) info() map[string]any {
 		"serverURLs":   urls,
 		"dataDir":      cp.cfg.DataDir,
 		"proxyBind":    cp.cfg.ProxyBind,
+		"ingress":      cp.IngressAddr(),
 	}
 }
 
@@ -155,11 +213,16 @@ func (cp *ControlPlane) Run(ctx context.Context) error {
 			fn(ctx)
 		}()
 	}
-	opts := controller.Options{NodeGracePeriod: cp.cfg.NodeGracePeriod, PodEvictionTimeout: cp.cfg.PodEvictionTimeout}
+	opts := controller.Options{NodeGracePeriod: cp.cfg.NodeGracePeriod, PodEvictionTimeout: cp.cfg.PodEvictionTimeout, Metrics: cp.metrics, Git: cp.git}
 	start(func(ctx context.Context) { controller.RunAll(ctx, cp.store, cp.rec, cp.log, opts) })
 	start((&scheduler.Scheduler{Store: cp.store, Recorder: cp.rec, Log: cp.log.With("component", "scheduler")}).Run)
 	if !cp.cfg.DisableProxy {
 		start((&proxy.Proxy{Store: cp.store, Recorder: cp.rec, Log: cp.log.With("component", "proxy"), BindAddress: cp.cfg.ProxyBind}).Run)
+	}
+
+	if cp.ingressLn != nil {
+		ln := cp.ingressLn
+		start(func(ctx context.Context) { cp.gateway.Serve(ctx, ln) })
 	}
 
 	errCh := make(chan error, 1)

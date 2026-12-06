@@ -203,6 +203,9 @@ func (c *DeploymentController) createReplicaSet(d *api.Deployment, hash string, 
 	tmpl := api.DeepCopy(&d.Spec.Template)
 	tmpl.Metadata.Labels = api.CopyMap(tmpl.Metadata.Labels)
 	tmpl.Metadata.Labels[api.LabelPodTemplateHash] = hash
+	if p := api.ProjectOf(&d.Metadata); p != "" {
+		tmpl.Metadata.Labels[api.LabelProject] = p
+	}
 	selector := api.CopyMap(d.Spec.Selector)
 	selector[api.LabelPodTemplateHash] = hash
 

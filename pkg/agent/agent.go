@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -133,7 +134,7 @@ func (a *Agent) Run(ctx context.Context) error {
 		return err
 	}
 
-	loops := []func(context.Context){a.heartbeatLoop, a.statusLoop, a.watchLoop}
+	loops := []func(context.Context){a.heartbeatLoop, a.statusLoop, a.watchLoop, a.metricsLoop}
 	for _, loop := range loops {
 		a.wg.Add(1)
 		go func() {
@@ -324,6 +325,9 @@ func (a *Agent) startWorker(pod *api.Pod) error {
 		event: func(typ, reason, msg string) {
 			a.event(pod.Metadata.Name, typ, reason, msg)
 		},
+		prepare: func(ctx context.Context, logw io.Writer, setReason func(reason, msg string)) (*preparation, error) {
+			return a.prepare(ctx, pod, logw, setReason)
+		},
 	})
 	a.workers[pod.Metadata.UID] = w
 	w.start()
@@ -371,6 +375,7 @@ func (a *Agent) stopWorker(w *podWorker, finalize bool) {
 		for _, p := range w.env.ports {
 			a.ports.release(p)
 		}
+		_ = os.RemoveAll(a.podScratchDir(w.pod.Metadata.UID)) // emptyDir volumes
 		a.log.Info("pod stopped", "pod", w.pod.Metadata.Name)
 		if finalize {
 			a.finalize(w.pod.Metadata.Name, w.pod.Metadata.UID)

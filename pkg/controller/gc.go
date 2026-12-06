@@ -25,7 +25,7 @@ type GarbageCollector struct {
 
 // Run starts the reconcile loop.
 func (c *GarbageCollector) Run(ctx context.Context) {
-	kinds := []string{api.KindDeployment, api.KindReplicaSet, api.KindPod, api.KindNode}
+	kinds := []string{api.KindDeployment, api.KindReplicaSet, api.KindPod, api.KindNode, api.KindJob, api.KindCronJob, api.KindDaemonSet}
 	RunLoop(ctx, c.Store, kinds, 5*time.Second, c.ReconcileAll)
 }
 
@@ -41,8 +41,11 @@ func (c *GarbageCollector) ReconcileAll(ctx context.Context) {
 	pods, err3 := store.List[api.Pod](c.Store)
 	nodes, err4 := store.List[api.Node](c.Store)
 	rss, err2 := store.List[api.ReplicaSet](c.Store)
+	jobs, err5 := store.List[api.Job](c.Store)
+	dss, err6 := store.List[api.DaemonSet](c.Store)
 	deps, err1 := store.List[api.Deployment](c.Store)
-	for _, err := range []error{err1, err2, err3, err4} {
+	cjs, err7 := store.List[api.CronJob](c.Store)
+	for _, err := range []error{err1, err2, err3, err4, err5, err6, err7} {
 		if err != nil {
 			c.Log.Error("garbage collector list", "err", err)
 			return
@@ -66,6 +69,34 @@ func (c *GarbageCollector) ReconcileAll(ctx context.Context) {
 		rsUIDs[rs.Metadata.UID] = true
 	}
 
+	// Pods and jobs of other owners.
+	owners := map[string]bool{}
+	for uid := range rsUIDs {
+		owners[uid] = true
+	}
+	for _, ds := range dss {
+		owners[ds.Metadata.UID] = true
+	}
+	cjUIDs := map[string]bool{}
+	for _, cj := range cjs {
+		cjUIDs[cj.Metadata.UID] = true
+	}
+	for _, j := range jobs {
+		if ref := j.Metadata.Owner(api.KindCronJob); ref != nil && !cjUIDs[ref.UID] {
+			_ = store.IgnoreNotFound(c.Store.Delete(api.KindJob, j.Metadata.Name))
+			continue
+		}
+		owners[j.Metadata.UID] = true
+	}
+	ownerUID := func(p *api.Pod) (string, bool) {
+		for _, k := range []string{api.KindReplicaSet, api.KindJob, api.KindDaemonSet} {
+			if ref := p.Metadata.Owner(k); ref != nil {
+				return ref.UID, true
+			}
+		}
+		return "", false
+	}
+
 	nodeByName := map[string]*api.Node{}
 	for _, n := range nodes {
 		nodeByName[n.Metadata.Name] = n
@@ -75,7 +106,7 @@ func (c *GarbageCollector) ReconcileAll(ctx context.Context) {
 			return
 		}
 		name := p.Metadata.Name
-		if ref := p.Metadata.Owner(api.KindReplicaSet); ref != nil && !rsUIDs[ref.UID] && !p.IsTerminating() {
+		if uid, owned := ownerUID(p); owned && !owners[uid] && !p.IsTerminating() {
 			logErr(c.Log, "terminate orphan pod", TerminatePod(c.Store, name), "pod", name)
 			continue
 		}

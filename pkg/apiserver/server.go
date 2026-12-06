@@ -14,6 +14,7 @@
 package apiserver
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -27,6 +28,8 @@ import (
 	"github.com/Orestmega/flotilla/internal/version"
 	"github.com/Orestmega/flotilla/pkg/api"
 	"github.com/Orestmega/flotilla/pkg/events"
+	"github.com/Orestmega/flotilla/pkg/metrics"
+	"github.com/Orestmega/flotilla/pkg/secretbox"
 	"github.com/Orestmega/flotilla/pkg/store"
 )
 
@@ -43,6 +46,14 @@ type Options struct {
 	DemoCommand []string
 	// Info returns extra fields for GET /api/v1/info (e.g. addresses).
 	Info func() map[string]any
+	// Secrets encrypts sensitive fields at rest (nil = plain text).
+	Secrets *secretbox.Box
+	// Metrics stores usage samples reported by agents.
+	Metrics *metrics.Store
+	// GitPull deploys the newest commit of a Git-backed deployment.
+	GitPull func(ctx context.Context, name string) (string, error)
+	// NotifyTest sends a test message through a notification channel.
+	NotifyTest func(ctx context.Context, name string) error
 }
 
 // Server is the HTTP API of the control plane.
@@ -67,6 +78,13 @@ func New(s store.Store, rec *events.Recorder, log *slog.Logger, opts Options) *S
 	m.HandleFunc("POST /api/v1/apply", srv.handleApply)
 	m.HandleFunc("POST /api/v1/demo", srv.handleDemo)
 	m.HandleFunc("GET /api/v1/watch", srv.handleWatch)
+	m.HandleFunc("POST /api/v1/metrics", srv.handlePostMetrics)
+	m.HandleFunc("GET /api/v1/metrics", srv.handleMetrics)
+	m.HandleFunc("GET /api/v1/metrics/{resource}/{name}", srv.handleMetricSeries)
+	m.HandleFunc("POST /api/v1/deployments/{name}/pull", srv.handleGitPull)
+	m.HandleFunc("POST /api/v1/cronjobs/{name}/run", srv.handleCronJobRun)
+	m.HandleFunc("POST /api/v1/jobs/{name}/rerun", srv.handleJobRerun)
+	m.HandleFunc("POST /api/v1/notificationchannels/{name}/test", srv.handleNotifyTest)
 	m.HandleFunc("GET /api/v1/events", srv.handleListEvents)
 	m.HandleFunc("POST /api/v1/events", srv.handleCreateEvent)
 	m.HandleFunc("GET /api/v1/{resource}", srv.handleList)
@@ -136,6 +154,10 @@ func (s *Server) handleList(w http.ResponseWriter, r *http.Request) {
 			writeStoreError(w, err)
 			return
 		}
+		if err := s.open(obj); err != nil {
+			writeStoreError(w, err)
+			return
+		}
 		if !sel.Matches(obj.GetObjectMeta().Labels) {
 			continue
 		}
@@ -155,6 +177,10 @@ func (s *Server) handleGet(w http.ResponseWriter, r *http.Request) {
 	}
 	obj := ri.New()
 	if err := s.store.Get(ri.Kind, r.PathValue("name"), obj); err != nil {
+		writeStoreError(w, err)
+		return
+	}
+	if err := s.open(obj); err != nil {
 		writeStoreError(w, err)
 		return
 	}
@@ -216,7 +242,10 @@ func (s *Server) createObject(obj api.Object) error {
 	if err := api.Validate(obj); err != nil {
 		return err
 	}
-	return s.store.Create(obj)
+	s.seal(obj)
+	err := s.store.Create(obj)
+	_ = s.open(obj) // the response shows plain values
+	return err
 }
 
 // handleUpdate replaces the user-controlled parts of an object: spec, labels
@@ -263,6 +292,9 @@ func (s *Server) updateObject(obj api.Object) (api.Object, bool, error) {
 		if err := s.store.Get(ri.Kind, meta.Name, cur); err != nil {
 			return nil, false, err
 		}
+		if err := s.open(cur); err != nil {
+			return nil, false, err
+		}
 		cm := cur.GetObjectMeta()
 		if requestedRV != 0 && requestedRV != cm.ResourceVersion {
 			return nil, false, store.ErrConflict
@@ -283,7 +315,9 @@ func (s *Server) updateObject(obj api.Object) (api.Object, bool, error) {
 		if specChanged {
 			meta.Generation++
 		}
+		s.seal(obj)
 		err := s.store.Update(obj)
+		_ = s.open(obj)
 		if err == nil {
 			return obj, true, nil
 		}

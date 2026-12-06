@@ -157,10 +157,16 @@ type PodSpec struct {
 
 	// Command is the executable and its leading arguments. $(VAR) references
 	// to environment variables (including PORT) are expanded.
-	Command    []string `json:"command"`
-	Args       []string `json:"args,omitempty"`
-	Env        []EnvVar `json:"env,omitempty"`
-	WorkingDir string   `json:"workingDir,omitempty"`
+	Command    []string        `json:"command"`
+	Args       []string        `json:"args,omitempty"`
+	Env        []EnvVar        `json:"env,omitempty"`
+	EnvFrom    []EnvFromSource `json:"envFrom,omitempty"`
+	WorkingDir string          `json:"workingDir,omitempty"`
+
+	// Source fetches the program (e.g. from Git) before it is started.
+	Source *SourceSpec `json:"source,omitempty"`
+	// Volumes give the process directories that outlive restarts.
+	Volumes []Volume `json:"volumes,omitempty"`
 
 	// Ports are allocated by the agent on the node and exposed to the
 	// process as PORT (first port) and FLOTILLA_PORT_<NAME>.
@@ -174,10 +180,12 @@ type PodSpec struct {
 	TerminationGracePeriodSeconds int `json:"terminationGracePeriodSeconds,omitempty"`
 }
 
-// EnvVar is an environment variable passed to the process.
+// EnvVar is an environment variable passed to the process. The value is
+// either literal or taken from a ConfigMap / Secret.
 type EnvVar struct {
-	Name  string `json:"name"`
-	Value string `json:"value"`
+	Name      string        `json:"name"`
+	Value     string        `json:"value,omitempty"`
+	ValueFrom *EnvVarSource `json:"valueFrom,omitempty"`
 }
 
 // PortSpec declares a named port the process listens on.
@@ -187,9 +195,11 @@ type PortSpec struct {
 	HostPort int `json:"hostPort,omitempty"`
 }
 
-// ResourceRequirements describes the resources a pod needs.
+// ResourceRequirements describes the resources a pod needs. Requests are
+// used for scheduling; a memory limit restarts a process that uses more.
 type ResourceRequirements struct {
 	Requests ResourceList `json:"requests,omitempty"`
+	Limits   ResourceList `json:"limits,omitempty"`
 }
 
 // ResourceList is a set of resource amounts.

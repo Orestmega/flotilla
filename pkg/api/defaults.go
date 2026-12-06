@@ -21,6 +21,8 @@ func SetDefaults(obj Object) {
 		defaultPodSpec(&o.Spec.Template.Spec)
 	case *Deployment:
 		defaultDeployment(o)
+	case *Job, *CronJob, *DaemonSet, *Autoscaler, *Ingress, *NotificationChannel:
+		defaultMoreKinds(obj)
 	case *Service:
 		for i := range o.Spec.Ports {
 			p := &o.Spec.Ports[i]
