@@ -1,8 +1,9 @@
 // Services: list, detail and form.
 import { post, put, del, enc } from "../api.js";
-import { h, mount, age, button, toast, confirmDialog, infoGrid, empty, fmtKV, parseKV, pill } from "../dom.js";
+import { h, mount, age, toast, confirmDialog, infoGrid, fmtKV, parseKV, pill, emptyState, iconButton } from "../dom.js";
+import { icon } from "../icons.js";
 import { t } from "../i18n.js";
-import { state, service, servicePods, serviceURL, podApp } from "../state.js";
+import { state, service, servicePods, serviceURL, podApp, PROJECT_LABEL } from "../state.js";
 import { pageHeader, breadcrumb, eventsTable, errorBox, podStatusPill } from "./common.js";
 
 function targetApps(s) {
@@ -12,11 +13,11 @@ function targetApps(s) {
 export function renderList(root) {
   const body = h("div");
   mount(root,
-    pageHeader(t("nav.services"), t("services.subtitle"), h("a", { class: "btn primary", href: "#/services/new" }, "+ " + t("services.new"))),
+    pageHeader(t("nav.services"), t("services.subtitle"), h("a", { class: "btn primary", href: "#/services/new" }, icon("plus", 15), t("services.new"))),
     body);
   function draw() {
-    if (!state.services.length) return mount(body, empty(t("services.empty"), h("a", { class: "btn primary", href: "#/services/new" }, "+ " + t("services.new"))));
-    mount(body, h("table", null,
+    if (!state.services.length) return mount(body, emptyState("globe", t("services.empty"), t("services.emptyHint"), h("a", { class: "btn primary", href: "#/services/new" }, icon("plus", 15), t("services.new"))));
+    mount(body, h("div", { class: "table-wrap" }, h("table", null,
       h("thead", null, h("tr", null, ["services.name", "services.address", "services.target", "services.backends", "pods.age"].map((k) => h("th", null, t(k))))),
       h("tbody", null, state.services.map((s) => {
         const n = (s.status.endpoints || []).length;
@@ -25,8 +26,8 @@ export function renderList(root) {
           h("td", null, s.spec.ports.map((p) => h("a", { href: serviceURL(p.port), target: "_blank", rel: "noopener", class: "ext" }, `${location.hostname}:${p.port}`))),
           h("td", null, targetApps(s).map((a) => h("a", { href: `#/apps/${enc(a)}` }, a)), targetApps(s).length ? null : h("span", { class: "muted mono small" }, fmtKV(s.spec.selector))),
           h("td", null, pill(String(n), n ? "ok" : "bad")),
-          h("td", { class: "muted" }, age(s.metadata.creationTimestamp)));
-      }))));
+          h("td", { class: "faint" }, age(s.metadata.creationTimestamp)));
+      })))));
   }
   draw();
   return { update: draw };
@@ -35,14 +36,14 @@ export function renderList(root) {
 export function renderDetail(root, { name }) {
   function draw() {
     const s = service(name);
-    if (!s) return mount(root, breadcrumb(h("a", { href: "#/services" }, t("nav.services")), name), empty(t("services.notFound")));
+    if (!s) return mount(root, breadcrumb(h("a", { href: "#/services" }, t("nav.services")), name), emptyState("globe", t("services.notFound")));
     const eps = s.status.endpoints || [];
     mount(root,
       breadcrumb(h("a", { href: "#/services" }, t("nav.services")), name),
       pageHeader(name, t("services.detailSubtitle"),
-        h("a", { class: "btn", href: serviceURL(s.spec.ports[0].port), target: "_blank", rel: "noopener" }, "↗ " + t("apps.open")),
-        h("a", { class: "btn", href: `#/services/${enc(name)}/edit` }, "✎ " + t("common.edit")),
-        button("🗑 " + t("common.delete"), () => remove(name), "danger")),
+        h("a", { class: "btn", href: serviceURL(s.spec.ports[0].port), target: "_blank", rel: "noopener" }, icon("external", 15), t("apps.open")),
+        h("a", { class: "btn", href: `#/services/${enc(name)}/edit` }, icon("edit", 15), t("common.edit")),
+        iconButton("trash", "", () => remove(name), "danger icon-only")),
       h("div", { class: "card" }, infoGrid([
         [t("services.address"), s.spec.ports.map((p) => h("div", null, h("a", { href: serviceURL(p.port), target: "_blank", rel: "noopener", class: "ext" }, `${location.hostname}:${p.port}`), h("span", { class: "muted" }, ` → ${t("services.instancePort")} ${p.targetPort || "—"}`)))],
         [t("services.target"), targetApps(s).length ? targetApps(s).map((a) => h("a", { href: `#/apps/${enc(a)}` }, a)) : "—"],
@@ -71,7 +72,7 @@ export function renderDetail(root, { name }) {
 export function renderForm(root, { name }) {
   const existing = name ? service(name) : null;
   if (name && !existing) {
-    mount(root, empty(t("services.notFound")));
+    mount(root, emptyState("globe", t("services.notFound")));
     return {};
   }
   const errors = h("div");
@@ -81,7 +82,7 @@ export function renderForm(root, { name }) {
   const currentApp = existing ? targetApps(existing)[0] : "";
   const appSelect = h("select", null,
     h("option", { value: "" }, t("services.chooseApp")),
-    state.deployments.map((d) => h("option", { value: d.metadata.name, selected: d.metadata.name === currentApp }, d.metadata.name)),
+    state.all.deployments.map((d) => h("option", { value: d.metadata.name, selected: d.metadata.name === currentApp }, d.metadata.name)),
     h("option", { value: "__custom", selected: Boolean(existing && !currentApp) }, t("services.customSelector")));
   const selectorInput = h("input", { class: "mono", value: existing ? fmtKV(existing.spec.selector) : "", placeholder: "app=my-app" });
   const selectorField = h("label", { class: "field" }, h("span", { class: "field-label" }, t("services.selector")), selectorInput, h("span", { class: "hint" }, t("services.selectorHint")));
@@ -101,11 +102,12 @@ export function renderForm(root, { name }) {
         let selector;
         if (appSelect.value === "__custom") selector = parseKV(selectorInput.value);
         else if (appSelect.value) {
-          const d = state.deployments.find((x) => x.metadata.name === appSelect.value);
+          const d = state.all.deployments.find((x) => x.metadata.name === appSelect.value);
           selector = { ...(d.spec.template.metadata.labels || { app: d.metadata.name }) };
           delete selector["pod-template-hash"];
+          delete selector[PROJECT_LABEL];
         } else return mount(errors, errorBox(t("services.errApp")));
-        const body = existing ? structuredClone(existing) : { metadata: { name: nameInput.value.trim() }, spec: {} };
+        const body = existing ? structuredClone(existing) : { metadata: { name: nameInput.value.trim(), labels: state.project ? { [PROJECT_LABEL]: state.project } : undefined }, spec: {} };
         body.apiVersion = "flotilla/v1";
         body.kind = "Service";
         delete body.status;

@@ -97,9 +97,9 @@ this computer and open the dashboard in your browser.`,
 	add("run", newUpCommand(), newServerCommand(), newAgentCommand(), newResetPasswordCommand(), newDemoAppCommand())
 	add("apps",
 		newApplyCommand(opts), newGetCommand(opts), newDescribeCommand(opts), newDeleteCommand(opts),
-		newLogsCommand(opts), newScaleCommand(opts), newRolloutCommand(opts),
+		newLogsCommand(opts), newScaleCommand(opts), newRolloutCommand(opts), newTriggerCommand(opts), newPullCommand(opts),
 	)
-	add("cluster", newEventsCommand(opts), newCordonCommand(opts, true), newCordonCommand(opts, false), newDrainCommand(opts))
+	add("cluster", newTopCommand(opts), newEventsCommand(opts), newCordonCommand(opts, true), newCordonCommand(opts, false), newDrainCommand(opts))
 	cmd.AddCommand(&cobra.Command{
 		Use:   "version",
 		Short: "Print client and server versions",

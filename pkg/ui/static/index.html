@@ -3,12 +3,49 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark light">
   <title>flotilla</title>
+  <script>
+    // apply the saved theme before anything is painted
+    document.documentElement.dataset.theme = localStorage.getItem("flotilla.theme") || (matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark");
+  </script>
+  <style>
+    /* critical styles so the sailing ship shows immediately */
+    html,body{margin:0;background:#0a0a0a;color:#ededed;font-family:system-ui,sans-serif}
+    [data-theme=light] body{background:#fafafa;color:#111}
+    .boot{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:10px;transition:opacity .3s}
+    .boot svg{width:160px;height:90px;overflow:hidden}
+    .boot .ship{animation:drift 4s ease-in-out infinite}
+    .boot .ship-inner{transform-origin:80px 64px;transform-box:view-box;animation:bob 2.2s ease-in-out infinite}
+    .boot .hull{fill:currentColor}.boot .sail{fill:#60a5fa}.boot .sail2{fill:currentColor;opacity:.75}
+    .boot .flag{fill:#ef4444;transform-origin:86px 15px;transform-box:view-box;animation:flag 1s ease-in-out infinite}
+    .boot .wave{fill:#3b82f6}.boot .w1{opacity:.35;animation:wave-a 2.4s linear infinite}.boot .w2{opacity:.6;animation:wave-b 3.2s linear infinite}
+    .boot-text{font-size:13px;opacity:.6;letter-spacing:.04em}
+    @keyframes bob{0%,100%{transform:translateY(0) rotate(-2.5deg)}50%{transform:translateY(-4px) rotate(2.5deg)}}
+    @keyframes drift{0%,100%{transform:translateX(-6px)}50%{transform:translateX(6px)}}
+    @keyframes wave-a{from{transform:translateX(0)}to{transform:translateX(-40px)}}
+    @keyframes wave-b{from{transform:translateX(-40px)}to{transform:translateX(0)}}
+    @keyframes flag{0%,100%{transform:skewY(0)}50%{transform:skewY(-8deg)}}
+  </style>
   <link rel="stylesheet" href="style.css">
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>⛵</text></svg>">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><path d='M31 8v34' stroke='%233b82f6' stroke-width='3'/><path d='M34 11c9 6 14 15 15 27H34Z' fill='%2360a5fa'/><path d='M28 16c-6 5-9 12-10 22h10Z' fill='%233b82f6'/><path d='M10 44h44l-6 9c-1 1.5-2.5 2-4 2H20c-1.5 0-3-.5-4-2Z' fill='%231d4ed8'/></svg>">
 </head>
 <body>
-  <div id="app"><div class="boot">⛵</div></div>
+  <div class="boot" id="boot">
+    <svg viewBox="0 0 160 90" aria-hidden="true">
+      <g class="ship"><g class="ship-inner">
+        <path d="M78 14v42" stroke="currentColor" stroke-width="3" stroke-linecap="round"/>
+        <path d="M82 18c11 7 17 18 18 33H82Z" class="sail"/>
+        <path d="M74 24c-7 6-11 15-12 27h12Z" class="sail2"/>
+        <path d="M86 12l9 3-9 3Z" class="flag"/>
+        <path d="M52 58h56l-7 11c-1.2 1.8-3 2.6-5 2.6H64c-2 0-3.8-.8-5-2.6Z" class="hull"/>
+      </g></g>
+      <path class="wave w1" d="M0 70 q10 -6 20 0 t20 0 t20 0 t20 0 t20 0 t20 0 t20 0 t20 0 t20 0 t20 0 V90 H0Z"/>
+      <path class="wave w2" d="M0 75 q10 -5 20 0 t20 0 t20 0 t20 0 t20 0 t20 0 t20 0 t20 0 t20 0 t20 0 V90 H0Z"/>
+    </svg>
+    <div class="boot-text">flotilla</div>
+  </div>
+  <div id="app"></div>
   <noscript>flotilla needs JavaScript to show the dashboard.</noscript>
   <script type="module" src="js/app.js"></script>
 </body>

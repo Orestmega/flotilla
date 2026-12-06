@@ -27,7 +27,7 @@ func newGetCommand(opts *rootOptions) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "get RESOURCE [NAME...]",
 		Short: "List resources",
-		Long:  "List resources. RESOURCE is one of: nodes (no), pods (po), deployments (deploy), replicasets (rs), services (svc), all.",
+		Long:  "List resources. RESOURCE is one of: nodes (no), pods (po), deployments (deploy), daemonsets (ds), replicasets (rs), services (svc), jobs, cronjobs (cj), autoscalers (hpa), configmaps (cm), secrets, ingresses (ing), notificationchannels, projects, all.",
 		Example: `  flotilla get pods
   flotilla get pods -o wide -l app=web
   flotilla get deploy web -o yaml
@@ -36,7 +36,7 @@ func newGetCommand(opts *rootOptions) *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c := opts.client()
 			if args[0] == "all" {
-				for i, r := range []string{"deployments", "replicasets", "pods", "services"} {
+				for i, r := range []string{"deployments", "daemonsets", "replicasets", "pods", "services", "jobs", "cronjobs", "ingresses"} {
 					if i > 0 {
 						fmt.Fprintln(cmd.OutOrStdout())
 					}
@@ -189,6 +189,9 @@ func (t *table) print(out io.Writer, header bool) {
 }
 
 func buildTable(kind string, objs []api.Object, wide bool, pods []*api.Pod) *table {
+	if mt, ok := moreTable(kind, objs); ok {
+		return mt
+	}
 	t := &table{}
 	switch kind {
 	case api.KindNode:

@@ -164,3 +164,15 @@ func TestPodDisplayStatus(t *testing.T) {
 		t.Fatal(p.DisplayStatus())
 	}
 }
+
+// TestTemplateEncodingIsStable guards against restarting every app after an
+// upgrade: new optional fields must not appear in the JSON of templates that
+// do not use them, because the template hash is computed from it.
+func TestTemplateEncodingIsStable(t *testing.T) {
+	tmpl := PodTemplate{Spec: PodSpec{Command: []string{"app"}, Env: []EnvVar{{Name: "A", Value: "1"}}}}
+	b, _ := json.Marshal(tmpl)
+	want := `{"metadata":{},"spec":{"command":["app"],"env":[{"name":"A","value":"1"}],"resources":{"requests":{}}}}`
+	if string(b) != want {
+		t.Fatalf("template encoding changed:\n got  %s\n want %s", b, want)
+	}
+}
