@@ -74,6 +74,7 @@ func defaultMoreKinds(obj Object) {
 }
 
 func validateMoreKinds(v *validator, obj Object) {
+	validateRBAC(v, obj)
 	switch o := obj.(type) {
 	case *Job:
 		validateJobSpec(v, "spec", &o.Spec)

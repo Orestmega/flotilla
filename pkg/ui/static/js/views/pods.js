@@ -1,9 +1,9 @@
 // Instances (pods): list and detail with live logs and usage charts.
 import { del, enc } from "../api.js";
-import { h, mount, patch, age, dateTime, busy, toast, confirmDialog, infoGrid, emptyState, iconButton } from "../dom.js";
+import { h, mount, patch, age, dateTime, busy, toast, confirmDialog, infoGrid, emptyState, iconButton, allow } from "../dom.js";
 import { icon } from "../icons.js";
 import { t } from "../i18n.js";
-import { state, pod, podOwner, podStatus, podProblem, podUsage } from "../state.js";
+import { state, pod, podOwner, podStatus, podProblem, podUsage, projOf } from "../state.js";
 import { pageHeader, breadcrumb, podStatusPill, podOwnerLink, eventsTable, logViewer, openLogs, metricsCard, usageText } from "./common.js";
 
 export function renderList(root) {
@@ -46,7 +46,7 @@ export function renderList(root) {
         h("td", { class: "faint nowrap" }, age(p.metadata.creationTimestamp)),
         h("td", { class: "right nowrap" },
           iconButton("terminal", "", () => openLogs(p.metadata.name), "small icon-only"),
-          iconButton("refresh", "", (e) => restartPod(e.currentTarget, p.metadata.name), "small icon-only"))))))));
+          allow("delete", "pods", projOf(p)) && iconButton("refresh", "", (e) => restartPod(e.currentTarget, p.metadata.name), "small icon-only"))))))));
   }
   draw();
   return { update: draw };
@@ -73,7 +73,7 @@ export function renderDetail(root, { name }) {
       return;
     }
     patch(header, pageHeader([h("h1", { class: "mono" }, name), podStatusPill(p)], null,
-      iconButton("refresh", t("pods.restart"), (e) => restartPod(e.currentTarget, name))));
+      allow("delete", "pods", projOf(p)) && iconButton("refresh", t("pods.restart"), (e) => restartPod(e.currentTarget, name))));
     const s = p.status;
     const lim = p.spec.resources?.limits?.memory;
     patch(info, h("div", { class: "card" }, infoGrid([

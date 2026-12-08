@@ -62,6 +62,9 @@ func (s *Server) open(obj api.Object) error {
 // ---------------------------------------------------------------- metrics
 
 func (s *Server) handlePostMetrics(w http.ResponseWriter, r *http.Request) {
+	if !s.authorize(w, r, "create", "metrics", "") {
+		return
+	}
 	var rep api.MetricsReport
 	if err := json.NewDecoder(io.LimitReader(r.Body, maxBodySize)).Decode(&rep); err != nil {
 		writeError(w, http.StatusBadRequest, "BadRequest", err.Error())
@@ -75,7 +78,10 @@ func (s *Server) handlePostMetrics(w http.ResponseWriter, r *http.Request) {
 
 // handleMetrics returns the latest usage of every pod and node, plus the
 // cluster-wide history for the overview chart.
-func (s *Server) handleMetrics(w http.ResponseWriter, _ *http.Request) {
+func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
+	if !s.authorize(w, r, "get", "metrics", "") {
+		return
+	}
 	m := s.opts.Metrics
 	if m == nil {
 		writeJSON(w, http.StatusOK, map[string]any{"pods": map[string]any{}, "nodes": map[string]any{}, "cluster": []any{}})
@@ -101,13 +107,26 @@ func (s *Server) handleMetricSeries(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	switch r.PathValue("resource") {
 	case "pods":
+		project := "" // a pod that is gone needs cluster-wide access
+		if p, err := store.Get[api.Pod](s.store, name); err == nil {
+			project = api.ProjectOf(&p.Metadata)
+		}
+		if !s.authorize(w, r, "get", "pods", project) {
+			return
+		}
 		writeJSON(w, http.StatusOK, m.PodSeries(name))
 	case "nodes":
+		if !s.authorize(w, r, "get", "nodes", "") {
+			return
+		}
 		writeJSON(w, http.StatusOK, m.NodeSeries(name))
 	case "deployments":
 		d, err := store.Get[api.Deployment](s.store, name)
 		if err != nil {
 			writeStoreError(w, err)
+			return
+		}
+		if !s.authorize(w, r, "get", "deployments", api.ProjectOf(&d.Metadata)) {
 			return
 		}
 		pods, _ := store.List[api.Pod](s.store)
@@ -127,6 +146,9 @@ func (s *Server) handleMetricSeries(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleGitPull(w http.ResponseWriter, r *http.Request) {
 	if s.opts.GitPull == nil {
 		writeError(w, http.StatusNotFound, "NotFound", "git deployments are not enabled")
+		return
+	}
+	if !s.authorizeObject(w, r, "update", "deployments", api.KindDeployment, r.PathValue("name")) {
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
@@ -150,6 +172,9 @@ func (s *Server) handleCronJobRun(w http.ResponseWriter, r *http.Request) {
 		writeStoreError(w, err)
 		return
 	}
+	if !s.authorize(w, r, "create", "jobs", api.ProjectOf(&cj.Metadata)) {
+		return
+	}
 	name := fmt.Sprintf("%s-manual-%d", cj.Metadata.Name, time.Now().Unix())
 	if err := controller.CreateJobFromCronJob(s.store, cj, name); err != nil {
 		writeStoreError(w, err)
@@ -164,6 +189,9 @@ func (s *Server) handleJobRerun(w http.ResponseWriter, r *http.Request) {
 	j, err := store.Get[api.Job](s.store, r.PathValue("name"))
 	if err != nil {
 		writeStoreError(w, err)
+		return
+	}
+	if !s.authorize(w, r, "create", "jobs", api.ProjectOf(&j.Metadata)) {
 		return
 	}
 	base := j.Metadata.Name
@@ -189,6 +217,9 @@ func (s *Server) handleJobRerun(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleNotifyTest(w http.ResponseWriter, r *http.Request) {
 	if s.opts.NotifyTest == nil {
 		writeError(w, http.StatusNotFound, "NotFound", "notifications are not enabled")
+		return
+	}
+	if !s.authorize(w, r, "update", "notificationchannels", "") {
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)

@@ -1,11 +1,12 @@
 // Entry point: authentication gate, layout, router, palette.
 import { get, post } from "./api.js";
-import { h, mount, toast } from "./dom.js";
+import { h, mount, toast, setPermit, avatar } from "./dom.js";
 import { icon, logo, shipLoader } from "./icons.js";
 import { t, lang, setLang, languages } from "./i18n.js";
-import { state, start, stop, subscribe, setProject } from "./state.js";
+import { state, start, stop, subscribe, setProject, loadMe, can, canSomewhere, roleSummary, grantProjects } from "./state.js";
 import { initPalette, showPalette } from "./palette.js";
-import { renderAuth } from "./views/auth.js";
+import { renderAuth, renderJoin } from "./views/auth.js";
+import * as access from "./views/access.js";
 import * as overview from "./views/overview.js";
 import * as apps from "./views/apps.js";
 import * as appForm from "./views/appform.js";
@@ -51,6 +52,7 @@ const routes = [
   ["/nodes/:name", nodes.renderDetail],
   ["/events", eventsView.render],
   ["/settings", settings.render],
+  ["/access", access.render],
 ];
 
 const nav = [
@@ -59,8 +61,22 @@ const nav = [
   ["nav.network", [["/services", "nav.services", "globe"], ["/routes", "nav.routes", "route"]]],
   ["nav.configuration", [["/config", "nav.config", "key"]]],
   ["nav.cluster", [["/nodes", "nav.nodes", "server"], ["/events", "nav.events", "activity"]]],
-  [null, [["/settings", "nav.settings", "settings"]]],
+  [null, [["/access", "nav.access", "shield"], ["/settings", "nav.settings", "settings"]]],
 ];
+
+// What a role needs to see a page (pages not listed are open to everyone).
+const navNeeds = {
+  "/apps": ["deployments", "daemonsets"],
+  "/jobs": ["jobs", "cronjobs"],
+  "/pods": ["pods"],
+  "/services": ["services"],
+  "/routes": ["ingresses"],
+  "/config": ["configmaps", "secrets"],
+  "/nodes": ["nodes"],
+  "/events": ["events"],
+};
+const navVisible = (href) => !navNeeds[href] || navNeeds[href].some((r) => canSomewhere("list", r));
+setPermit(can);
 
 function match(path) {
   for (const [pattern, view] of routes) {
@@ -95,21 +111,29 @@ const toggleTheme = () => setTheme(document.documentElement.dataset.theme === "l
 
 function paletteActions() {
   return [
-    { label: t("apps.new"), icon: "plus", run: () => { location.hash = "#/apps/new"; } },
-    { label: t("jobs.newCron"), icon: "calendar", run: () => { location.hash = "#/cronjobs/new"; } },
-    { label: t("config.new"), icon: "key", run: () => { location.hash = "#/config/new"; } },
-    { label: t("routes.new"), icon: "route", run: () => { location.hash = "#/routes/new"; } },
+    can("create", "deployments") && { label: t("apps.new"), icon: "plus", run: () => { location.hash = "#/apps/new"; } },
+    can("create", "cronjobs") && { label: t("jobs.newCron"), icon: "calendar", run: () => { location.hash = "#/cronjobs/new"; } },
+    can("create", "configmaps") && { label: t("config.new"), icon: "key", run: () => { location.hash = "#/config/new"; } },
+    can("create", "ingresses") && { label: t("routes.new"), icon: "route", run: () => { location.hash = "#/routes/new"; } },
+    { label: t("nav.access"), icon: "shield", run: () => { location.hash = "#/access"; } },
     { label: t("palette.toggleTheme"), icon: "sun", run: toggleTheme },
     { label: t("palette.switchLang"), icon: "globe", run: () => { setLang(lang() === "uk" ? "en" : "uk"); boot(); } },
     { label: t("nav.logout"), icon: "logout", run: logout },
-  ];
+  ].filter(Boolean);
+}
+
+/** [name, color] of every project the user can pick. */
+function projectChoices() {
+  const out = state.projects.map((p) => [p.metadata.name, p.spec.color || "var(--accent)"]);
+  for (const name of grantProjects()) if (!out.some(([n]) => n === name)) out.push([name, "var(--accent)"]);
+  return out;
 }
 
 function projectSwitcher() {
   const wrap = h("div", { class: "menu-wrap" });
   const label = () => {
-    const p = state.projects.find((x) => x.metadata.name === state.project);
-    return [h("span", { class: "project-dot", style: { background: p?.spec.color || "var(--faint)" } }), h("span", null, p ? p.metadata.name : t("projects.all"))];
+    const choice = projectChoices().find(([name]) => name === state.project);
+    return [h("span", { class: "project-dot", style: { background: choice?.[1] || "var(--faint)" } }), h("span", null, choice ? choice[0] : t("projects.all"))];
   };
   const btn = h("button", { class: "btn small", onclick: (e) => { e.stopPropagation(); toggle(); } }, label(), icon("chevronDown", 14));
   let menu = null;
@@ -120,10 +144,10 @@ function projectSwitcher() {
       h("span", { class: "project-dot", style: { background: color } }), text, state.project === name ? icon("check", 14) : null);
     menu = h("div", { class: "menu left" },
       item("", "var(--faint)", t("projects.all")),
-      state.projects.length ? h("div", { class: "menu-sep" }) : null,
-      state.projects.map((p) => item(p.metadata.name, p.spec.color || "var(--accent)", p.metadata.name)),
-      h("div", { class: "menu-sep" }),
-      h("button", { class: "menu-item", onclick: () => { close(); location.hash = "#/settings?projects"; } }, icon("folder", 14), t("projects.manage")));
+      projectChoices().length ? h("div", { class: "menu-sep" }) : null,
+      projectChoices().map(([name, color]) => item(name, color, name)),
+      can("create", "projects", "") ? h("div", { class: "menu-sep" }) : null,
+      can("create", "projects", "") ? h("button", { class: "menu-item", onclick: () => { close(); location.hash = "#/settings?projects"; } }, icon("folder", 14), t("projects.manage")) : null);
     wrap.appendChild(menu);
     setTimeout(() => document.addEventListener("click", close), 0);
   };
@@ -137,6 +161,8 @@ function layout() {
     h("a", { class: "brand", href: "#/" }, logo(22), "flotilla", h("span", { class: "version" }, state.info.version ? "v" + state.info.version.replace(/-dev$/, "") : "")),
     h("nav", { id: "nav" }),
     h("div", { class: "sidebar-foot" },
+      state.me && !state.me.insecure ? h("a", { class: "me-chip", href: "#/access", title: t("access.myAccess") },
+        avatar(state.me.name), h("span", { class: "me-text" }, h("b", null, state.me.name), h("span", { class: "faint small" }, roleSummary()))) : null,
       h("div", { class: "live", id: "live" }, h("span", { class: "dot" }), h("span", { id: "live-text" })),
       h("div", { class: "faint small" }, h("kbd", null, "Ctrl"), " ", h("kbd", null, "K"), " ", t("palette.hint"))));
   const top = h("header", { class: "topbar" },
@@ -166,9 +192,9 @@ function renderNav() {
   };
   const problems = state.pods.filter((p) => ["CrashLoopBackOff", "Unschedulable", "StartError"].includes(p.status.reason)).length
     + state.nodes.filter((n) => n.status.state !== "Ready").length;
-  mount(el, nav.map(([title, links]) => h("div", { class: "nav-section" },
+  mount(el, nav.filter(([, links]) => links.some(([href]) => navVisible(href))).map(([title, links]) => h("div", { class: "nav-section" },
     title ? h("div", { class: "nav-title" }, t(title)) : null,
-    links.map(([href, key, ico]) => {
+    links.filter(([href]) => navVisible(href)).map(([href, key, ico]) => {
       const active = href === "/" ? path === "/" : path.startsWith(href) || (href === "/apps" && path.startsWith("/daemonsets")) || (href === "/jobs" && path.startsWith("/cronjobs"));
       const badge = href === "/" && problems ? h("span", { class: "badge bad" }, problems) : counts[href] ? h("span", { class: "badge" }, counts[href]) : null;
       return h("a", { href: "#" + href, class: `nav-link ${active ? "active" : ""}` }, icon(ico, 16), h("span", null, t(key)), badge);
@@ -181,6 +207,7 @@ function renderNav() {
 }
 
 function route() {
+  if (currentPath().startsWith("/join/")) return boot();
   const content = document.getElementById("content");
   if (!content) return;
   current?.destroy?.();
@@ -225,12 +252,20 @@ async function boot() {
     setTimeout(boot, 3000);
     return;
   }
+  const path = currentPath();
+  if (status.configured && path.startsWith("/join/")) {
+    stop();
+    hideBoot();
+    renderJoin(root, decodeURIComponent(path.slice("/join/".length)), boot);
+    return;
+  }
   if (!status.configured || !status.authenticated) {
     stop();
     hideBoot();
     renderAuth(root, status, boot);
     return;
   }
+  await loadMe();
   if (!state.loaded) await start();
   hideBoot();
   layout();

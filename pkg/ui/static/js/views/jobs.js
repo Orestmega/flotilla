@@ -1,9 +1,9 @@
 // Jobs (one-off runs) and cron jobs (scheduled tasks).
 import { post, put, del, get, enc } from "../api.js";
-import { h, mount, patch, age, dateTime, busy, toast, confirmDialog, infoGrid, joinCommand, splitCommand, emptyState, iconButton, pill } from "../dom.js";
+import { h, mount, patch, age, dateTime, busy, toast, confirmDialog, infoGrid, joinCommand, splitCommand, emptyState, iconButton, pill, allow } from "../dom.js";
 import { icon } from "../icons.js";
 import { t } from "../i18n.js";
-import { state, job, cronjob, appPods, PROJECT_LABEL } from "../state.js";
+import { state, job, cronjob, appPods, PROJECT_LABEL, projOf } from "../state.js";
 import { pageHeader, breadcrumb, tabs, eventsTable, jobStatusPill, podStatusPill, logViewer, errorBox, describeSchedule, openLogs } from "./common.js";
 
 const NAME_RE = /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/;
@@ -37,8 +37,8 @@ export function renderList(root) {
   const body = h("div");
   mount(root,
     pageHeader(t("nav.jobs"), t("jobs.subtitle"),
-      h("a", { class: "btn", href: "#/jobs/new" }, icon("play", 15), t("jobs.newJob")),
-      h("a", { class: "btn primary", href: "#/cronjobs/new" }, icon("calendar", 15), t("jobs.newCron"))),
+      h("a", { class: "btn", href: "#/jobs/new", can: ["create", "jobs"] }, icon("play", 15), t("jobs.newJob")),
+      h("a", { class: "btn primary", href: "#/cronjobs/new", can: ["create", "cronjobs"] }, icon("calendar", 15), t("jobs.newCron"))),
     body);
   function draw() {
     const tb = tabs([
@@ -53,7 +53,7 @@ export function renderList(root) {
 
 function cronTable() {
   if (!state.cronjobs.length) {
-    return emptyState("calendar", t("jobs.noCron"), t("jobs.noCronHint"), h("a", { class: "btn primary", href: "#/cronjobs/new" }, icon("plus", 15), t("jobs.newCron")), h("a", { class: "btn", href: "#/apps/new/backup" }, icon("sparkles", 15), t("templates.backup.title")));
+    return emptyState("calendar", t("jobs.noCron"), t("jobs.noCronHint"), h("a", { class: "btn primary", href: "#/cronjobs/new", can: ["create", "cronjobs"] }, icon("plus", 15), t("jobs.newCron")), h("a", { class: "btn", href: "#/apps/new/backup" }, icon("sparkles", 15), t("templates.backup.title")));
   }
   return h("div", { class: "table-wrap" }, h("table", null,
     h("thead", null, h("tr", null, ["jobs.name", "jobs.schedule", "jobs.lastRun", "jobs.nextRun", ""].map((k) => h("th", null, k ? t(k) : "")))),
@@ -67,7 +67,7 @@ function cronTable() {
 
 function jobTable() {
   const jobs = [...state.jobs].sort((a, b) => new Date(b.metadata.creationTimestamp) - new Date(a.metadata.creationTimestamp));
-  if (!jobs.length) return emptyState("play", t("jobs.noJobs"), t("jobs.noJobsHint"), h("a", { class: "btn primary", href: "#/jobs/new" }, icon("play", 15), t("jobs.newJob")));
+  if (!jobs.length) return emptyState("play", t("jobs.noJobs"), t("jobs.noJobsHint"), h("a", { class: "btn primary", href: "#/jobs/new", can: ["create", "jobs"] }, icon("play", 15), t("jobs.newJob")));
   return h("div", { class: "table-wrap" }, h("table", null,
     h("thead", null, h("tr", null, ["jobs.name", "jobs.status", "jobs.completions", "jobs.duration", "jobs.started", ""].map((k) => h("th", null, k ? t(k) : "")))),
     h("tbody", null, jobs.map((j) => {
@@ -102,15 +102,15 @@ export function renderCronJob(root, { name }) {
     patch(root,
       breadcrumb(h("a", { href: "#/jobs" }, t("nav.jobs")), name),
       pageHeader([h("h1", null, name), c.spec.suspend ? pill(t("jobs.paused"), "muted") : pill(t("jobs.activeSchedule"), "ok")], describeSchedule(c.spec.schedule),
-        iconButton("play", t("jobs.runNow"), (e) => runNow(e.currentTarget, name), "primary"),
-        iconButton(c.spec.suspend ? "play" : "pause", c.spec.suspend ? t("jobs.resume") : t("jobs.pause"), (e) => busy(e.currentTarget, async () => {
+        allow("create", "jobs", projOf(c)) && iconButton("play", t("jobs.runNow"), (e) => runNow(e.currentTarget, name), "primary"),
+        allow("update", "cronjobs", projOf(c)) && iconButton(c.spec.suspend ? "play" : "pause", c.spec.suspend ? t("jobs.resume") : t("jobs.pause"), (e) => busy(e.currentTarget, async () => {
           const cur = await get(`/api/v1/cronjobs/${enc(name)}`);
           cur.spec.suspend = !cur.spec.suspend;
           delete cur.metadata.resourceVersion;
           await put(`/api/v1/cronjobs/${enc(name)}`, cur);
         })),
-        h("a", { class: "btn", href: `#/cronjobs/${enc(name)}/edit` }, icon("edit", 15), t("common.edit")),
-        iconButton("trash", "", async () => {
+        h("a", { class: "btn", href: `#/cronjobs/${enc(name)}/edit`, can: ["update", "cronjobs", projOf(c)] }, icon("edit", 15), t("common.edit")),
+        allow("delete", "cronjobs", projOf(c)) && iconButton("trash", "", async () => {
           if (!await confirmDialog({ title: t("jobs.deleteCron"), message: t("jobs.deleteCronConfirm", { name }), confirmLabel: t("common.delete"), danger: true })) return;
           await del(`/api/v1/cronjobs/${enc(name)}`);
           toast(t("apps.deleted", { name }));
@@ -170,12 +170,12 @@ export function renderJob(root, { name }) {
     patch(root,
       breadcrumb(h("a", { href: "#/jobs?runs" }, t("nav.jobs")), owner ? h("a", { href: `#/cronjobs/${enc(owner.name)}` }, owner.name) : null, name),
       pageHeader([h("h1", { class: "mono" }, name), jobStatusPill(j)], j.status.message || null,
-        iconButton("refresh", t("jobs.rerun"), (e) => busy(e.currentTarget, async () => {
+        allow("create", "jobs", projOf(j)) && iconButton("refresh", t("jobs.rerun"), (e) => busy(e.currentTarget, async () => {
           const res = await post(`/api/v1/jobs/${enc(name)}/rerun`);
           toast(t("jobs.startedToast", { name: res.metadata.name }));
           location.hash = `#/jobs/${enc(res.metadata.name)}`;
         })),
-        iconButton("trash", "", async () => {
+        allow("delete", "jobs", projOf(j)) && iconButton("trash", "", async () => {
           if (!await confirmDialog({ title: t("jobs.deleteJob"), message: t("jobs.deleteJobConfirm", { name }), confirmLabel: t("common.delete"), danger: true })) return;
           await del(`/api/v1/jobs/${enc(name)}`);
           location.hash = "#/jobs?runs";

@@ -30,6 +30,8 @@ var Resources = []ResourceInfo{
 	{Kind: KindIngress, Plural: "ingresses", Aliases: []string{"ingress", "ing", "routes"}, New: func() Object { return &Ingress{} }},
 	{Kind: KindNotificationChannel, Plural: "notificationchannels", Aliases: []string{"notificationchannel", "notifiers", "notifier"}, New: func() Object { return &NotificationChannel{} }},
 	{Kind: KindProject, Plural: "projects", Aliases: []string{"project", "proj"}, New: func() Object { return &Project{} }},
+	{Kind: KindRole, Plural: "roles", Aliases: []string{"role"}, New: func() Object { return &Role{} }},
+	{Kind: KindRoleBinding, Plural: "rolebindings", Aliases: []string{"rolebinding", "rb"}, New: func() Object { return &RoleBinding{} }},
 }
 
 // PersistedKinds lists the kinds stored in the state store.
@@ -139,6 +141,10 @@ func SpecOf(obj Object) any {
 	case *NotificationChannel:
 		return o.Spec
 	case *Project:
+		return o.Spec
+	case *Role:
+		return o.Spec
+	case *RoleBinding:
 		return o.Spec
 	}
 	return nil

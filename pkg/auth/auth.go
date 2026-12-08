@@ -1,16 +1,24 @@
-// Package auth protects the flotilla API.
+// Package auth knows who is calling the flotilla API.
 //
-// There are two ways to authenticate:
+// Like Kubernetes, flotilla separates authentication (who are you?) from
+// authorization (what may you do?, see package rbac). This package handles
+// the first part:
 //
-//   - People use the web UI: they set a password on first start and get a
-//     signed session cookie when they log in.
-//   - Machines (agents and the CLI) send the cluster token as a bearer token.
+//   - People have user accounts with a password and get a signed session
+//     cookie in the dashboard. There is no open sign-up: the first account
+//     is created on the computer running flotilla, later ones by an admin
+//     or through a one-time invite link.
+//   - Scripts and CI use service accounts with bearer tokens; people can
+//     also get a personal token for the CLI ("flotilla login").
+//   - Agents and local tools use the cluster token, which acts as the
+//     system itself and may do everything.
 //
 // Everything lives in a small JSON file (auth.json) next to the state
-// database, so it can be reset while the server is running.
+// database, so it can be repaired while the server is running.
 package auth
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/pbkdf2"
 	"crypto/rand"
@@ -18,11 +26,14 @@ import (
 	"crypto/subtle"
 	"encoding/base32"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -36,59 +47,181 @@ const (
 	// MinPasswordLength is the minimum accepted password length.
 	MinPasswordLength = 8
 
+	// LegacyAdmin is the account the single password of older versions
+	// becomes.
+	LegacyAdmin = "admin"
+
 	pbkdf2Iterations = 210_000
 	sessionLifetime  = 30 * 24 * time.Hour
 )
 
 // Errors returned by the store.
 var (
-	ErrNotConfigured    = errors.New("no password has been set yet")
-	ErrConfigured       = errors.New("a password is already set")
-	ErrWrongPassword    = errors.New("wrong password")
+	ErrNotConfigured    = errors.New("no account has been created yet")
+	ErrConfigured       = errors.New("an account already exists")
+	ErrWrongPassword    = errors.New("wrong user name or password")
 	ErrPasswordTooShort = fmt.Errorf("password must be at least %d characters", MinPasswordLength)
+	ErrBadName          = errors.New("names must be 1-40 lower case letters, digits, '-', '_' or '.', starting and ending with a letter or digit")
+	ErrExists           = errors.New("this name is already taken")
+	ErrNotFound         = errors.New("not found")
+	ErrInviteInvalid    = errors.New("this invite link is invalid, used or expired")
+	ErrDisabled         = errors.New("this account is disabled")
 )
 
-type fileData struct {
-	PasswordHash string `json:"passwordHash,omitempty"`
-	SessionKey   string `json:"sessionKey"`
-	ClusterToken string `json:"clusterToken"`
+// Kinds of identities.
+const (
+	KindUser           = "User"
+	KindServiceAccount = "ServiceAccount"
+	// KindSystem is the cluster token: agents, controllers and local tools.
+	KindSystem = "System"
+)
+
+// Identity is an authenticated caller.
+type Identity struct {
+	Kind string `json:"kind"`
+	Name string `json:"name"`
 }
 
-// Store manages the password, session signing key and cluster token.
+// System is the identity of the cluster token.
+var System = Identity{Kind: KindSystem, Name: "system"}
+
+func (i Identity) String() string { return strings.ToLower(i.Kind) + ":" + i.Name }
+
+type ctxKey struct{}
+
+// WithIdentity returns a context carrying id.
+func WithIdentity(ctx context.Context, id Identity) context.Context {
+	return context.WithValue(ctx, ctxKey{}, id)
+}
+
+// IdentityFrom returns the identity stored in ctx.
+func IdentityFrom(ctx context.Context) (Identity, bool) {
+	id, ok := ctx.Value(ctxKey{}).(Identity)
+	return id, ok
+}
+
+var nameRe = regexp.MustCompile(`^[a-z0-9]([a-z0-9._-]{0,38}[a-z0-9])?$`)
+
+// ValidName reports whether s can be a user or service account name.
+func ValidName(s string) bool { return nameRe.MatchString(s) }
+
+// ---------------------------------------------------------------- file format
+
+type fileData struct {
+	// PasswordHash is the single dashboard password of versions before
+	// user accounts; Open moves it to the "admin" user.
+	PasswordHash    string                     `json:"passwordHash,omitempty"`
+	SessionKey      string                     `json:"sessionKey"`
+	ClusterToken    string                     `json:"clusterToken"`
+	Users           map[string]*userRecord     `json:"users,omitempty"`
+	ServiceAccounts map[string]*serviceAccount `json:"serviceAccounts,omitempty"`
+	Tokens          []*tokenRecord             `json:"tokens,omitempty"`
+	Invites         []*inviteRecord            `json:"invites,omitempty"`
+}
+
+type userRecord struct {
+	// PasswordHash is empty after "flotilla reset-password": the user then
+	// chooses a new password on the computer running flotilla.
+	PasswordHash string     `json:"passwordHash,omitempty"`
+	Created      time.Time  `json:"created"`
+	LastLogin    *time.Time `json:"lastLogin,omitempty"`
+	Disabled     bool       `json:"disabled,omitempty"`
+}
+
+type serviceAccount struct {
+	Description string    `json:"description,omitempty"`
+	Created     time.Time `json:"created"`
+}
+
+type tokenRecord struct {
+	ID      string    `json:"id"`
+	Hash    string    `json:"hash"` // sha256 of the token; the token itself is shown once
+	Kind    string    `json:"kind"`
+	Name    string    `json:"name"`
+	Label   string    `json:"label,omitempty"`
+	Created time.Time `json:"created"`
+}
+
+type inviteRecord struct {
+	ID        string    `json:"id"`
+	Hash      string    `json:"hash"`
+	Role      string    `json:"role"`
+	Project   string    `json:"project,omitempty"`
+	CreatedBy string    `json:"createdBy,omitempty"`
+	Created   time.Time `json:"created"`
+	Expires   time.Time `json:"expires"`
+}
+
+// UserInfo describes an account (without secrets).
+type UserInfo struct {
+	Name          string     `json:"name"`
+	Created       time.Time  `json:"created"`
+	LastLogin     *time.Time `json:"lastLogin,omitempty"`
+	Disabled      bool       `json:"disabled,omitempty"`
+	PasswordReset bool       `json:"passwordReset,omitempty"`
+}
+
+// ServiceAccountInfo describes a service account.
+type ServiceAccountInfo struct {
+	Name        string    `json:"name"`
+	Description string    `json:"description,omitempty"`
+	Created     time.Time `json:"created"`
+	Tokens      int       `json:"tokens"`
+}
+
+// InviteInfo describes an invite (without its token).
+type InviteInfo struct {
+	ID        string    `json:"id"`
+	Role      string    `json:"role"`
+	Project   string    `json:"project,omitempty"`
+	CreatedBy string    `json:"createdBy,omitempty"`
+	Created   time.Time `json:"created"`
+	Expires   time.Time `json:"expires"`
+}
+
+func (r *inviteRecord) info() InviteInfo {
+	return InviteInfo{ID: r.ID, Role: r.Role, Project: r.Project, CreatedBy: r.CreatedBy, Created: r.Created, Expires: r.Expires}
+}
+
+// ---------------------------------------------------------------- store
+
+// Store manages accounts, sessions and tokens.
 type Store struct {
-	path string
-	mu   sync.Mutex
-	now  func() time.Time
+	path     string
+	mu       sync.Mutex
+	now      func() time.Time
+	migrated bool
 }
 
 // Open loads (or creates) the auth file in dataDir.
 func Open(dataDir string) (*Store, error) {
 	s := &Store{path: filepath.Join(dataDir, FileName), now: time.Now}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	d, err := s.read()
+	err := s.update(func(d *fileData) error {
+		if d.SessionKey == "" {
+			d.SessionKey = randomString(32)
+		}
+		if d.ClusterToken == "" {
+			d.ClusterToken = newToken("flt_")
+		}
+		if d.PasswordHash != "" && len(d.Users) == 0 {
+			d.Users = map[string]*userRecord{LegacyAdmin: {PasswordHash: d.PasswordHash, Created: s.now().UTC()}}
+			s.migrated = true
+		}
+		d.PasswordHash = ""
+		return nil
+	})
 	if err != nil {
 		return nil, err
-	}
-	changed := false
-	if d.SessionKey == "" {
-		d.SessionKey = randomString(32)
-		changed = true
-	}
-	if d.ClusterToken == "" {
-		d.ClusterToken = newToken()
-		changed = true
-	}
-	if changed {
-		if err := s.write(d); err != nil {
-			return nil, err
-		}
 	}
 	return s, nil
 }
 
-// TokenFile returns the token stored in dataDir without creating anything.
-// The CLI uses it to talk to a server on the same machine.
+// Migrated reports whether Open turned the password of an older version
+// into the "admin" account (which then needs the cluster-admin role).
+func (s *Store) Migrated() bool { return s.migrated }
+
+// TokenFile returns the cluster token stored in dataDir without creating
+// anything. The CLI uses it to talk to a server on the same machine.
 func TokenFile(dataDir string) (string, error) {
 	b, err := os.ReadFile(filepath.Join(dataDir, FileName))
 	if err != nil {
@@ -101,19 +234,50 @@ func TokenFile(dataDir string) (string, error) {
 	return d.ClusterToken, nil
 }
 
-// ResetPassword removes the password from the auth file in dataDir. The next
-// visit to the web UI will ask for a new one.
-func ResetPassword(dataDir string) error {
+// ResetPassword forgets the password of a user in dataDir, who then
+// chooses a new one in the dashboard on this computer. Without a name it
+// picks "admin", or the only account. It returns the user's name.
+func ResetPassword(dataDir, name string) (string, error) {
 	s := &Store{path: filepath.Join(dataDir, FileName), now: time.Now}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	d, err := s.read()
-	if err != nil {
-		return err
+	err := s.update(func(d *fileData) error {
+		if d.PasswordHash != "" { // an older version's file: start over
+			d.PasswordHash = ""
+			name = ""
+			return nil
+		}
+		if name == "" {
+			switch {
+			case d.Users[LegacyAdmin] != nil:
+				name = LegacyAdmin
+			case len(d.Users) == 1:
+				for n := range d.Users {
+					name = n
+				}
+			case len(d.Users) == 0:
+				return ErrNotConfigured
+			default:
+				return fmt.Errorf("several accounts exist, choose one with --user: %s", strings.Join(userNames(d), ", "))
+			}
+		}
+		u := d.Users[name]
+		if u == nil {
+			return fmt.Errorf("no account named %q (accounts: %s)", name, strings.Join(userNames(d), ", "))
+		}
+		u.PasswordHash = ""
+		u.Disabled = false
+		d.SessionKey = randomString(32) // log out every session
+		return nil
+	})
+	return name, err
+}
+
+func userNames(d *fileData) []string {
+	names := make([]string, 0, len(d.Users))
+	for n := range d.Users {
+		names = append(names, n)
 	}
-	d.PasswordHash = ""
-	d.SessionKey = randomString(32) // log out every session
-	return s.write(d)
+	sort.Strings(names)
+	return names
 }
 
 func (s *Store) read() (fileData, error) {
@@ -150,8 +314,306 @@ func (s *Store) load() fileData {
 	return d
 }
 
-// Configured reports whether a password has been set.
-func (s *Store) Configured() bool { return s.load().PasswordHash != "" }
+// update reads the file, applies fn and writes the result if fn succeeds.
+func (s *Store) update(fn func(*fileData) error) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	d, err := s.read()
+	if err != nil {
+		return err
+	}
+	if d.Users == nil {
+		d.Users = map[string]*userRecord{}
+	}
+	if d.ServiceAccounts == nil {
+		d.ServiceAccounts = map[string]*serviceAccount{}
+	}
+	if err := fn(&d); err != nil {
+		return err
+	}
+	return s.write(d)
+}
+
+// ---------------------------------------------------------------- setup
+
+// SetupState says whether the dashboard must first create an account
+// (user == "") or let a user choose a new password after a reset.
+func (s *Store) SetupState() (needed bool, user string) {
+	d := s.load()
+	if len(d.Users) == 0 {
+		return true, ""
+	}
+	for _, n := range userNames(&d) {
+		if d.Users[n].PasswordHash == "" {
+			return true, n
+		}
+	}
+	return false, ""
+}
+
+// Configured reports whether at least one account can log in.
+func (s *Store) Configured() bool {
+	needed, user := s.SetupState()
+	return !needed || user != ""
+}
+
+// Setup creates the first account, or sets the new password of an account
+// whose password was reset. It reports whether a new account was created
+// (which then needs the cluster-admin role).
+func (s *Store) Setup(name, password string) (created bool, err error) {
+	if len(password) < MinPasswordLength {
+		return false, ErrPasswordTooShort
+	}
+	err = s.update(func(d *fileData) error {
+		if len(d.Users) == 0 {
+			if !ValidName(name) {
+				return ErrBadName
+			}
+			now := s.now().UTC()
+			d.Users[name] = &userRecord{PasswordHash: hashPassword(password), Created: now, LastLogin: &now}
+			created = true
+			return nil
+		}
+		u := d.Users[name]
+		if u == nil || u.PasswordHash != "" {
+			return ErrConfigured
+		}
+		u.PasswordHash = hashPassword(password)
+		return nil
+	})
+	return created, err
+}
+
+// ---------------------------------------------------------------- users
+
+// Login checks a user's password and records the login.
+func (s *Store) Login(name, password string) error {
+	d := s.load()
+	u := d.Users[name]
+	if u == nil || u.PasswordHash == "" {
+		hashPassword(password) // spend the same time as a real check
+		return ErrWrongPassword
+	}
+	if !verifyPassword(u.PasswordHash, password) {
+		return ErrWrongPassword
+	}
+	if u.Disabled {
+		return ErrDisabled
+	}
+	return s.update(func(d *fileData) error {
+		if u := d.Users[name]; u != nil {
+			now := s.now().UTC()
+			u.LastLogin = &now
+		}
+		return nil
+	})
+}
+
+// Users lists the accounts.
+func (s *Store) Users() []UserInfo {
+	d := s.load()
+	out := make([]UserInfo, 0, len(d.Users))
+	for _, n := range userNames(&d) {
+		u := d.Users[n]
+		out = append(out, UserInfo{Name: n, Created: u.Created, LastLogin: u.LastLogin, Disabled: u.Disabled, PasswordReset: u.PasswordHash == ""})
+	}
+	return out
+}
+
+// UserExists reports whether an account exists.
+func (s *Store) UserExists(name string) bool {
+	d := s.load()
+	return d.Users[name] != nil
+}
+
+// CreateUser adds an account.
+func (s *Store) CreateUser(name, password string) error {
+	if !ValidName(name) {
+		return ErrBadName
+	}
+	if len(password) < MinPasswordLength {
+		return ErrPasswordTooShort
+	}
+	return s.update(func(d *fileData) error {
+		if d.Users[name] != nil {
+			return ErrExists
+		}
+		d.Users[name] = &userRecord{PasswordHash: hashPassword(password), Created: s.now().UTC()}
+		return nil
+	})
+}
+
+// SetPassword replaces a user's password (by an admin). The user's
+// sessions end because they are bound to the password.
+func (s *Store) SetPassword(name, password string) error {
+	if len(password) < MinPasswordLength {
+		return ErrPasswordTooShort
+	}
+	return s.update(func(d *fileData) error {
+		u := d.Users[name]
+		if u == nil {
+			return ErrNotFound
+		}
+		u.PasswordHash = hashPassword(password)
+		return nil
+	})
+}
+
+// ChangePassword replaces a user's own password after checking the
+// current one.
+func (s *Store) ChangePassword(name, current, next string) error {
+	return s.update(func(d *fileData) error {
+		u := d.Users[name]
+		if u == nil || !verifyPassword(u.PasswordHash, current) {
+			return ErrWrongPassword
+		}
+		if len(next) < MinPasswordLength {
+			return ErrPasswordTooShort
+		}
+		u.PasswordHash = hashPassword(next)
+		return nil
+	})
+}
+
+// SetDisabled turns an account off or on. Disabled users cannot log in and
+// their sessions and tokens stop working.
+func (s *Store) SetDisabled(name string, disabled bool) error {
+	return s.update(func(d *fileData) error {
+		u := d.Users[name]
+		if u == nil {
+			return ErrNotFound
+		}
+		u.Disabled = disabled
+		return nil
+	})
+}
+
+// DeleteUser removes an account and its personal tokens.
+func (s *Store) DeleteUser(name string) error {
+	return s.update(func(d *fileData) error {
+		if d.Users[name] == nil {
+			return ErrNotFound
+		}
+		delete(d.Users, name)
+		d.Tokens = dropTokens(d.Tokens, KindUser, name)
+		return nil
+	})
+}
+
+func dropTokens(list []*tokenRecord, kind, name string) []*tokenRecord {
+	out := list[:0]
+	for _, t := range list {
+		if t.Kind != kind || t.Name != name {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+// ---------------------------------------------------------------- service accounts
+
+// ServiceAccounts lists the service accounts.
+func (s *Store) ServiceAccounts() []ServiceAccountInfo {
+	d := s.load()
+	names := make([]string, 0, len(d.ServiceAccounts))
+	for n := range d.ServiceAccounts {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	out := make([]ServiceAccountInfo, 0, len(names))
+	for _, n := range names {
+		sa := d.ServiceAccounts[n]
+		count := 0
+		for _, t := range d.Tokens {
+			if t.Kind == KindServiceAccount && t.Name == n {
+				count++
+			}
+		}
+		out = append(out, ServiceAccountInfo{Name: n, Description: sa.Description, Created: sa.Created, Tokens: count})
+	}
+	return out
+}
+
+// CreateServiceAccount adds a service account and returns its first token.
+func (s *Store) CreateServiceAccount(name, description string) (string, error) {
+	if !ValidName(name) {
+		return "", ErrBadName
+	}
+	var tok string
+	err := s.update(func(d *fileData) error {
+		if d.ServiceAccounts[name] != nil {
+			return ErrExists
+		}
+		d.ServiceAccounts[name] = &serviceAccount{Description: description, Created: s.now().UTC()}
+		tok = s.addToken(d, KindServiceAccount, name, "")
+		return nil
+	})
+	return tok, err
+}
+
+// RotateServiceAccountToken replaces every token of a service account
+// with a new one.
+func (s *Store) RotateServiceAccountToken(name string) (string, error) {
+	var tok string
+	err := s.update(func(d *fileData) error {
+		if d.ServiceAccounts[name] == nil {
+			return ErrNotFound
+		}
+		d.Tokens = dropTokens(d.Tokens, KindServiceAccount, name)
+		tok = s.addToken(d, KindServiceAccount, name, "")
+		return nil
+	})
+	return tok, err
+}
+
+// DeleteServiceAccount removes a service account and its tokens.
+func (s *Store) DeleteServiceAccount(name string) error {
+	return s.update(func(d *fileData) error {
+		if d.ServiceAccounts[name] == nil {
+			return ErrNotFound
+		}
+		delete(d.ServiceAccounts, name)
+		d.Tokens = dropTokens(d.Tokens, KindServiceAccount, name)
+		return nil
+	})
+}
+
+// ---------------------------------------------------------------- tokens
+
+// CreateUserToken checks a user's password and returns a personal API
+// token for the CLI.
+func (s *Store) CreateUserToken(name, password, label string) (string, error) {
+	if err := s.Login(name, password); err != nil {
+		return "", err
+	}
+	var tok string
+	err := s.update(func(d *fileData) error {
+		tok = s.addToken(d, KindUser, name, label)
+		return nil
+	})
+	return tok, err
+}
+
+// RevokeToken deletes one token (e.g. on "flotilla logout").
+func (s *Store) RevokeToken(tok string) error {
+	h := hashToken(tok)
+	return s.update(func(d *fileData) error {
+		out := d.Tokens[:0]
+		for _, t := range d.Tokens {
+			if t.Hash != h {
+				out = append(out, t)
+			}
+		}
+		d.Tokens = out
+		return nil
+	})
+}
+
+func (s *Store) addToken(d *fileData, kind, name, label string) string {
+	tok := newToken("flu_")
+	d.Tokens = append(d.Tokens, &tokenRecord{ID: randomString(6), Hash: hashToken(tok), Kind: kind, Name: name, Label: label, Created: s.now().UTC()})
+	return tok
+}
 
 // Token returns the current cluster token.
 func (s *Store) Token() string { return s.load().ClusterToken }
@@ -162,106 +624,196 @@ func (s *Store) CheckToken(t string) bool {
 	return tok != "" && subtle.ConstantTimeCompare([]byte(t), []byte(tok)) == 1
 }
 
+// LookupToken returns the identity a bearer token belongs to.
+func (s *Store) LookupToken(tok string) (Identity, bool) {
+	d := s.load()
+	if d.ClusterToken != "" && subtle.ConstantTimeCompare([]byte(tok), []byte(d.ClusterToken)) == 1 {
+		return System, true
+	}
+	h := hashToken(tok)
+	for _, t := range d.Tokens {
+		if subtle.ConstantTimeCompare([]byte(t.Hash), []byte(h)) != 1 {
+			continue
+		}
+		switch t.Kind {
+		case KindUser:
+			if u := d.Users[t.Name]; u == nil || u.Disabled {
+				return Identity{}, false
+			}
+		case KindServiceAccount:
+			if d.ServiceAccounts[t.Name] == nil {
+				return Identity{}, false
+			}
+		}
+		return Identity{Kind: t.Kind, Name: t.Name}, true
+	}
+	return Identity{}, false
+}
+
 // RegenerateToken replaces the cluster token. Agents on other computers
 // must be restarted with the new token.
 func (s *Store) RegenerateToken() (string, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	d, err := s.read()
-	if err != nil {
-		return "", err
-	}
-	d.ClusterToken = newToken()
-	return d.ClusterToken, s.write(d)
+	var tok string
+	err := s.update(func(d *fileData) error {
+		d.ClusterToken = newToken("flt_")
+		tok = d.ClusterToken
+		return nil
+	})
+	return tok, err
 }
 
-// Setup sets the first password. It fails if one is already set.
-func (s *Store) Setup(password string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	d, err := s.read()
-	if err != nil {
-		return err
+// ---------------------------------------------------------------- invites
+
+// CreateInvite makes a one-time sign-up link that gives the new account
+// role (in project, or the whole cluster). It returns the secret token.
+func (s *Store) CreateInvite(role, project, createdBy string, ttl time.Duration) (string, InviteInfo, error) {
+	tok := newToken("inv_")
+	now := s.now().UTC()
+	rec := &inviteRecord{ID: randomString(6), Hash: hashToken(tok), Role: role, Project: project, CreatedBy: createdBy, Created: now, Expires: now.Add(ttl)}
+	err := s.update(func(d *fileData) error {
+		d.Invites = append(pruneInvites(d.Invites, now), rec)
+		return nil
+	})
+	return tok, rec.info(), err
+}
+
+// Invites lists the invites that can still be used.
+func (s *Store) Invites() []InviteInfo {
+	d := s.load()
+	now := s.now()
+	var out []InviteInfo
+	for _, r := range pruneInvites(d.Invites, now) {
+		out = append(out, r.info())
 	}
-	if d.PasswordHash != "" {
-		return ErrConfigured
+	return out
+}
+
+// DeleteInvite revokes an invite.
+func (s *Store) DeleteInvite(id string) error {
+	return s.update(func(d *fileData) error {
+		for i, r := range d.Invites {
+			if r.ID == id {
+				d.Invites = append(d.Invites[:i], d.Invites[i+1:]...)
+				return nil
+			}
+		}
+		return ErrNotFound
+	})
+}
+
+// LookupInvite returns the invite a token belongs to, if it can be used.
+func (s *Store) LookupInvite(tok string) (InviteInfo, bool) {
+	d := s.load()
+	if r := findInvite(d.Invites, tok, s.now()); r != nil {
+		return r.info(), true
+	}
+	return InviteInfo{}, false
+}
+
+// AcceptInvite creates an account from an invite and uses the invite up.
+func (s *Store) AcceptInvite(tok, name, password string) (InviteInfo, error) {
+	if !ValidName(name) {
+		return InviteInfo{}, ErrBadName
 	}
 	if len(password) < MinPasswordLength {
-		return ErrPasswordTooShort
+		return InviteInfo{}, ErrPasswordTooShort
 	}
-	d.PasswordHash = hashPassword(password)
-	return s.write(d)
+	var info InviteInfo
+	err := s.update(func(d *fileData) error {
+		r := findInvite(d.Invites, tok, s.now())
+		if r == nil {
+			return ErrInviteInvalid
+		}
+		if d.Users[name] != nil {
+			return ErrExists
+		}
+		d.Users[name] = &userRecord{PasswordHash: hashPassword(password), Created: s.now().UTC()}
+		info = r.info()
+		out := d.Invites[:0]
+		for _, x := range d.Invites {
+			if x != r {
+				out = append(out, x)
+			}
+		}
+		d.Invites = out
+		return nil
+	})
+	return info, err
 }
 
-// ChangePassword replaces the password after verifying the current one.
-// Existing sessions are invalidated.
-func (s *Store) ChangePassword(current, next string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	d, err := s.read()
-	if err != nil {
-		return err
-	}
-	if d.PasswordHash == "" {
-		return ErrNotConfigured
-	}
-	if !verifyPassword(d.PasswordHash, current) {
-		return ErrWrongPassword
-	}
-	if len(next) < MinPasswordLength {
-		return ErrPasswordTooShort
-	}
-	d.PasswordHash = hashPassword(next)
-	return s.write(d)
-}
-
-// CheckPassword verifies a password.
-func (s *Store) CheckPassword(password string) error {
-	d := s.load()
-	if d.PasswordHash == "" {
-		return ErrNotConfigured
-	}
-	if !verifyPassword(d.PasswordHash, password) {
-		return ErrWrongPassword
+func findInvite(list []*inviteRecord, tok string, now time.Time) *inviteRecord {
+	h := hashToken(tok)
+	for _, r := range list {
+		if subtle.ConstantTimeCompare([]byte(r.Hash), []byte(h)) == 1 && now.Before(r.Expires) {
+			return r
+		}
 	}
 	return nil
 }
 
+func pruneInvites(list []*inviteRecord, now time.Time) []*inviteRecord {
+	out := list[:0]
+	for _, r := range list {
+		if now.Before(r.Expires) {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
 // ---------------------------------------------------------------- sessions
 
-// NewSession returns a signed session value and its expiry.
-func (s *Store) NewSession() (string, time.Time) {
+// NewSession returns a signed session value for a user and its expiry.
+func (s *Store) NewSession(name string) (string, time.Time) {
 	d := s.load()
 	exp := s.now().Add(sessionLifetime)
-	payload := strconv.FormatInt(exp.Unix(), 10)
-	return payload + "." + sign(d, payload), exp
+	payload := base64.RawURLEncoding.EncodeToString([]byte(name)) + "." + strconv.FormatInt(exp.Unix(), 10)
+	hash := ""
+	if u := d.Users[name]; u != nil {
+		hash = u.PasswordHash
+	}
+	return payload + "." + sign(d.SessionKey, payload, hash), exp
 }
 
-// ValidSession reports whether a session value is authentic and not expired.
-// Sessions are bound to the current password: changing it logs everyone out.
-func (s *Store) ValidSession(value string) bool {
-	payload, sig, ok := strings.Cut(value, ".")
+// ValidSession returns the user a session value belongs to. Sessions are
+// bound to the user's password: changing it logs that user out everywhere.
+func (s *Store) ValidSession(value string) (string, bool) {
+	i := strings.LastIndexByte(value, '.')
+	if i < 0 {
+		return "", false
+	}
+	payload, sig := value[:i], value[i+1:]
+	enc, expStr, ok := strings.Cut(payload, ".")
 	if !ok {
-		return false
+		return "", false
 	}
-	exp, err := strconv.ParseInt(payload, 10, 64)
+	exp, err := strconv.ParseInt(expStr, 10, 64)
 	if err != nil || s.now().Unix() > exp {
-		return false
+		return "", false
 	}
+	raw, err := base64.RawURLEncoding.DecodeString(enc)
+	if err != nil {
+		return "", false
+	}
+	name := string(raw)
 	d := s.load()
-	if d.PasswordHash == "" {
-		return false
+	u := d.Users[name]
+	if u == nil || u.PasswordHash == "" || u.Disabled {
+		return "", false
 	}
-	return hmac.Equal([]byte(sig), []byte(sign(d, payload)))
+	if !hmac.Equal([]byte(sig), []byte(sign(d.SessionKey, payload, u.PasswordHash))) {
+		return "", false
+	}
+	return name, true
 }
 
-func sign(d fileData, payload string) string {
-	mac := hmac.New(sha256.New, []byte(d.SessionKey))
-	mac.Write([]byte("session|" + payload + "|" + d.PasswordHash))
+func sign(key, payload, passwordHash string) string {
+	mac := hmac.New(sha256.New, []byte(key))
+	mac.Write([]byte("session|" + payload + "|" + passwordHash))
 	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
 }
 
-// ---------------------------------------------------------------- passwords
+// ---------------------------------------------------------------- helpers
 
 func hashPassword(password string) string {
 	salt := make([]byte, 16)
@@ -292,14 +844,19 @@ func verifyPassword(encoded, password string) bool {
 	return err == nil && subtle.ConstantTimeCompare(got, want) == 1
 }
 
+func hashToken(tok string) string {
+	sum := sha256.Sum256([]byte(tok))
+	return hex.EncodeToString(sum[:])
+}
+
 func randomString(n int) string {
 	b := make([]byte, n)
 	_, _ = rand.Read(b)
 	return base64.RawURLEncoding.EncodeToString(b)
 }
 
-func newToken() string {
+func newToken(prefix string) string {
 	b := make([]byte, 20)
 	_, _ = rand.Read(b)
-	return "flt_" + strings.ToLower(base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(b))
+	return prefix + strings.ToLower(base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(b))
 }

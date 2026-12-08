@@ -122,6 +122,30 @@ func moreTable(kind string, objs []api.Object) (*table, bool) {
 			p := o.(*api.Project)
 			t.rows = append(t.rows, []string{p.Metadata.Name, p.Spec.Description, humanAge(p.Metadata.CreationTimestamp)})
 		}
+	case api.KindRole:
+		t.headers = []string{"NAME", "BUILT-IN", "RULES", "DESCRIPTION", "AGE"}
+		for _, o := range objs {
+			r := o.(*api.Role)
+			builtin := "no"
+			if r.Metadata.Labels[api.LabelBuiltin] == "true" {
+				builtin = "yes"
+			}
+			t.rows = append(t.rows, []string{r.Metadata.Name, builtin, strconv.Itoa(len(r.Spec.Rules)), summarizeText(r.Spec.Description, 60), humanAge(r.Metadata.CreationTimestamp)})
+		}
+	case api.KindRoleBinding:
+		t.headers = []string{"NAME", "ROLE", "WHERE", "SUBJECTS", "AGE"}
+		for _, o := range objs {
+			b := o.(*api.RoleBinding)
+			where := "cluster"
+			if b.Spec.Project != "" {
+				where = "project " + b.Spec.Project
+			}
+			subjects := make([]string, 0, len(b.Spec.Subjects))
+			for _, s := range b.Spec.Subjects {
+				subjects = append(subjects, strings.ToLower(s.Kind)+"/"+s.Name)
+			}
+			t.rows = append(t.rows, []string{b.Metadata.Name, b.Spec.Role, where, summarize(subjects, 3), humanAge(b.Metadata.CreationTimestamp)})
+		}
 	default:
 		return nil, false
 	}

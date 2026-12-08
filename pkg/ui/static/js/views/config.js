@@ -1,9 +1,9 @@
 // Config maps and secrets: shared settings and passwords for apps.
 import { post, put, del, enc } from "../api.js";
-import { h, mount, patch, age, toast, confirmDialog, emptyState, iconButton, button, copyText } from "../dom.js";
+import { h, mount, patch, age, toast, confirmDialog, emptyState, iconButton, button, copyText, allow } from "../dom.js";
 import { icon } from "../icons.js";
 import { t } from "../i18n.js";
-import { state, usedBy, PROJECT_LABEL } from "../state.js";
+import { state, usedBy, PROJECT_LABEL, projOf } from "../state.js";
 import { pageHeader, breadcrumb, errorBox, objectLink } from "./common.js";
 
 const NAME_RE = /^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$/;
@@ -14,7 +14,7 @@ export function renderList(root) {
   let query = "";
   const body = h("div");
   mount(root,
-    pageHeader(t("nav.config"), t("config.subtitle"), h("a", { class: "btn primary", href: "#/config/new" }, icon("plus", 15), t("config.new"))),
+    pageHeader(t("nav.config"), t("config.subtitle"), h("a", { class: "btn primary", href: "#/config/new", can: ["create", "configmaps"] }, icon("plus", 15), t("config.new"))),
     h("div", { class: "toolbar" }, h("input", { type: "search", class: "search", placeholder: t("common.search"), oninput: (e) => { query = e.target.value.toLowerCase(); draw(); } })),
     body);
   function draw() {
@@ -23,7 +23,7 @@ export function renderList(root) {
       ...state.configmaps.map((o) => ({ o, kind: "configmap" })),
     ].filter(({ o }) => o.metadata.name.includes(query));
     if (!state.secrets.length && !state.configmaps.length) {
-      return patch(body, emptyState("key", t("config.empty"), t("config.emptyHint"), h("a", { class: "btn primary", href: "#/config/new" }, icon("plus", 15), t("config.new"))));
+      return patch(body, emptyState("key", t("config.empty"), t("config.emptyHint"), h("a", { class: "btn primary", href: "#/config/new", can: ["create", "configmaps"] }, icon("plus", 15), t("config.new"))));
     }
     patch(body, h("div", { class: "table-wrap" }, h("table", null,
       h("thead", null, h("tr", null, ["config.name", "config.type", "config.keys", "config.usedBy", "pods.age"].map((k) => h("th", null, t(k))))),
@@ -91,7 +91,7 @@ function editor(root, initialKind, existing) {
     breadcrumb(h("a", { href: "#/config" }, t("nav.config")), existing ? existing.metadata.name : t("config.new")),
     pageHeader(existing ? [icon(kind === "secret" ? "key" : "file", 20), h("h1", null, existing.metadata.name)] : t("config.new"),
       kind === "secret" ? t("config.secretHint") : t("config.configHint"),
-      existing ? iconButton("trash", t("common.delete"), async () => {
+      existing && allow("delete", resourceOf(kind), projOf(existing)) ? iconButton("trash", t("common.delete"), async () => {
         if (!await confirmDialog({ title: t("config.deleteTitle"), message: t("config.deleteConfirm", { name: existing.metadata.name, n: users.length }), confirmLabel: t("common.delete"), danger: true })) return;
         await del(`/api/v1/${resourceOf(kind)}/${enc(existing.metadata.name)}`);
         toast(t("apps.deleted", { name: existing.metadata.name }));

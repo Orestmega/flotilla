@@ -6,6 +6,8 @@ const RESOURCES = ["nodes", "pods", "deployments", "daemonsets", "replicasets", 
 // Lists filtered by the selected project.
 const PROJECT_SCOPED = ["pods", "deployments", "daemonsets", "replicasets", "services", "jobs", "cronjobs", "autoscalers", "configmaps", "secrets", "ingresses"];
 export const PROJECT_LABEL = "flotilla.io/project";
+/** The project an object belongs to ("" = none). */
+export const projOf = (o) => o?.metadata?.labels?.[PROJECT_LABEL] || "";
 
 export const state = {
   loaded: false,
@@ -15,6 +17,7 @@ export const state = {
   metrics: { pods: {}, nodes: {}, cluster: [] },
   project: localStorage.getItem("flotilla.project") || "",
   all: {},
+  me: null, // {kind, name, superuser, grants: [{role, project, binding, rules}]}
 };
 for (const r of RESOURCES) state[r] = [];
 
@@ -50,6 +53,57 @@ export function projectLabels() {
   return state.project ? { [PROJECT_LABEL]: state.project } : {};
 }
 
+// ------------------------------------------------------------ access (mirrors pkg/rbac)
+
+const PROJECT_RESOURCES = ["pods", "pods/log", "replicasets", "deployments", "services", "jobs", "cronjobs", "daemonsets",
+  "autoscalers", "configmaps", "secrets", "ingresses"];
+const ruleAllows = (r, verb, resource) =>
+  (r.verbs.includes("*") || r.verbs.includes(verb)) && (r.resources.includes("*") || r.resources.includes(resource));
+
+export async function loadMe() {
+  state.me = await get("/api/auth/whoami").catch(() => null);
+  // People who only work inside projects start in their first project.
+  const projects = grantProjects();
+  if (state.me && !state.me.superuser && !hasClusterGrant() && projects.length && !projects.includes(state.project)) {
+    state.project = projects[0];
+    localStorage.setItem("flotilla.project", state.project);
+  }
+}
+
+const hasClusterGrant = () => (state.me?.grants || []).some((g) => !g.project);
+/** Projects the user has a role in (besides cluster-wide roles). */
+export const grantProjects = () => [...new Set((state.me?.grants || []).map((g) => g.project).filter(Boolean))];
+
+/**
+ * can("update", "deployments", "shop"): may the signed-in user do this to an
+ * object of that project? project undefined = the project selected in the top bar.
+ */
+export function can(verb, resource, project) {
+  const me = state.me;
+  if (!me || me.superuser) return true; // the server decides anyway
+  const p = project === undefined ? state.project : project || "";
+  return me.grants.some((g) => {
+    if (g.project && (!PROJECT_RESOURCES.includes(resource) || g.project !== p)) return false;
+    return g.rules.some((r) => ruleAllows(r, verb, resource));
+  });
+}
+
+/** canSomewhere("list", "nodes"): allowed in at least one project or cluster-wide. */
+export function canSomewhere(verb, resource) {
+  const me = state.me;
+  if (!me || me.superuser) return true;
+  return me.grants.some((g) => (!g.project || PROJECT_RESOURCES.includes(resource)) && g.rules.some((r) => ruleAllows(r, verb, resource)));
+}
+
+/** A short description of the user's access, e.g. "cluster-admin" or "edit · shop". */
+export function roleSummary() {
+  const me = state.me;
+  if (!me) return "";
+  if (me.superuser) return me.insecure ? "no login" : "system";
+  if (!me.grants.length) return "—";
+  return me.grants.map((g) => (g.project ? `${g.role} · ${g.project}` : g.role)).join(", ");
+}
+
 let inflight = null;
 export async function refresh() {
   if (inflight) return inflight;
@@ -63,7 +117,7 @@ export async function refresh() {
       RESOURCES.forEach((r, i) => { state.all[r] = lists[i]; });
       state.events = events.items;
       if (metrics) state.metrics = metrics;
-      if (state.project && !state.all.projects.some((p) => p.metadata.name === state.project)) state.project = "";
+      if (state.project && !state.all.projects.some((p) => p.metadata.name === state.project) && !grantProjects().includes(state.project)) state.project = "";
       applyProject();
       state.loaded = true;
       notify();

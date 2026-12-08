@@ -1,6 +1,6 @@
 // Settings: appearance, notifications, projects, access.
 import { get, post, put, del, enc } from "../api.js";
-import { h, mount, patch, busy, toast, confirmDialog, copyBox, infoGrid, iconButton, age, pill, emptyState } from "../dom.js";
+import { h, mount, patch, busy, toast, confirmDialog, copyBox, infoGrid, iconButton, age, pill, emptyState, allow } from "../dom.js";
 import { icon } from "../icons.js";
 import { t, lang, setLang, languages } from "../i18n.js";
 import { state } from "../state.js";
@@ -32,10 +32,10 @@ export function render(root) {
   function draw() {
     const tb = tabs([
       ["general", t("settings.general"), generalTab, "settings"],
-      ["notify", t("notify.title"), notifyTab, "bell"],
-      ["projects", t("projects.title"), projectsTab, "folder"],
-      ["access", t("settings.access"), accessTab, "shield"],
-    ], active, (k) => { active = k; draw(); });
+      allow("list", "notificationchannels", "") && ["notify", t("notify.title"), notifyTab, "bell"],
+      allow("list", "projects", "") && ["projects", t("projects.title"), projectsTab, "folder"],
+      allow("get", "clustertoken", "") && ["access", t("settings.connect"), accessTab, "server"],
+    ].filter(Boolean), active, (k) => { active = k; draw(); });
     patch(body, tb);
   }
   draw();
@@ -71,7 +71,7 @@ function generalTab() {
 
 function notifyTab() {
   const list = h("div");
-  const form = kept("channel", channelForm);
+  const form = allow("create", "notificationchannels", "") ? kept("channel", channelForm) : null;
   const channels = state.all.notificationchannels;
   mount(list, channels.length ? h("div", { class: "cards" }, channels.map((c) => h("div", { class: "card" },
     h("div", { class: "card-head" },
@@ -80,7 +80,7 @@ function notifyTab() {
     h("div", { class: "row small", style: { marginBottom: "10px" } }, (c.spec.events || []).map((e) => h("span", { class: "tag" }, t("notify.ev." + e)))),
     c.status.lastError ? h("div", { class: "alert bad small" }, c.status.lastError) : null,
     h("div", { class: "faint small" }, c.status.lastSent ? t("notify.lastSent", { age: age(c.status.lastSent) }) : t("notify.neverSent")),
-    h("div", { class: "row", style: { marginTop: "12px" } },
+    !allow("update", "notificationchannels", "") ? null : h("div", { class: "row", style: { marginTop: "12px" } },
       iconButton("send", t("notify.test"), (e) => busy(e.currentTarget, async () => {
         await post(`/api/v1/notificationchannels/${enc(c.metadata.name)}/test`);
         toast(t("notify.testSent"));
@@ -155,11 +155,11 @@ function projectsTab() {
       h("td", null, h("div", { class: "name-cell" }, h("span", { class: "project-dot", style: { background: p.spec.color || "var(--accent)", width: "12px", height: "12px" } }), h("b", null, p.metadata.name))),
       h("td", { class: "muted" }, p.spec.description || ""),
       h("td", { class: "faint" }, t("projects.items", { n: count(p.metadata.name) })),
-      h("td", { class: "right" }, iconButton("trash", "", async () => {
+      h("td", { class: "right" }, !allow("delete", "projects", "") ? null : iconButton("trash", "", async () => {
         if (!await confirmDialog({ title: t("projects.delete"), message: t("projects.deleteConfirm", { name: p.metadata.name }), confirmLabel: t("common.delete"), danger: true })) return;
         await del(`/api/v1/projects/${enc(p.metadata.name)}`);
       }, "small danger icon-only"))))))) : null,
-    kept("project", projectForm));
+    allow("create", "projects", "") ? kept("project", projectForm) : null);
 }
 
 function projectForm(done) {
@@ -223,38 +223,7 @@ function accessTab() {
     h("div", null,
       h("div", { class: "card" }, h("h3", null, icon("server", 15), t("settings.connectTitle")), connectBox),
       h("div", { class: "card" }, h("h3", null, icon("key", 15), t("settings.tokenTitle")), h("p", { class: "hint" }, t("settings.tokenHint")), tokenBox)),
-    passwordCard());
-}
-
-function passwordCard() {
-  const current = h("input", { type: "password", autocomplete: "current-password", required: true });
-  const next = h("input", { type: "password", autocomplete: "new-password", required: true });
-  const repeat = h("input", { type: "password", autocomplete: "new-password", required: true });
-  const errors = h("div");
-  const submit = h("button", { class: "btn primary", type: "submit" }, t("settings.changePassword"));
-  return h("form", {
-  class: "card form",
-    onsubmit: async (e) => {
-      e.preventDefault();
-      mount(errors);
-      if (next.value !== repeat.value) return mount(errors, errorBox(t("auth.mismatch")));
-      submit.disabled = true;
-      try {
-        await post("/api/auth/password", { current: current.value, new: next.value });
-        current.value = next.value = repeat.value = "";
-        toast(t("settings.passwordChanged"));
-      } catch (err) {
-        mount(errors, errorBox(err.status === 401 ? t("settings.wrongCurrent") : err));
-      } finally {
-        submit.disabled = false;
-      }
-    },
-  },
-    h("h3", null, icon("shield", 15), t("settings.changePassword")),
-    h("label", { class: "field" }, h("span", { class: "field-label" }, t("settings.currentPassword")), current),
-    h("label", { class: "field" }, h("span", { class: "field-label" }, t("auth.newPassword")), next),
-    h("label", { class: "field" }, h("span", { class: "field-label" }, t("auth.repeat")), repeat),
-    errors,
-    h("div", { class: "row" }, submit),
-    h("p", { class: "hint", style: { marginTop: "10px" } }, t("settings.forgotHint")));
+    h("div", { class: "card" }, h("h3", null, icon("users", 15), t("settings.peopleTitle")),
+      h("p", { class: "muted" }, t("settings.peopleHint")),
+      h("a", { class: "btn", href: "#/access?users" }, icon("shield", 15), t("settings.openAccess"))));
 }

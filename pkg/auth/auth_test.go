@@ -1,9 +1,12 @@
 package auth
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -19,75 +22,159 @@ func newStore(t *testing.T) (*Store, string) {
 	return s, dir
 }
 
-func TestPasswordLifecycle(t *testing.T) {
+func TestAccountLifecycle(t *testing.T) {
 	s, dir := newStore(t)
 	if s.Configured() {
 		t.Fatal("fresh store must not be configured")
 	}
-	if err := s.Setup("short"); !errors.Is(err, ErrPasswordTooShort) {
+	if _, err := s.Setup("admin", "short"); !errors.Is(err, ErrPasswordTooShort) {
 		t.Fatalf("short password: %v", err)
 	}
-	if err := s.Setup("correct horse"); err != nil {
-		t.Fatal(err)
+	if _, err := s.Setup("Bad Name", "correct horse"); !errors.Is(err, ErrBadName) {
+		t.Fatalf("bad name: %v", err)
 	}
-	if err := s.Setup("another one"); !errors.Is(err, ErrConfigured) {
+	created, err := s.Setup("orest", "correct horse")
+	if err != nil || !created {
+		t.Fatalf("setup: %v %v", created, err)
+	}
+	if _, err := s.Setup("other", "another one"); !errors.Is(err, ErrConfigured) {
 		t.Fatalf("second setup: %v", err)
 	}
-	if err := s.CheckPassword("correct horse"); err != nil {
+	if err := s.Login("orest", "correct horse"); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.CheckPassword("wrong"); !errors.Is(err, ErrWrongPassword) {
+	if err := s.Login("orest", "wrong"); !errors.Is(err, ErrWrongPassword) {
 		t.Fatalf("wrong password: %v", err)
 	}
-
-	session, _ := s.NewSession()
-	if !s.ValidSession(session) {
-		t.Fatal("fresh session rejected")
+	if err := s.Login("nobody", "correct horse"); !errors.Is(err, ErrWrongPassword) {
+		t.Fatalf("unknown user: %v", err)
 	}
-	if s.ValidSession(session+"x") || s.ValidSession("123.abc") {
+
+	session, _ := s.NewSession("orest")
+	if name, ok := s.ValidSession(session); !ok || name != "orest" {
+		t.Fatalf("fresh session rejected: %q %v", name, ok)
+	}
+	if _, ok := s.ValidSession(session + "x"); ok {
 		t.Fatal("forged session accepted")
 	}
+	if _, ok := s.ValidSession("123.abc"); ok {
+		t.Fatal("garbage session accepted")
+	}
 
-	if err := s.ChangePassword("wrong", "new password"); !errors.Is(err, ErrWrongPassword) {
+	if err := s.ChangePassword("orest", "wrong", "new password"); !errors.Is(err, ErrWrongPassword) {
 		t.Fatalf("change with wrong current: %v", err)
 	}
-	if err := s.ChangePassword("correct horse", "new password"); err != nil {
+	if err := s.ChangePassword("orest", "correct horse", "new password"); err != nil {
 		t.Fatal(err)
 	}
-	if s.ValidSession(session) {
+	if _, ok := s.ValidSession(session); ok {
 		t.Fatal("changing the password must invalidate old sessions")
 	}
 
-	if err := ResetPassword(dir); err != nil {
+	name, err := ResetPassword(dir, "")
+	if err != nil || name != "orest" {
+		t.Fatalf("reset: %q %v", name, err)
+	}
+	needed, user := s.SetupState()
+	if !needed || user != "orest" {
+		t.Fatalf("after reset: needed=%v user=%q", needed, user)
+	}
+	if created, err := s.Setup("orest", "brand new pass"); err != nil || created {
+		t.Fatalf("choosing a new password: %v %v", created, err)
+	}
+	if err := s.Login("orest", "brand new pass"); err != nil {
 		t.Fatal(err)
 	}
-	if s.Configured() {
-		t.Fatal("reset did not clear the password")
+}
+
+func TestUsersAndDisabling(t *testing.T) {
+	s, _ := newStore(t)
+	_, _ = s.Setup("admin", "correct horse")
+	if err := s.CreateUser("olena", "password1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CreateUser("olena", "password1"); !errors.Is(err, ErrExists) {
+		t.Fatalf("duplicate: %v", err)
+	}
+	session, _ := s.NewSession("olena")
+	tok, err := s.CreateUserToken("olena", "password1", "cli")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if id, ok := s.LookupToken(tok); !ok || id != (Identity{Kind: KindUser, Name: "olena"}) {
+		t.Fatalf("token identity %v %v", id, ok)
+	}
+	if err := s.SetDisabled("olena", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Login("olena", "password1"); !errors.Is(err, ErrDisabled) {
+		t.Fatalf("disabled login: %v", err)
+	}
+	if _, ok := s.ValidSession(session); ok {
+		t.Fatal("a disabled user's session must stop working")
+	}
+	if _, ok := s.LookupToken(tok); ok {
+		t.Fatal("a disabled user's token must stop working")
+	}
+	_ = s.SetDisabled("olena", false)
+	if err := s.DeleteUser("olena"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := s.LookupToken(tok); ok {
+		t.Fatal("tokens must go with the user")
+	}
+	if len(s.Users()) != 1 {
+		t.Fatalf("users: %v", s.Users())
+	}
+}
+
+func TestLegacyPasswordBecomesAdmin(t *testing.T) {
+	dir := t.TempDir()
+	old := fileData{PasswordHash: hashPassword("old password"), SessionKey: "k", ClusterToken: "flt_x"}
+	b, _ := json.Marshal(old)
+	if err := os.WriteFile(filepath.Join(dir, FileName), b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !s.Migrated() {
+		t.Fatal("expected a migration")
+	}
+	if err := s.Login(LegacyAdmin, "old password"); err != nil {
+		t.Fatalf("the old password must keep working as admin: %v", err)
+	}
+	if s.Token() != "flt_x" {
+		t.Fatal("cluster token must survive the migration")
+	}
+	again, _ := Open(dir)
+	if again.Migrated() {
+		t.Fatal("migration must happen once")
 	}
 }
 
 func TestSessionExpiry(t *testing.T) {
 	s, _ := newStore(t)
-	_ = s.Setup("correct horse")
-	session, _ := s.NewSession()
+	_, _ = s.Setup("admin", "correct horse")
+	session, _ := s.NewSession("admin")
 	s.now = func() time.Time { return time.Now().Add(sessionLifetime + time.Hour) }
-	if s.ValidSession(session) {
+	if _, ok := s.ValidSession(session); ok {
 		t.Fatal("expired session accepted")
 	}
 }
 
-func TestToken(t *testing.T) {
+func TestClusterToken(t *testing.T) {
 	s, dir := newStore(t)
 	tok := s.Token()
 	if !strings.HasPrefix(tok, "flt_") || !s.CheckToken(tok) || s.CheckToken("flt_wrong") || s.CheckToken("") {
 		t.Fatalf("token checks failed for %q", tok)
 	}
+	if id, ok := s.LookupToken(tok); !ok || id != System {
+		t.Fatalf("cluster token identity: %v", id)
+	}
 	if fromFile, err := TokenFile(dir); err != nil || fromFile != tok {
 		t.Fatalf("TokenFile = %q, %v", fromFile, err)
-	}
-	again, _ := Open(dir)
-	if again.Token() != tok {
-		t.Fatal("token not persisted")
 	}
 	next, err := s.RegenerateToken()
 	if err != nil || next == tok || s.CheckToken(tok) {
@@ -95,22 +182,136 @@ func TestToken(t *testing.T) {
 	}
 }
 
+func TestServiceAccounts(t *testing.T) {
+	s, _ := newStore(t)
+	tok, err := s.CreateServiceAccount("ci", "deploys from GitHub")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if id, ok := s.LookupToken(tok); !ok || id != (Identity{Kind: KindServiceAccount, Name: "ci"}) {
+		t.Fatalf("sa identity %v", id)
+	}
+	next, err := s.RotateServiceAccountToken("ci")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := s.LookupToken(tok); ok {
+		t.Fatal("rotation must revoke the old token")
+	}
+	if _, ok := s.LookupToken(next); !ok {
+		t.Fatal("new token rejected")
+	}
+	if err := s.DeleteServiceAccount("ci"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := s.LookupToken(next); ok {
+		t.Fatal("deleting must revoke tokens")
+	}
+}
+
+func TestInvites(t *testing.T) {
+	s, _ := newStore(t)
+	tok, info, err := s.CreateInvite("edit", "shop", "admin", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := s.LookupInvite(tok); !ok || got.Role != "edit" || got.Project != "shop" {
+		t.Fatalf("lookup: %v %v", got, ok)
+	}
+	if _, err := s.AcceptInvite("inv_wrong", "olena", "password1"); !errors.Is(err, ErrInviteInvalid) {
+		t.Fatalf("wrong token: %v", err)
+	}
+	got, err := s.AcceptInvite(tok, "olena", "password1")
+	if err != nil || got.ID != info.ID {
+		t.Fatalf("accept: %v %v", got, err)
+	}
+	if _, err := s.AcceptInvite(tok, "taras", "password1"); !errors.Is(err, ErrInviteInvalid) {
+		t.Fatalf("an invite works once: %v", err)
+	}
+	expired, _, _ := s.CreateInvite("view", "", "admin", time.Hour)
+	s.now = func() time.Time { return time.Now().Add(2 * time.Hour) }
+	if _, ok := s.LookupInvite(expired); ok {
+		t.Fatal("expired invite accepted")
+	}
+	if len(s.Invites()) != 0 {
+		t.Fatal("expired invites must not be listed")
+	}
+}
+
+// ---------------------------------------------------------------- HTTP
+
+// fakeAccess grants users the roles in its map ("*" = everything).
+type fakeAccess struct {
+	roles map[string]string // user -> role
+	bound []string
+}
+
+func (f *fakeAccess) Allowed(id Identity, verb, resource, _ string) bool {
+	switch f.roles[id.Name] {
+	case "cluster-admin":
+		return true
+	case "view":
+		return verb == "get" || verb == "list"
+	}
+	return false
+}
+func (f *fakeAccess) Grants(id Identity) []Grant { return []Grant{{Role: f.roles[id.Name]}} }
+func (f *fakeAccess) Bind(s Identity, role, project string) error {
+	if f.roles == nil {
+		f.roles = map[string]string{}
+	}
+	f.roles[s.Name] = role
+	f.bound = append(f.bound, s.Name+"="+role+"@"+project)
+	return nil
+}
+func (f *fakeAccess) Forget(s Identity) error { delete(f.roles, s.Name); return nil }
+func (f *fakeAccess) RoleExists(n string) bool {
+	return n == "view" || n == "edit" || n == "cluster-admin"
+}
+func (f *fakeAccess) ClusterAdmins() []string {
+	var out []string
+	for u, r := range f.roles {
+		if r == "cluster-admin" {
+			out = append(out, u)
+		}
+	}
+	return out
+}
+
+type tester struct {
+	t *testing.T
+	h http.Handler
+}
+
+func (x tester) do(method, path, body string, mutate ...func(*http.Request)) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	req.RemoteAddr = "127.0.0.1:5555"
+	for _, m := range mutate {
+		m(req)
+	}
+	rec := httptest.NewRecorder()
+	x.h.ServeHTTP(rec, req)
+	return rec
+}
+
+func asUser(s *Store, name string) func(*http.Request) {
+	session, _ := s.NewSession(name)
+	return func(r *http.Request) {
+		r.AddCookie(&http.Cookie{Name: CookieName, Value: session})
+		r.Header.Set(RequestHeader, "1")
+	}
+}
+
 func TestMiddleware(t *testing.T) {
 	s, _ := newStore(t)
-	_ = s.Setup("correct horse")
-	h := NewHTTP(s)
-	api := h.Middleware(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }))
-	session, _ := s.NewSession()
-
-	do := func(method, path string, mutate func(*http.Request)) int {
-		req := httptest.NewRequest(method, path, nil)
-		if mutate != nil {
-			mutate(req)
-		}
-		rec := httptest.NewRecorder()
-		api.ServeHTTP(rec, req)
-		return rec.Code
-	}
+	_, _ = s.Setup("admin", "correct horse")
+	h := NewHTTP(s, &fakeAccess{})
+	var seen Identity
+	api := h.Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen, _ = IdentityFrom(r.Context())
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	session, _ := s.NewSession("admin")
 	cookie := func(r *http.Request) { r.AddCookie(&http.Cookie{Name: CookieName, Value: session}) }
 	cases := []struct {
 		name   string
@@ -118,54 +319,157 @@ func TestMiddleware(t *testing.T) {
 		path   string
 		mutate func(*http.Request)
 		want   int
+		who    Identity
 	}{
-		{"static files are public", "GET", "/index.html", nil, 204},
-		{"api needs auth", "GET", "/api/v1/pods", nil, 401},
-		{"valid token", "GET", "/api/v1/pods", func(r *http.Request) { r.Header.Set("Authorization", "Bearer "+s.Token()) }, 204},
-		{"wrong token", "GET", "/api/v1/pods", func(r *http.Request) { r.Header.Set("Authorization", "Bearer flt_nope") }, 401},
-		{"cookie read", "GET", "/api/v1/pods", cookie, 204},
-		{"cookie write without csrf header", "POST", "/api/v1/pods", cookie, 403},
-		{"cookie write with csrf header", "POST", "/api/v1/pods", func(r *http.Request) { cookie(r); r.Header.Set(RequestHeader, "1") }, 204},
+		{"static files are public", "GET", "/index.html", nil, 204, Identity{}},
+		{"api needs auth", "GET", "/api/v1/pods", nil, 401, Identity{}},
+		{"cluster token", "GET", "/api/v1/pods", func(r *http.Request) { r.Header.Set("Authorization", "Bearer "+s.Token()) }, 204, System},
+		{"wrong token", "GET", "/api/v1/pods", func(r *http.Request) { r.Header.Set("Authorization", "Bearer flt_nope") }, 401, Identity{}},
+		{"cookie read", "GET", "/api/v1/pods", cookie, 204, Identity{Kind: KindUser, Name: "admin"}},
+		{"cookie write without csrf header", "POST", "/api/v1/pods", cookie, 403, Identity{}},
+		{"cookie write with csrf header", "POST", "/api/v1/pods", func(r *http.Request) { cookie(r); r.Header.Set(RequestHeader, "1") }, 204, Identity{Kind: KindUser, Name: "admin"}},
 	}
 	for _, c := range cases {
-		if got := do(c.method, c.path, c.mutate); got != c.want {
-			t.Errorf("%s: got %d, want %d", c.name, got, c.want)
+		seen = Identity{}
+		req := httptest.NewRequest(c.method, c.path, nil)
+		if c.mutate != nil {
+			c.mutate(req)
+		}
+		rec := httptest.NewRecorder()
+		api.ServeHTTP(rec, req)
+		if rec.Code != c.want || seen != c.who {
+			t.Errorf("%s: got %d as %v, want %d as %v", c.name, rec.Code, seen, c.want, c.who)
 		}
 	}
 }
 
-func TestSetupOnlyFromLoopback(t *testing.T) {
+func TestSetupCreatesClusterAdmin(t *testing.T) {
 	s, _ := newStore(t)
-	h := NewHTTP(s).Handler()
-	req := httptest.NewRequest("POST", "/api/auth/setup", strings.NewReader(`{"password":"correct horse"}`))
-	req.RemoteAddr = "192.168.1.50:5555"
-	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, req)
+	access := &fakeAccess{}
+	x := tester{t, NewHTTP(s, access).Handler()}
+	rec := x.do("POST", "/api/auth/setup", `{"username":"orest","password":"correct horse"}`, func(r *http.Request) { r.RemoteAddr = "192.168.1.50:5555" })
 	if rec.Code != http.StatusForbidden || s.Configured() {
 		t.Fatalf("remote setup: code %d, configured %v", rec.Code, s.Configured())
 	}
-	req = httptest.NewRequest("POST", "/api/auth/setup", strings.NewReader(`{"password":"correct horse"}`))
-	req.RemoteAddr = "127.0.0.1:5555"
-	rec = httptest.NewRecorder()
-	h.ServeHTTP(rec, req)
+	rec = x.do("POST", "/api/auth/setup", `{"username":"Orest","password":"correct horse"}`)
 	if rec.Code != http.StatusOK || !s.Configured() {
-		t.Fatalf("local setup: code %d", rec.Code)
+		t.Fatalf("local setup: code %d %s", rec.Code, rec.Body)
 	}
-	if c := rec.Result().Cookies(); len(c) == 0 || !c[0].HttpOnly || !s.ValidSession(c[0].Value) {
+	if access.roles["orest"] != "cluster-admin" {
+		t.Fatalf("the first account must become cluster-admin: %v", access.roles)
+	}
+	c := rec.Result().Cookies()
+	if len(c) == 0 || !c[0].HttpOnly {
 		t.Fatal("setup must log the user in with an HttpOnly session cookie")
+	}
+	if name, ok := s.ValidSession(c[0].Value); !ok || name != "orest" {
+		t.Fatal("setup cookie is not a session of the new user")
+	}
+}
+
+func TestUserManagementNeedsPermission(t *testing.T) {
+	s, _ := newStore(t)
+	_, _ = s.Setup("boss", "correct horse")
+	_ = s.CreateUser("viewer", "password1")
+	access := &fakeAccess{roles: map[string]string{"boss": "cluster-admin", "viewer": "view"}}
+	x := tester{t, NewHTTP(s, access).Handler()}
+
+	if rec := x.do("POST", "/api/auth/users", `{"username":"new","password":"password1","role":"view"}`, asUser(s, "viewer")); rec.Code != http.StatusForbidden {
+		t.Fatalf("a viewer must not create users: %d", rec.Code)
+	}
+	if rec := x.do("POST", "/api/auth/users", `{"username":"new","password":"password1","role":"edit"}`, asUser(s, "boss")); rec.Code != http.StatusCreated {
+		t.Fatalf("admin create: %d %s", rec.Code, rec.Body)
+	}
+	if access.roles["new"] != "edit" {
+		t.Fatal("created user did not get the role")
+	}
+	if rec := x.do("DELETE", "/api/auth/users/boss", "", asUser(s, "boss")); rec.Code != http.StatusConflict {
+		t.Fatalf("deleting yourself must be refused: %d", rec.Code)
+	}
+	if rec := x.do("PUT", "/api/auth/users/new", `{"disabled":true}`, asUser(s, "boss")); rec.Code != http.StatusOK {
+		t.Fatalf("disable: %d", rec.Code)
+	}
+	if rec := x.do("DELETE", "/api/auth/users/new", "", asUser(s, "boss")); rec.Code != http.StatusOK || s.UserExists("new") {
+		t.Fatalf("delete: %d", rec.Code)
+	}
+	if _, ok := access.roles["new"]; ok {
+		t.Fatal("deleting a user must remove their bindings")
+	}
+}
+
+func TestLastAdminIsProtected(t *testing.T) {
+	s, _ := newStore(t)
+	_, _ = s.Setup("boss", "correct horse")
+	_ = s.CreateUser("second", "password1")
+	access := &fakeAccess{roles: map[string]string{"boss": "cluster-admin", "second": "cluster-admin"}}
+	x := tester{t, NewHTTP(s, access).Handler()}
+	system := func(r *http.Request) { r.Header.Set("Authorization", "Bearer "+s.Token()) }
+	if rec := x.do("PUT", "/api/auth/users/second", `{"disabled":true}`, asUser(s, "second")); rec.Code != http.StatusConflict {
+		t.Fatalf("disabling yourself must be refused: %d", rec.Code)
+	}
+	if rec := x.do("DELETE", "/api/auth/users/second", "", asUser(s, "boss")); rec.Code != http.StatusOK {
+		t.Fatalf("deleting one of two admins: %d", rec.Code)
+	}
+	if rec := x.do("DELETE", "/api/auth/users/boss", "", system); rec.Code != http.StatusConflict {
+		t.Fatalf("deleting the last admin must be refused: %d", rec.Code)
+	}
+	if rec := x.do("PUT", "/api/auth/users/boss", `{"disabled":true}`, system); rec.Code != http.StatusConflict {
+		t.Fatalf("disabling the last admin must be refused: %d", rec.Code)
+	}
+}
+
+func TestInviteFlow(t *testing.T) {
+	s, _ := newStore(t)
+	_, _ = s.Setup("boss", "correct horse")
+	access := &fakeAccess{roles: map[string]string{"boss": "cluster-admin"}}
+	x := tester{t, NewHTTP(s, access).Handler()}
+	rec := x.do("POST", "/api/auth/invites", `{"role":"edit","project":"shop","hours":2}`, asUser(s, "boss"))
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("invite: %d %s", rec.Code, rec.Body)
+	}
+	var resp struct {
+		Token string `json:"token"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &resp)
+	if rec := x.do("GET", "/api/auth/invites/lookup?token="+resp.Token, ""); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"shop"`) {
+		t.Fatalf("lookup: %d %s", rec.Code, rec.Body)
+	}
+	rec = x.do("POST", "/api/auth/join", `{"token":"`+resp.Token+`","username":"olena","password":"password1"}`, func(r *http.Request) { r.RemoteAddr = "192.168.1.20:4000" })
+	if rec.Code != http.StatusOK {
+		t.Fatalf("join from the network: %d %s", rec.Code, rec.Body)
+	}
+	if access.bound[len(access.bound)-1] != "olena=edit@shop" {
+		t.Fatalf("binding: %v", access.bound)
+	}
+	if rec := x.do("POST", "/api/auth/join", `{"token":"`+resp.Token+`","username":"taras","password":"password1"}`); rec.Code != http.StatusGone {
+		t.Fatalf("second use: %d", rec.Code)
+	}
+}
+
+func TestWhoamiAndCanI(t *testing.T) {
+	s, _ := newStore(t)
+	_, _ = s.Setup("boss", "correct horse")
+	_ = s.CreateUser("viewer", "password1")
+	access := &fakeAccess{roles: map[string]string{"boss": "cluster-admin", "viewer": "view"}}
+	x := tester{t, NewHTTP(s, access).Handler()}
+	rec := x.do("GET", "/api/auth/whoami", "", asUser(s, "viewer"))
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"name":"viewer"`) {
+		t.Fatalf("whoami: %d %s", rec.Code, rec.Body)
+	}
+	if rec := x.do("GET", "/api/auth/can-i?verb=delete&resource=deployment", "", asUser(s, "viewer")); !strings.Contains(rec.Body.String(), `"allowed":false`) {
+		t.Fatalf("viewer can-i delete: %s", rec.Body)
+	}
+	if rec := x.do("GET", "/api/auth/can-i?verb=list&resource=pods", "", asUser(s, "viewer")); !strings.Contains(rec.Body.String(), `"allowed":true`) {
+		t.Fatalf("viewer can-i list: %s", rec.Body)
 	}
 }
 
 func TestLoginRateLimit(t *testing.T) {
 	s, _ := newStore(t)
-	_ = s.Setup("correct horse")
-	h := NewHTTP(s).Handler()
+	_, _ = s.Setup("admin", "correct horse")
+	x := tester{t, NewHTTP(s, &fakeAccess{}).Handler()}
 	login := func(pw string) int {
-		req := httptest.NewRequest("POST", "/api/auth/login", strings.NewReader(`{"password":"`+pw+`"}`))
-		req.RemoteAddr = "10.0.0.7:1234"
-		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, req)
-		return rec.Code
+		return x.do("POST", "/api/auth/login", `{"username":"admin","password":"`+pw+`"}`, func(r *http.Request) { r.RemoteAddr = "10.0.0.7:1234" }).Code
 	}
 	for i := 0; i < freeAttempts; i++ {
 		if code := login("guess"); code != http.StatusUnauthorized {

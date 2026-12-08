@@ -39,11 +39,12 @@ func (s *Server) handleApply(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "InvalidManifest", "the manifest is empty")
 		return
 	}
+	access := s.checker(r)
 	results := make([]ApplyResult, 0, len(objs))
 	failed := false
 	for _, obj := range objs {
 		res := ApplyResult{Kind: obj.GetKind(), Name: obj.GetObjectMeta().Name}
-		res.Action, err = s.applyObject(obj)
+		res.Action, err = s.applyObject(access, obj)
 		if err != nil {
 			failed = true
 			res.Action, res.Error = "failed", err.Error()
@@ -57,14 +58,31 @@ func (s *Server) handleApply(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, code, map[string]any{"results": results})
 }
 
-func (s *Server) applyObject(obj api.Object) (string, error) {
+// errDenied describes a refused part of an apply.
+func errDenied(verb, resource, project string) error {
+	where := "in the cluster"
+	if project != "" {
+		where = "in project " + project
+	}
+	return fmt.Errorf("forbidden: you may not %s %s %s", verb, resource, where)
+}
+
+func (s *Server) applyObject(access Checker, obj api.Object) (string, error) {
 	ri, _ := api.LookupResource(obj.GetKind())
-	err := s.store.Get(ri.Kind, obj.GetObjectMeta().Name, ri.New())
+	project := api.ProjectOf(obj.GetObjectMeta())
+	cur := ri.New()
+	err := s.store.Get(ri.Kind, obj.GetObjectMeta().Name, cur)
 	if errors.Is(err, store.ErrNotFound) {
+		if !access.Allowed("create", ri.Plural, project) {
+			return "", errDenied("create", ri.Plural, project)
+		}
 		return "created", s.createObject(obj)
 	}
 	if err != nil {
 		return "", err
+	}
+	if old := api.ProjectOf(cur.GetObjectMeta()); !access.Allowed("update", ri.Plural, old) || !access.Allowed("update", ri.Plural, project) {
+		return "", errDenied("update", ri.Plural, project)
 	}
 	obj.GetObjectMeta().ResourceVersion = 0 // last write wins
 	_, changed, err := s.updateObject(obj)
@@ -79,9 +97,12 @@ const DemoName = "demo"
 
 // handleDemo deploys the built-in demo app (3 replicas behind a service) so
 // new users can see the whole system working with one click.
-func (s *Server) handleDemo(w http.ResponseWriter, _ *http.Request) {
+func (s *Server) handleDemo(w http.ResponseWriter, r *http.Request) {
 	if len(s.opts.DemoCommand) == 0 {
 		writeError(w, http.StatusNotFound, "NotFound", "the demo app is not available")
+		return
+	}
+	if !s.authorize(w, r, "create", "deployments", "") || !s.authorize(w, r, "create", "services", "") {
 		return
 	}
 	if _, err := store.Get[api.Deployment](s.store, DemoName); err == nil {
@@ -132,7 +153,7 @@ func (s *Server) handleDemo(w http.ResponseWriter, _ *http.Request) {
 		writeStoreError(w, err)
 		return
 	}
-	if _, err := s.applyObject(svc); err != nil {
+	if _, err := s.applyObject(allowAll{}, svc); err != nil {
 		writeStoreError(w, err)
 		return
 	}

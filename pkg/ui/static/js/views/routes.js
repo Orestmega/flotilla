@@ -1,9 +1,9 @@
 // Routes (ingress): send http://host/path to services through the gateway.
 import { post, put, del, enc } from "../api.js";
-import { h, mount, patch, age, toast, confirmDialog, emptyState, iconButton, button } from "../dom.js";
+import { h, mount, patch, age, toast, confirmDialog, emptyState, iconButton, button, allow } from "../dom.js";
 import { icon } from "../icons.js";
 import { t } from "../i18n.js";
-import { state, ingressURL, PROJECT_LABEL } from "../state.js";
+import { state, ingressURL, PROJECT_LABEL, projOf } from "../state.js";
 import { pageHeader, breadcrumb, errorBox } from "./common.js";
 
 const NAME_RE = /^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$/;
@@ -22,18 +22,18 @@ function svcEndpoints(name) {
 export function renderList(root) {
   const body = h("div");
   mount(root,
-    pageHeader(t("nav.routes"), t("routes.subtitle"), h("a", { class: "btn primary", href: "#/routes/new" }, icon("plus", 15), t("routes.new"))),
+    pageHeader(t("nav.routes"), t("routes.subtitle"), h("a", { class: "btn primary", href: "#/routes/new", can: ["create", "ingresses"] }, icon("plus", 15), t("routes.new"))),
     gatewayInfo(),
     body);
   function draw() {
     if (!state.ingresses.length) {
-      return patch(body, emptyState("route", t("routes.empty"), t("routes.emptyHint"), h("a", { class: "btn primary", href: "#/routes/new" }, icon("plus", 15), t("routes.new"))));
+      return patch(body, emptyState("route", t("routes.empty"), t("routes.emptyHint"), h("a", { class: "btn primary", href: "#/routes/new", can: ["create", "ingresses"] }, icon("plus", 15), t("routes.new"))));
     }
     patch(body, h("div", { class: "cards" }, state.ingresses.map((ing) => h("div", { class: "card" },
       h("div", { class: "card-head" }, h("h3", null, icon("route", 15), ing.metadata.name),
         h("div", { class: "row" },
-          h("a", { class: "btn small", href: `#/routes/${enc(ing.metadata.name)}/edit` }, icon("edit", 13), t("common.edit")),
-          iconButton("trash", "", async () => {
+          h("a", { class: "btn small", href: `#/routes/${enc(ing.metadata.name)}/edit`, can: ["update", "ingresses", projOf(ing)] }, icon("edit", 13), t("common.edit")),
+          allow("delete", "ingresses", projOf(ing)) && iconButton("trash", "", async () => {
             if (!await confirmDialog({ title: t("routes.deleteTitle"), message: t("routes.deleteConfirm", { name: ing.metadata.name }), confirmLabel: t("common.delete"), danger: true })) return;
             await del(`/api/v1/ingresses/${enc(ing.metadata.name)}`);
             toast(t("apps.deleted", { name: ing.metadata.name }));

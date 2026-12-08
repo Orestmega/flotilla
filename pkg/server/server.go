@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Orestmega/flotilla/pkg/api"
 	"github.com/Orestmega/flotilla/pkg/apiserver"
 	"github.com/Orestmega/flotilla/pkg/auth"
 	"github.com/Orestmega/flotilla/pkg/controller"
@@ -23,6 +24,7 @@ import (
 	"github.com/Orestmega/flotilla/pkg/metrics"
 	"github.com/Orestmega/flotilla/pkg/notify"
 	"github.com/Orestmega/flotilla/pkg/proxy"
+	"github.com/Orestmega/flotilla/pkg/rbac"
 	"github.com/Orestmega/flotilla/pkg/scheduler"
 	"github.com/Orestmega/flotilla/pkg/secretbox"
 	"github.com/Orestmega/flotilla/pkg/store"
@@ -50,6 +52,7 @@ type ControlPlane struct {
 	cfg       Config
 	store     *store.BoltStore
 	auth      *auth.Store
+	authz     *rbac.Authorizer
 	rec       *events.Recorder
 	ln        net.Listener
 	ingressLn net.Listener
@@ -102,7 +105,22 @@ func New(cfg Config) (*ControlPlane, error) {
 		_ = st.Close()
 		return nil, err
 	}
-	cp := &ControlPlane{cfg: cfg, store: st, auth: as, rec: events.NewRecorder(2000), ln: ln, log: cfg.Log,
+	authz := &rbac.Authorizer{Store: st}
+	if err := rbac.EnsureBuiltins(st); err != nil {
+		_ = ln.Close()
+		_ = st.Close()
+		return nil, fmt.Errorf("create built-in roles: %w", err)
+	}
+	if as.Migrated() {
+		// The single password of an older version became the "admin"
+		// account: it keeps full control.
+		if err := authz.Bind(auth.Identity{Kind: auth.KindUser, Name: auth.LegacyAdmin}, api.RoleClusterAdmin, ""); err != nil {
+			_ = ln.Close()
+			_ = st.Close()
+			return nil, err
+		}
+	}
+	cp := &ControlPlane{cfg: cfg, store: st, auth: as, authz: authz, rec: events.NewRecorder(2000), ln: ln, log: cfg.Log,
 		secrets: box, metrics: metrics.NewStore()}
 	cp.git = &controller.GitController{Store: st, Recorder: cp.rec, Log: cfg.Log.With("controller", "git")}
 	cp.notifier = &notify.Notifier{Store: st, Secrets: box, Log: cfg.Log.With("component", "notify")}
@@ -156,7 +174,7 @@ func (cp *ControlPlane) Token() string {
 	return cp.auth.Token()
 }
 
-// PasswordConfigured reports whether the web UI password has been set.
+// PasswordConfigured reports whether a dashboard account exists.
 func (cp *ControlPlane) PasswordConfigured() bool { return cp.auth.Configured() }
 
 // Handler builds the HTTP handler (exposed for tests).
@@ -170,6 +188,7 @@ func (cp *ControlPlane) Handler() http.Handler {
 		Metrics:     cp.metrics,
 		GitPull:     func(ctx context.Context, name string) (string, error) { return cp.git.Pull(ctx, name, "manual") },
 		NotifyTest:  cp.notifier.Test,
+		Access:      cp.access,
 	})
 	if cp.cfg.DisableAuth {
 		// The dashboard asks whether a login is needed: it is not.
@@ -178,14 +197,27 @@ func (cp *ControlPlane) Handler() http.Handler {
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = io.WriteString(w, `{"configured":true,"authenticated":true,"setupAllowed":false,"minPasswordLength":8}`)
 		})
+		mux.HandleFunc("GET /api/auth/whoami", func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"kind":"System","name":"anonymous","superuser":true,"insecure":true,"grants":[]}`)
+		})
 		mux.Handle("/", api)
 		return securityHeaders(mux)
 	}
-	h := auth.NewHTTP(cp.auth)
+	h := auth.NewHTTP(cp.auth, cp.authz)
 	mux := http.NewServeMux()
 	mux.Handle("/api/auth/", h.Handler())
 	mux.Handle("/", h.Middleware(api))
 	return securityHeaders(mux)
+}
+
+// access returns the RBAC checker for the caller of a request.
+func (cp *ControlPlane) access(r *http.Request) apiserver.Checker {
+	if cp.cfg.DisableAuth {
+		return cp.authz.For(auth.System)
+	}
+	id, _ := auth.IdentityFrom(r.Context())
+	return cp.authz.For(id)
 }
 
 func (cp *ControlPlane) info() map[string]any {

@@ -45,6 +45,9 @@ func (s *Server) handleScale(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnprocessableEntity, "Invalid", "replicas must not be negative")
 		return
 	}
+	if !s.authorizeObject(w, r, "update", "deployments", api.KindDeployment, r.PathValue("name")) {
+		return
+	}
 	d, err := store.Mutate[api.Deployment](s.store, r.PathValue("name"), func(d *api.Deployment) error {
 		if d.DesiredReplicas() == req.Replicas {
 			return store.ErrNoChange
@@ -73,6 +76,9 @@ func (s *Server) handleRollback(w http.ResponseWriter, r *http.Request) {
 	d, err := store.Get[api.Deployment](s.store, name)
 	if err != nil {
 		writeStoreError(w, err)
+		return
+	}
+	if !s.authorize(w, r, "update", "deployments", api.ProjectOf(&d.Metadata)) {
 		return
 	}
 	history, err := s.revisionHistory(d)
@@ -144,6 +150,9 @@ func (s *Server) revisionHistory(d *api.Deployment) ([]*api.ReplicaSet, error) {
 
 // handleRestart triggers a rolling restart by stamping the pod template.
 func (s *Server) handleRestart(w http.ResponseWriter, r *http.Request) {
+	if !s.authorizeObject(w, r, "update", "deployments", api.KindDeployment, r.PathValue("name")) {
+		return
+	}
 	d, err := store.Mutate[api.Deployment](s.store, r.PathValue("name"), func(d *api.Deployment) error {
 		d.Spec.Template.Metadata.Annotations = api.CopyMap(d.Spec.Template.Metadata.Annotations)
 		d.Spec.Template.Metadata.Annotations[api.AnnotationRestartedAt] = time.Now().UTC().Format(time.RFC3339Nano)
@@ -164,6 +173,9 @@ func (s *Server) handlePodLog(w http.ResponseWriter, r *http.Request) {
 	pod, err := store.Get[api.Pod](s.store, name)
 	if err != nil {
 		writeStoreError(w, err)
+		return
+	}
+	if !s.authorize(w, r, "get", "pods/log", api.ProjectOf(&pod.Metadata)) {
 		return
 	}
 	if pod.Spec.NodeName == "" {

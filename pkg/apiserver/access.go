@@ -1,0 +1,95 @@
+package apiserver
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+
+	"github.com/Orestmega/flotilla/pkg/api"
+	"github.com/Orestmega/flotilla/pkg/auth"
+	"github.com/Orestmega/flotilla/pkg/rbac"
+)
+
+// Checker answers access questions for the caller of one request (see
+// package rbac). Every handler asks it before reading or changing state.
+type Checker interface {
+	// Allowed reports whether the caller may do verb on resource for an
+	// object in project ("" = no project / the cluster).
+	Allowed(verb, resource, project string) bool
+	// AllowedSomewhere reports whether verb on resource is allowed in at
+	// least one project or cluster-wide.
+	AllowedSomewhere(verb, resource string) bool
+}
+
+type allowAll struct{}
+
+func (allowAll) Allowed(string, string, string) bool  { return true }
+func (allowAll) AllowedSomewhere(string, string) bool { return true }
+
+func (s *Server) checker(r *http.Request) Checker {
+	if s.opts.Access == nil {
+		return allowAll{}
+	}
+	return s.opts.Access(r)
+}
+
+// authorize answers 403 and returns false unless the caller may do verb on
+// resource in project.
+func (s *Server) authorize(w http.ResponseWriter, r *http.Request, verb, resource, project string) bool {
+	if s.checker(r).Allowed(verb, resource, project) {
+		return true
+	}
+	forbid(w, r, verb, resource, project)
+	return false
+}
+
+func forbid(w http.ResponseWriter, r *http.Request, verb, resource, project string) {
+	who := "anonymous"
+	if id, ok := auth.IdentityFrom(r.Context()); ok {
+		who = id.String()
+	}
+	where := "in the cluster"
+	if project != "" {
+		where = "in project " + project
+	}
+	writeError(w, http.StatusForbidden, "Forbidden", fmt.Sprintf("%s may not %s %s %s", who, verb, resource, where))
+}
+
+// objectProject loads an object and returns the project it belongs to.
+func (s *Server) objectProject(w http.ResponseWriter, kind, name string) (string, bool) {
+	ri, _ := api.LookupResource(kind)
+	obj := ri.New()
+	if err := s.store.Get(ri.Kind, name, obj); err != nil {
+		writeStoreError(w, err)
+		return "", false
+	}
+	return api.ProjectOf(obj.GetObjectMeta()), true
+}
+
+// authorizeObject loads an object and checks verb on resource in its project.
+func (s *Server) authorizeObject(w http.ResponseWriter, r *http.Request, verb, resource, kind, name string) bool {
+	project, ok := s.objectProject(w, kind, name)
+	return ok && s.authorize(w, r, verb, resource, project)
+}
+
+// errBuiltin is returned when someone tries to change a built-in role.
+var errBuiltin = errors.New("built-in roles cannot be changed or deleted; create your own role instead")
+
+func protectBuiltin(cur api.Object) error {
+	if rbac.IsBuiltin(cur) {
+		return errBuiltin
+	}
+	return nil
+}
+
+// watchProject extracts the project label from a watch event's object.
+func watchProject(raw json.RawMessage) string {
+	var o struct {
+		Metadata struct {
+			Labels map[string]string `json:"labels"`
+		} `json:"metadata"`
+	}
+	_ = json.Unmarshal(raw, &o)
+	return o.Metadata.Labels[api.LabelProject]
+}
