@@ -1,6 +1,6 @@
 // Overview: health at a glance, live usage, things that need attention.
 import { post } from "../api.js";
-import { h, mount, patch, link, busy, meter, parseCPU, parseMem, fmtCPU, fmtMem, toast, avatar } from "../dom.js";
+import { h, mount, patch, link, busy, meter, parseCPU, parseMem, fmtCPU, fmtMem, toast, avatar, allow } from "../dom.js";
 import { icon, shipLoader } from "../icons.js";
 import { areaChart, sparkline } from "../charts.js";
 import { t } from "../i18n.js";
@@ -27,8 +27,8 @@ function view() {
   const empty = state.deployments.length + state.daemonsets.length + state.cronjobs.length === 0;
   return h("div", null,
     pageHeader(t("overview.title"), t("overview.subtitle"),
-      h("a", { class: "btn", href: "#/apps/new" }, icon("sparkles", 15), t("overview.templates")),
-      h("a", { class: "btn primary", href: "#/apps/new/blank" }, icon("plus", 15), t("apps.new"))),
+      h("a", { class: "btn", href: "#/apps/new", can: ["create", "deployments"] }, icon("sparkles", 15), t("overview.templates")),
+      h("a", { class: "btn primary", href: "#/apps/new/blank", can: ["create", "deployments"] }, icon("plus", 15), t("apps.new"))),
     empty ? welcome() : null,
     stats(),
     attention(),
@@ -38,7 +38,7 @@ function view() {
 }
 
 function welcome() {
-  const demoBtn = state.info.demo ? h("button", {
+  const demoBtn = state.info.demo && allow("create", "deployments", "") ? h("button", {
     class: "btn primary big",
     onclick: (e) => busy(e.currentTarget, async () => {
       const res = await post("/api/v1/demo");
@@ -51,7 +51,7 @@ function welcome() {
     h("h2", null, t("overview.welcomeTitle")),
     h("p", null, t("overview.welcomeText")),
     h("ol", { class: "steps" }, h("li", null, t("overview.step1")), h("li", null, t("overview.step2")), h("li", null, t("overview.step3"))),
-    h("div", { class: "row" }, demoBtn, h("a", { class: "btn big", href: "#/apps/new" }, icon("sparkles", 15), t("overview.createOwn"))));
+    h("div", { class: "row" }, demoBtn, h("a", { class: "btn big", href: "#/apps/new", can: ["create", "deployments"] }, icon("sparkles", 15), t("overview.createOwn"))));
 }
 
 function clusterSeries() {

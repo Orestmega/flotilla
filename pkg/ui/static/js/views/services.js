@@ -1,9 +1,9 @@
 // Services: list, detail and form.
 import { post, put, del, enc } from "../api.js";
-import { h, mount, patch, age, toast, confirmDialog, infoGrid, fmtKV, parseKV, pill, emptyState, iconButton } from "../dom.js";
+import { h, mount, patch, age, toast, confirmDialog, infoGrid, fmtKV, parseKV, pill, emptyState, iconButton, allow } from "../dom.js";
 import { icon } from "../icons.js";
 import { t } from "../i18n.js";
-import { state, service, servicePods, serviceURL, podApp, PROJECT_LABEL } from "../state.js";
+import { state, service, servicePods, serviceURL, podApp, PROJECT_LABEL, projOf } from "../state.js";
 import { pageHeader, breadcrumb, eventsTable, errorBox, podStatusPill } from "./common.js";
 
 function targetApps(s) {
@@ -13,10 +13,10 @@ function targetApps(s) {
 export function renderList(root) {
   const body = h("div");
   mount(root,
-    pageHeader(t("nav.services"), t("services.subtitle"), h("a", { class: "btn primary", href: "#/services/new" }, icon("plus", 15), t("services.new"))),
+    pageHeader(t("nav.services"), t("services.subtitle"), h("a", { class: "btn primary", href: "#/services/new", can: ["create", "services"] }, icon("plus", 15), t("services.new"))),
     body);
   function draw() {
-    if (!state.services.length) return patch(body, emptyState("globe", t("services.empty"), t("services.emptyHint"), h("a", { class: "btn primary", href: "#/services/new" }, icon("plus", 15), t("services.new"))));
+    if (!state.services.length) return patch(body, emptyState("globe", t("services.empty"), t("services.emptyHint"), h("a", { class: "btn primary", href: "#/services/new", can: ["create", "services"] }, icon("plus", 15), t("services.new"))));
     patch(body, h("div", { class: "table-wrap" }, h("table", null,
       h("thead", null, h("tr", null, ["services.name", "services.address", "services.target", "services.backends", "pods.age"].map((k) => h("th", null, t(k))))),
       h("tbody", null, state.services.map((s) => {
@@ -42,8 +42,8 @@ export function renderDetail(root, { name }) {
       breadcrumb(h("a", { href: "#/services" }, t("nav.services")), name),
       pageHeader(name, t("services.detailSubtitle"),
         h("a", { class: "btn", href: serviceURL(s.spec.ports[0].port), target: "_blank", rel: "noopener" }, icon("external", 15), t("apps.open")),
-        h("a", { class: "btn", href: `#/services/${enc(name)}/edit` }, icon("edit", 15), t("common.edit")),
-        iconButton("trash", "", () => remove(name), "danger icon-only")),
+        h("a", { class: "btn", href: `#/services/${enc(name)}/edit`, can: ["update", "services", projOf(s)] }, icon("edit", 15), t("common.edit")),
+        allow("delete", "services", projOf(s)) && iconButton("trash", "", () => remove(name), "danger icon-only")),
       h("div", { class: "card" }, infoGrid([
         [t("services.address"), s.spec.ports.map((p) => h("div", null, h("a", { href: serviceURL(p.port), target: "_blank", rel: "noopener", class: "ext" }, `${location.hostname}:${p.port}`), h("span", { class: "muted" }, ` → ${t("services.instancePort")} ${p.targetPort || "—"}`)))],
         [t("services.target"), targetApps(s).length ? targetApps(s).map((a) => h("a", { href: `#/apps/${enc(a)}` }, a)) : "—"],

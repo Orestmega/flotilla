@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/Orestmega/flotilla/pkg/api"
 )
 
 const (
@@ -19,34 +21,84 @@ const (
 	// cookie. Browsers cannot send custom headers cross-site without CORS,
 	// which protects against CSRF.
 	RequestHeader = "X-Flotilla-Request"
+
+	maxInviteTTL = 30 * 24 * time.Hour
 )
+
+// Access answers authorization questions and manages role bindings. It is
+// implemented by package rbac.
+type Access interface {
+	// Allowed reports whether id may do verb on resource in project
+	// ("" = an object outside any project, or the cluster itself).
+	Allowed(id Identity, verb, resource, project string) bool
+	// Grants lists the roles id has, for "whoami".
+	Grants(id Identity) []Grant
+	// Bind gives role to a subject in project ("" = the whole cluster).
+	Bind(subject Identity, role, project string) error
+	// Forget removes a subject from every role binding.
+	Forget(subject Identity) error
+	// RoleExists reports whether a role exists.
+	RoleExists(name string) bool
+	// ClusterAdmins lists the users holding the cluster-admin role.
+	ClusterAdmins() []string
+}
+
+// Grant is one role a subject holds.
+type Grant struct {
+	Role    string           `json:"role"`
+	Project string           `json:"project,omitempty"`
+	Binding string           `json:"binding"`
+	Rules   []api.PolicyRule `json:"rules"`
+}
 
 // HTTP exposes the auth endpoints and the API middleware.
 type HTTP struct {
 	Store   *Store
+	Access  Access
 	limiter limiter
 }
 
 // NewHTTP creates the HTTP layer for a store.
-func NewHTTP(s *Store) *HTTP {
-	return &HTTP{Store: s, limiter: limiter{entries: map[string]*limitEntry{}}}
+func NewHTTP(s *Store, access Access) *HTTP {
+	return &HTTP{Store: s, Access: access, limiter: limiter{entries: map[string]*limitEntry{}}}
 }
 
 // Handler serves /api/auth/*.
 func (h *HTTP) Handler() http.Handler {
 	mux := http.NewServeMux()
+	// public
 	mux.HandleFunc("GET /api/auth/status", h.status)
 	mux.HandleFunc("POST /api/auth/setup", h.setup)
 	mux.HandleFunc("POST /api/auth/login", h.login)
 	mux.HandleFunc("POST /api/auth/logout", h.logout)
+	mux.HandleFunc("POST /api/auth/tokens", h.createUserToken)
+	mux.HandleFunc("GET /api/auth/invites/lookup", h.lookupInvite)
+	mux.HandleFunc("POST /api/auth/join", h.join)
+	// any signed-in caller
+	mux.Handle("GET /api/auth/whoami", h.require(http.HandlerFunc(h.whoami)))
+	mux.Handle("GET /api/auth/can-i", h.require(http.HandlerFunc(h.canI)))
 	mux.Handle("POST /api/auth/password", h.require(http.HandlerFunc(h.changePassword)))
-	mux.Handle("GET /api/auth/token", h.require(http.HandlerFunc(h.getToken)))
-	mux.Handle("POST /api/auth/token", h.require(http.HandlerFunc(h.regenerateToken)))
+	mux.Handle("DELETE /api/auth/tokens/current", h.require(http.HandlerFunc(h.revokeCurrentToken)))
+	// guarded by roles
+	mux.Handle("GET /api/auth/users", h.guard("list", "users", h.listUsers))
+	mux.Handle("POST /api/auth/users", h.guard("create", "users", h.createUser))
+	mux.Handle("PUT /api/auth/users/{name}", h.guard("update", "users", h.updateUser))
+	mux.Handle("DELETE /api/auth/users/{name}", h.guard("delete", "users", h.deleteUser))
+	mux.Handle("GET /api/auth/serviceaccounts", h.guard("list", "serviceaccounts", h.listServiceAccounts))
+	mux.Handle("POST /api/auth/serviceaccounts", h.guard("create", "serviceaccounts", h.createServiceAccount))
+	mux.Handle("POST /api/auth/serviceaccounts/{name}/token", h.guard("update", "serviceaccounts", h.rotateServiceAccount))
+	mux.Handle("DELETE /api/auth/serviceaccounts/{name}", h.guard("delete", "serviceaccounts", h.deleteServiceAccount))
+	mux.Handle("GET /api/auth/invites", h.guard("list", "invites", h.listInvites))
+	mux.Handle("POST /api/auth/invites", h.guard("create", "invites", h.createInvite))
+	mux.Handle("DELETE /api/auth/invites/{id}", h.guard("delete", "invites", h.deleteInvite))
+	mux.Handle("GET /api/auth/token", h.guard("get", "clustertoken", h.getToken))
+	mux.Handle("POST /api/auth/token", h.guard("update", "clustertoken", h.regenerateToken))
 	return mux
 }
 
-// Middleware requires authentication for every /api/ path. The web UI's
-// static files, /healthz and /version stay public.
+// Middleware requires authentication for every /api/ path and puts the
+// caller's identity into the request context. The web UI's static files,
+// /healthz and /version stay public.
 func (h *HTTP) Middleware(next http.Handler) http.Handler {
 	return h.requireIf(func(r *http.Request) bool { return strings.HasPrefix(r.URL.Path, "/api/") }, next)
 }
@@ -55,13 +107,41 @@ func (h *HTTP) require(next http.Handler) http.Handler {
 	return h.requireIf(func(*http.Request) bool { return true }, next)
 }
 
+// guard requires a signed-in caller allowed to do verb on resource.
+func (h *HTTP) guard(verb, resource string, fn http.HandlerFunc) http.Handler {
+	return h.require(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		id, _ := IdentityFrom(r.Context())
+		if !h.allowed(id, verb, resource, "") {
+			Forbidden(w, id, verb, resource, "")
+			return
+		}
+		fn(w, r)
+	}))
+}
+
+func (h *HTTP) allowed(id Identity, verb, resource, project string) bool {
+	if id.Kind == KindSystem {
+		return true
+	}
+	return h.Access != nil && h.Access.Allowed(id, verb, resource, project)
+}
+
+// Forbidden writes a 403 that says what was missing.
+func Forbidden(w http.ResponseWriter, id Identity, verb, resource, project string) {
+	where := "in the cluster"
+	if project != "" {
+		where = "in project " + project
+	}
+	writeErr(w, http.StatusForbidden, "Forbidden", id.String()+" may not "+verb+" "+resource+" "+where)
+}
+
 func (h *HTTP) requireIf(protected func(*http.Request) bool, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !protected(r) {
 			next.ServeHTTP(w, r)
 			return
 		}
-		ok, viaCookie := h.authenticate(r)
+		id, viaCookie, ok := h.authenticate(r)
 		if !ok {
 			writeErr(w, http.StatusUnauthorized, "Unauthorized", "authentication required")
 			return
@@ -70,23 +150,27 @@ func (h *HTTP) requireIf(protected func(*http.Request) bool, next http.Handler) 
 			writeErr(w, http.StatusForbidden, "Forbidden", "missing "+RequestHeader+" header")
 			return
 		}
-		next.ServeHTTP(w, r)
+		next.ServeHTTP(w, r.WithContext(WithIdentity(r.Context(), id)))
 	})
 }
 
 // authenticate checks the bearer token, then the session cookie.
-func (h *HTTP) authenticate(r *http.Request) (ok, viaCookie bool) {
+func (h *HTTP) authenticate(r *http.Request) (id Identity, viaCookie, ok bool) {
 	if tok, found := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); found {
-		return h.Store.CheckToken(strings.TrimSpace(tok)), false
+		id, ok = h.Store.LookupToken(strings.TrimSpace(tok))
+		return id, false, ok
 	}
-	if c, err := r.Cookie(CookieName); err == nil && h.Store.ValidSession(c.Value) {
-		return true, true
+	if c, err := r.Cookie(CookieName); err == nil {
+		if name, valid := h.Store.ValidSession(c.Value); valid {
+			return Identity{Kind: KindUser, Name: name}, true, true
+		}
 	}
-	return false, false
+	return Identity{}, false, false
 }
 
-// setupAllowed: the first password may only be set from this computer, so
-// nobody on the network can claim a freshly started server.
+// setupAllowed: the first account (and a password after a reset) may only
+// be set from this computer, so nobody on the network can claim a freshly
+// started server.
 func setupAllowed(r *http.Request) bool {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
@@ -96,106 +180,447 @@ func setupAllowed(r *http.Request) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
+// ---------------------------------------------------------------- public
+
 type statusResponse struct {
-	Configured    bool `json:"configured"`
-	Authenticated bool `json:"authenticated"`
-	SetupAllowed  bool `json:"setupAllowed"`
-	MinLength     int  `json:"minPasswordLength"`
+	Configured    bool   `json:"configured"`
+	Authenticated bool   `json:"authenticated"`
+	SetupAllowed  bool   `json:"setupAllowed"`
+	SetupUser     string `json:"setupUser,omitempty"`
+	MinLength     int    `json:"minPasswordLength"`
 }
 
 func (h *HTTP) status(w http.ResponseWriter, r *http.Request) {
-	ok, _ := h.authenticate(r)
+	_, _, ok := h.authenticate(r)
+	needed, user := h.Store.SetupState()
 	writeJSON(w, http.StatusOK, statusResponse{
-		Configured:    h.Store.Configured(),
+		Configured:    !needed,
 		Authenticated: ok,
 		SetupAllowed:  setupAllowed(r),
+		SetupUser:     user,
 		MinLength:     MinPasswordLength,
 	})
 }
 
-type passwordRequest struct {
+type credentials struct {
+	Username string `json:"username"`
 	Password string `json:"password"`
 	Current  string `json:"current"`
 	New      string `json:"new"`
+	Label    string `json:"label"`
+	Token    string `json:"token"`
 }
 
-func decode(w http.ResponseWriter, r *http.Request) (passwordRequest, bool) {
-	var req passwordRequest
-	if err := json.NewDecoder(io.LimitReader(r.Body, 64*1024)).Decode(&req); err != nil {
+func decode[T any](w http.ResponseWriter, r *http.Request) (T, bool) {
+	var v T
+	if err := json.NewDecoder(io.LimitReader(r.Body, 64*1024)).Decode(&v); err != nil {
 		writeErr(w, http.StatusBadRequest, "BadRequest", "invalid JSON body")
-		return req, false
+		return v, false
 	}
-	return req, true
+	return v, true
 }
 
 func (h *HTTP) setup(w http.ResponseWriter, r *http.Request) {
 	if !setupAllowed(r) {
-		writeErr(w, http.StatusForbidden, "Forbidden", "the first password can only be set from the computer running flotilla")
+		writeErr(w, http.StatusForbidden, "Forbidden", "the first account can only be created on the computer running flotilla")
 		return
 	}
-	req, ok := decode(w, r)
+	req, ok := decode[credentials](w, r)
 	if !ok {
 		return
 	}
-	switch err := h.Store.Setup(req.Password); {
-	case errors.Is(err, ErrConfigured):
-		writeErr(w, http.StatusConflict, "AlreadyConfigured", err.Error())
-	case errors.Is(err, ErrPasswordTooShort):
-		writeErr(w, http.StatusUnprocessableEntity, "PasswordTooShort", err.Error())
-	case err != nil:
-		writeErr(w, http.StatusInternalServerError, "InternalError", err.Error())
-	default:
-		h.setCookie(w, r)
-		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	name := strings.TrimSpace(strings.ToLower(req.Username))
+	created, err := h.Store.Setup(name, req.Password)
+	if err == nil && created && h.Access != nil {
+		err = h.Access.Bind(Identity{Kind: KindUser, Name: name}, api.RoleClusterAdmin, "")
 	}
+	if err != nil {
+		h.storeError(w, err)
+		return
+	}
+	h.setCookie(w, r, name)
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+// throttled answers 429 when an address failed too often.
+func (h *HTTP) throttled(w http.ResponseWriter, r *http.Request) bool {
+	if wait := h.limiter.blocked(clientIP(r)); wait > 0 {
+		w.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())+1))
+		writeErr(w, http.StatusTooManyRequests, "TooManyAttempts", "too many failed attempts, try again later")
+		return true
+	}
+	return false
 }
 
 func (h *HTTP) login(w http.ResponseWriter, r *http.Request) {
-	ip := clientIP(r)
-	if wait := h.limiter.blocked(ip); wait > 0 {
-		w.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())+1))
-		writeErr(w, http.StatusTooManyRequests, "TooManyAttempts", "too many failed attempts, try again later")
+	if h.throttled(w, r) {
 		return
 	}
-	req, ok := decode(w, r)
+	req, ok := decode[credentials](w, r)
 	if !ok {
 		return
 	}
-	switch err := h.Store.CheckPassword(req.Password); {
-	case errors.Is(err, ErrNotConfigured):
-		writeErr(w, http.StatusConflict, "NotConfigured", err.Error())
-	case err != nil:
-		h.limiter.fail(ip)
-		writeErr(w, http.StatusUnauthorized, "WrongPassword", "wrong password")
-	default:
-		h.limiter.reset(ip)
-		h.setCookie(w, r)
-		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	name := strings.TrimSpace(strings.ToLower(req.Username))
+	if err := h.Store.Login(name, req.Password); err != nil {
+		if !errors.Is(err, ErrDisabled) {
+			h.limiter.fail(clientIP(r))
+		}
+		h.storeError(w, err)
+		return
 	}
+	h.limiter.reset(clientIP(r))
+	h.setCookie(w, r, name)
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
-func (h *HTTP) logout(w http.ResponseWriter, r *http.Request) {
+func (h *HTTP) logout(w http.ResponseWriter, _ *http.Request) {
 	http.SetCookie(w, &http.Cookie{Name: CookieName, Value: "", Path: "/", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteStrictMode})
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
-func (h *HTTP) changePassword(w http.ResponseWriter, r *http.Request) {
-	req, ok := decode(w, r)
+// createUserToken trades a user name and password for a personal API token
+// ("flotilla login").
+func (h *HTTP) createUserToken(w http.ResponseWriter, r *http.Request) {
+	if h.throttled(w, r) {
+		return
+	}
+	req, ok := decode[credentials](w, r)
 	if !ok {
 		return
 	}
-	switch err := h.Store.ChangePassword(req.Current, req.New); {
-	case errors.Is(err, ErrWrongPassword):
-		writeErr(w, http.StatusUnauthorized, "WrongPassword", "current password is wrong")
-	case errors.Is(err, ErrPasswordTooShort):
-		writeErr(w, http.StatusUnprocessableEntity, "PasswordTooShort", err.Error())
-	case err != nil:
-		writeErr(w, http.StatusInternalServerError, "InternalError", err.Error())
-	default:
-		h.setCookie(w, r) // the old session is no longer valid
-		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	name := strings.TrimSpace(strings.ToLower(req.Username))
+	tok, err := h.Store.CreateUserToken(name, req.Password, req.Label)
+	if err != nil {
+		if errors.Is(err, ErrWrongPassword) {
+			h.limiter.fail(clientIP(r))
+		}
+		h.storeError(w, err)
+		return
 	}
+	h.limiter.reset(clientIP(r))
+	writeJSON(w, http.StatusCreated, map[string]string{"token": tok, "username": name})
 }
+
+func (h *HTTP) revokeCurrentToken(w http.ResponseWriter, r *http.Request) {
+	tok, found := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	if !found {
+		writeErr(w, http.StatusBadRequest, "BadRequest", "no bearer token in this request")
+		return
+	}
+	if err := h.Store.RevokeToken(strings.TrimSpace(tok)); err != nil {
+		h.storeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (h *HTTP) lookupInvite(w http.ResponseWriter, r *http.Request) {
+	if h.throttled(w, r) {
+		return
+	}
+	info, ok := h.Store.LookupInvite(r.URL.Query().Get("token"))
+	if !ok {
+		h.limiter.fail(clientIP(r))
+		h.storeError(w, ErrInviteInvalid)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"role": info.Role, "project": info.Project, "expires": info.Expires, "minPasswordLength": MinPasswordLength})
+}
+
+func (h *HTTP) join(w http.ResponseWriter, r *http.Request) {
+	if h.throttled(w, r) {
+		return
+	}
+	req, ok := decode[credentials](w, r)
+	if !ok {
+		return
+	}
+	name := strings.TrimSpace(strings.ToLower(req.Username))
+	info, err := h.Store.AcceptInvite(req.Token, name, req.Password)
+	if errors.Is(err, ErrInviteInvalid) {
+		h.limiter.fail(clientIP(r))
+	}
+	if err == nil && h.Access != nil {
+		err = h.Access.Bind(Identity{Kind: KindUser, Name: name}, info.Role, info.Project)
+	}
+	if err != nil {
+		h.storeError(w, err)
+		return
+	}
+	h.setCookie(w, r, name)
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+// ---------------------------------------------------------------- self
+
+type whoamiResponse struct {
+	Kind      string  `json:"kind"`
+	Name      string  `json:"name"`
+	Superuser bool    `json:"superuser,omitempty"`
+	Grants    []Grant `json:"grants"`
+}
+
+func (h *HTTP) whoami(w http.ResponseWriter, r *http.Request) {
+	id, _ := IdentityFrom(r.Context())
+	resp := whoamiResponse{Kind: id.Kind, Name: id.Name, Superuser: id.Kind == KindSystem, Grants: []Grant{}}
+	if h.Access != nil && !resp.Superuser {
+		resp.Grants = h.Access.Grants(id)
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+// canI is flotilla's SelfSubjectAccessReview: may I do verb on resource?
+func (h *HTTP) canI(w http.ResponseWriter, r *http.Request) {
+	id, _ := IdentityFrom(r.Context())
+	q := r.URL.Query()
+	resource := q.Get("resource")
+	if ri, ok := api.LookupResource(resource); ok && !strings.Contains(resource, "/") {
+		resource = ri.Plural
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"allowed": h.allowed(id, q.Get("verb"), resource, q.Get("project"))})
+}
+
+func (h *HTTP) changePassword(w http.ResponseWriter, r *http.Request) {
+	id, _ := IdentityFrom(r.Context())
+	if id.Kind != KindUser {
+		writeErr(w, http.StatusBadRequest, "BadRequest", "only user accounts have a password")
+		return
+	}
+	req, ok := decode[credentials](w, r)
+	if !ok {
+		return
+	}
+	if err := h.Store.ChangePassword(id.Name, req.Current, req.New); err != nil {
+		h.storeError(w, err)
+		return
+	}
+	h.setCookie(w, r, id.Name) // the old session is no longer valid
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+// ---------------------------------------------------------------- users
+
+type userRequest struct {
+	Username string `json:"username"`
+	Password string `json:"password"`
+	Role     string `json:"role"`
+	Project  string `json:"project"`
+	Disabled *bool  `json:"disabled"`
+}
+
+func (h *HTTP) listUsers(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{"items": h.Store.Users()})
+}
+
+func (h *HTTP) createUser(w http.ResponseWriter, r *http.Request) {
+	req, ok := decode[userRequest](w, r)
+	if !ok {
+		return
+	}
+	name := strings.TrimSpace(strings.ToLower(req.Username))
+	if req.Role != "" && (h.Access == nil || !h.Access.RoleExists(req.Role)) {
+		writeErr(w, http.StatusUnprocessableEntity, "Invalid", "unknown role "+strconv.Quote(req.Role))
+		return
+	}
+	if err := h.Store.CreateUser(name, req.Password); err != nil {
+		h.storeError(w, err)
+		return
+	}
+	if req.Role != "" {
+		if err := h.Access.Bind(Identity{Kind: KindUser, Name: name}, req.Role, req.Project); err != nil {
+			h.storeError(w, err)
+			return
+		}
+	}
+	writeJSON(w, http.StatusCreated, map[string]string{"name": name})
+}
+
+// lastAdmin reports whether removing name would leave nobody able to
+// manage the cluster.
+func (h *HTTP) lastAdmin(name string) bool {
+	if h.Access == nil {
+		return false
+	}
+	admins := h.Access.ClusterAdmins()
+	active := 0
+	isAdmin := false
+	for _, u := range h.Store.Users() {
+		for _, a := range admins {
+			if a == u.Name && !u.Disabled && !u.PasswordReset {
+				active++
+				if a == name {
+					isAdmin = true
+				}
+			}
+		}
+	}
+	return isAdmin && active <= 1
+}
+
+func (h *HTTP) updateUser(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	req, ok := decode[userRequest](w, r)
+	if !ok {
+		return
+	}
+	if !h.Store.UserExists(name) {
+		h.storeError(w, ErrNotFound)
+		return
+	}
+	if req.Disabled != nil {
+		me, _ := IdentityFrom(r.Context())
+		if *req.Disabled && (me == Identity{Kind: KindUser, Name: name}) {
+			writeErr(w, http.StatusConflict, "Conflict", "you cannot disable your own account")
+			return
+		}
+		if *req.Disabled && h.lastAdmin(name) {
+			writeErr(w, http.StatusConflict, "LastAdmin", "this is the last cluster admin; give someone else the cluster-admin role first")
+			return
+		}
+		if err := h.Store.SetDisabled(name, *req.Disabled); err != nil {
+			h.storeError(w, err)
+			return
+		}
+	}
+	if req.Password != "" {
+		if err := h.Store.SetPassword(name, req.Password); err != nil {
+			h.storeError(w, err)
+			return
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (h *HTTP) deleteUser(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	me, _ := IdentityFrom(r.Context())
+	if (me == Identity{Kind: KindUser, Name: name}) {
+		writeErr(w, http.StatusConflict, "Conflict", "you cannot delete your own account")
+		return
+	}
+	if h.lastAdmin(name) {
+		writeErr(w, http.StatusConflict, "LastAdmin", "this is the last cluster admin; give someone else the cluster-admin role first")
+		return
+	}
+	if err := h.Store.DeleteUser(name); err != nil {
+		h.storeError(w, err)
+		return
+	}
+	if h.Access != nil {
+		if err := h.Access.Forget(Identity{Kind: KindUser, Name: name}); err != nil {
+			h.storeError(w, err)
+			return
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+// ---------------------------------------------------------------- service accounts
+
+type serviceAccountRequest struct {
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	Role        string `json:"role"`
+	Project     string `json:"project"`
+}
+
+func (h *HTTP) listServiceAccounts(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{"items": h.Store.ServiceAccounts()})
+}
+
+func (h *HTTP) createServiceAccount(w http.ResponseWriter, r *http.Request) {
+	req, ok := decode[serviceAccountRequest](w, r)
+	if !ok {
+		return
+	}
+	name := strings.TrimSpace(strings.ToLower(req.Name))
+	if req.Role != "" && (h.Access == nil || !h.Access.RoleExists(req.Role)) {
+		writeErr(w, http.StatusUnprocessableEntity, "Invalid", "unknown role "+strconv.Quote(req.Role))
+		return
+	}
+	tok, err := h.Store.CreateServiceAccount(name, req.Description)
+	if err == nil && req.Role != "" {
+		err = h.Access.Bind(Identity{Kind: KindServiceAccount, Name: name}, req.Role, req.Project)
+	}
+	if err != nil {
+		h.storeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]string{"name": name, "token": tok})
+}
+
+func (h *HTTP) rotateServiceAccount(w http.ResponseWriter, r *http.Request) {
+	tok, err := h.Store.RotateServiceAccountToken(r.PathValue("name"))
+	if err != nil {
+		h.storeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"token": tok})
+}
+
+func (h *HTTP) deleteServiceAccount(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	if err := h.Store.DeleteServiceAccount(name); err != nil {
+		h.storeError(w, err)
+		return
+	}
+	if h.Access != nil {
+		if err := h.Access.Forget(Identity{Kind: KindServiceAccount, Name: name}); err != nil {
+			h.storeError(w, err)
+			return
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+// ---------------------------------------------------------------- invites
+
+type inviteRequest struct {
+	Role    string `json:"role"`
+	Project string `json:"project"`
+	Hours   int    `json:"hours"`
+}
+
+func (h *HTTP) listInvites(w http.ResponseWriter, _ *http.Request) {
+	items := h.Store.Invites()
+	if items == nil {
+		items = []InviteInfo{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
+func (h *HTTP) createInvite(w http.ResponseWriter, r *http.Request) {
+	req, ok := decode[inviteRequest](w, r)
+	if !ok {
+		return
+	}
+	if h.Access == nil || !h.Access.RoleExists(req.Role) {
+		writeErr(w, http.StatusUnprocessableEntity, "Invalid", "unknown role "+strconv.Quote(req.Role))
+		return
+	}
+	ttl := time.Duration(req.Hours) * time.Hour
+	if ttl <= 0 {
+		ttl = 7 * 24 * time.Hour
+	}
+	ttl = min(ttl, maxInviteTTL)
+	me, _ := IdentityFrom(r.Context())
+	tok, info, err := h.Store.CreateInvite(req.Role, req.Project, me.Name, ttl)
+	if err != nil {
+		h.storeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{"token": tok, "invite": info})
+}
+
+func (h *HTTP) deleteInvite(w http.ResponseWriter, r *http.Request) {
+	if err := h.Store.DeleteInvite(r.PathValue("id")); err != nil {
+		h.storeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+// ---------------------------------------------------------------- cluster token
 
 func (h *HTTP) getToken(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"token": h.Store.Token()})
@@ -204,18 +629,43 @@ func (h *HTTP) getToken(w http.ResponseWriter, _ *http.Request) {
 func (h *HTTP) regenerateToken(w http.ResponseWriter, _ *http.Request) {
 	tok, err := h.Store.RegenerateToken()
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, "InternalError", err.Error())
+		h.storeError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"token": tok})
 }
 
-func (h *HTTP) setCookie(w http.ResponseWriter, r *http.Request) {
-	value, exp := h.Store.NewSession()
+func (h *HTTP) setCookie(w http.ResponseWriter, r *http.Request, name string) {
+	value, exp := h.Store.NewSession(name)
 	http.SetCookie(w, &http.Cookie{
 		Name: CookieName, Value: value, Path: "/", Expires: exp,
 		HttpOnly: true, SameSite: http.SameSiteStrictMode, Secure: r.TLS != nil,
 	})
+}
+
+func (h *HTTP) storeError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, ErrWrongPassword):
+		writeErr(w, http.StatusUnauthorized, "WrongPassword", err.Error())
+	case errors.Is(err, ErrDisabled):
+		writeErr(w, http.StatusForbidden, "Disabled", err.Error())
+	case errors.Is(err, ErrPasswordTooShort):
+		writeErr(w, http.StatusUnprocessableEntity, "PasswordTooShort", err.Error())
+	case errors.Is(err, ErrBadName):
+		writeErr(w, http.StatusUnprocessableEntity, "BadName", err.Error())
+	case errors.Is(err, ErrExists):
+		writeErr(w, http.StatusConflict, "AlreadyExists", err.Error())
+	case errors.Is(err, ErrConfigured):
+		writeErr(w, http.StatusConflict, "AlreadyConfigured", err.Error())
+	case errors.Is(err, ErrNotFound):
+		writeErr(w, http.StatusNotFound, "NotFound", err.Error())
+	case errors.Is(err, ErrInviteInvalid):
+		writeErr(w, http.StatusGone, "InviteInvalid", err.Error())
+	case api.IsValidationError(err):
+		writeErr(w, http.StatusUnprocessableEntity, "Invalid", err.Error())
+	default:
+		writeErr(w, http.StatusInternalServerError, "InternalError", err.Error())
+	}
 }
 
 // ---------------------------------------------------------------- brute-force protection

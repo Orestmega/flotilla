@@ -2,12 +2,26 @@
 import { t } from "./i18n.js";
 import { icon } from "./icons.js";
 
-/** h("div", {class: "x", onclick: fn}, child, [children], "text") */
+let permit = () => true;
+/** setPermit(fn) installs the access check used by allow() and the "can" attribute. */
+export function setPermit(fn) { permit = fn; }
+/**
+ * allow("delete", "deployments", project) — may the signed-in user do this?
+ * Without a project it means "in the project selected in the top bar".
+ */
+export const allow = (verb, resource, project) => permit(verb, resource, project);
+
+/**
+ * h("div", {class: "x", onclick: fn}, child, [children], "text")
+ * h("a", {href, can: ["create", "deployments"]}) renders nothing when the
+ * user's role does not allow that.
+ */
 export function h(tag, attrs, ...children) {
+  if (attrs?.can && !permit(...attrs.can)) return null;
   const el = document.createElement(tag);
   if (attrs) {
     for (const [k, v] of Object.entries(attrs)) {
-      if (v === undefined || v === null || v === false) continue;
+      if (v === undefined || v === null || v === false || k === "can") continue;
       if (k.startsWith("on") && typeof v === "function") on(el, k.slice(2), v);
       else if (k === "class") el.className = v;
       else if (k === "style" && typeof v === "object") Object.assign(el.style, v);

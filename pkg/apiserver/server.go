@@ -54,6 +54,9 @@ type Options struct {
 	GitPull func(ctx context.Context, name string) (string, error)
 	// NotifyTest sends a test message through a notification channel.
 	NotifyTest func(ctx context.Context, name string) error
+	// Access returns the access checker for a request's caller. Nil lets
+	// everyone do everything (tests and --insecure-no-auth).
+	Access func(r *http.Request) Checker
 }
 
 // Server is the HTTP API of the control plane.
@@ -142,6 +145,11 @@ func (s *Server) handleList(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	nodeName := r.URL.Query().Get("nodeName")
+	access := s.checker(r)
+	if !access.AllowedSomewhere("list", ri.Plural) {
+		forbid(w, r, "list", ri.Plural, "")
+		return
+	}
 	raws, err := s.store.List(ri.Kind)
 	if err != nil {
 		writeStoreError(w, err)
@@ -158,7 +166,7 @@ func (s *Server) handleList(w http.ResponseWriter, r *http.Request) {
 			writeStoreError(w, err)
 			return
 		}
-		if !sel.Matches(obj.GetObjectMeta().Labels) {
+		if !sel.Matches(obj.GetObjectMeta().Labels) || !access.Allowed("list", ri.Plural, api.ProjectOf(obj.GetObjectMeta())) {
 			continue
 		}
 		if p, isPod := obj.(*api.Pod); isPod && nodeName != "" && p.Spec.NodeName != nodeName {
@@ -178,6 +186,9 @@ func (s *Server) handleGet(w http.ResponseWriter, r *http.Request) {
 	obj := ri.New()
 	if err := s.store.Get(ri.Kind, r.PathValue("name"), obj); err != nil {
 		writeStoreError(w, err)
+		return
+	}
+	if !s.authorize(w, r, "get", ri.Plural, api.ProjectOf(obj.GetObjectMeta())) {
 		return
 	}
 	if err := s.open(obj); err != nil {
@@ -217,6 +228,9 @@ func (s *Server) handleCreate(w http.ResponseWriter, r *http.Request) {
 	}
 	obj, ok := s.decode(w, r, ri)
 	if !ok {
+		return
+	}
+	if !s.authorize(w, r, "create", ri.Plural, api.ProjectOf(obj.GetObjectMeta())) {
 		return
 	}
 	if err := s.createObject(obj); err != nil {
@@ -269,6 +283,9 @@ func (s *Server) handleUpdate(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "BadRequest", "metadata.name does not match the URL")
 		return
 	}
+	if !s.authorizeObject(w, r, "update", ri.Plural, ri.Kind, name) || !s.authorize(w, r, "update", ri.Plural, api.ProjectOf(meta)) {
+		return
+	}
 	result, _, err := s.updateObject(obj)
 	if err != nil {
 		writeStoreError(w, err)
@@ -298,6 +315,9 @@ func (s *Server) updateObject(obj api.Object) (api.Object, bool, error) {
 		cm := cur.GetObjectMeta()
 		if requestedRV != 0 && requestedRV != cm.ResourceVersion {
 			return nil, false, store.ErrConflict
+		}
+		if err := protectBuiltin(cur); err != nil {
+			return nil, false, err
 		}
 		if err := checkImmutable(cur, obj); err != nil {
 			return nil, false, err
@@ -356,6 +376,9 @@ func (s *Server) handleUpdateStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name := r.PathValue("name")
+	if !s.authorizeObject(w, r, "update", ri.Plural+"/status", ri.Kind, name) {
+		return
+	}
 	for attempt := 0; attempt < 10; attempt++ {
 		cur := ri.New()
 		if err := s.store.Get(ri.Kind, name, cur); err != nil {
@@ -400,6 +423,13 @@ func (s *Server) handleDelete(w http.ResponseWriter, r *http.Request) {
 		writeStoreError(w, err)
 		return
 	}
+	if !s.authorize(w, r, "delete", ri.Plural, api.ProjectOf(obj.GetObjectMeta())) {
+		return
+	}
+	if err := protectBuiltin(obj); err != nil {
+		writeStoreError(w, err)
+		return
+	}
 	force := r.URL.Query().Get("force") == "true"
 	var err error
 	if ri.Kind == api.KindPod && !force {
@@ -417,6 +447,10 @@ func (s *Server) handleDelete(w http.ResponseWriter, r *http.Request) {
 // ---------------------------------------------------------------- events & watch
 
 func (s *Server) handleListEvents(w http.ResponseWriter, r *http.Request) {
+	if !s.checker(r).AllowedSomewhere("list", "events") {
+		forbid(w, r, "list", "events", "")
+		return
+	}
 	q := r.URL.Query()
 	kind := q.Get("kind")
 	if ri, ok := api.LookupResource(kind); ok {
@@ -426,6 +460,9 @@ func (s *Server) handleListEvents(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleCreateEvent(w http.ResponseWriter, r *http.Request) {
+	if !s.authorize(w, r, "create", "events", "") {
+		return
+	}
 	var ev api.Event
 	if err := json.NewDecoder(io.LimitReader(r.Body, maxBodySize)).Decode(&ev); err != nil {
 		writeError(w, http.StatusBadRequest, "BadRequest", err.Error())
@@ -452,6 +489,7 @@ func (s *Server) handleWatch(w http.ResponseWriter, r *http.Request) {
 			kinds[ri.Kind] = true
 		}
 	}
+	access := s.checker(r)
 	events, cancel := s.store.Subscribe(4096)
 	defer cancel()
 
@@ -474,11 +512,15 @@ func (s *Server) handleWatch(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			flusher.Flush()
+			access = s.checker(r) // pick up role changes
 		case ev, ok := <-events:
 			if !ok {
 				return // client was too slow; it will reconnect and re-list
 			}
 			if len(kinds) > 0 && !kinds[ev.Kind] {
+				continue
+			}
+			if ri, ok := api.LookupResource(ev.Kind); !ok || !access.Allowed("watch", ri.Plural, watchProject(ev.Object)) {
 				continue
 			}
 			data, _ := json.Marshal(ev)
@@ -530,6 +572,8 @@ func writeStoreError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusConflict, "Conflict", err.Error())
 	case api.IsValidationError(err):
 		writeError(w, http.StatusUnprocessableEntity, "Invalid", err.Error())
+	case errors.Is(err, errBuiltin):
+		writeError(w, http.StatusForbidden, "Forbidden", err.Error())
 	default:
 		writeError(w, http.StatusInternalServerError, "InternalError", err.Error())
 	}

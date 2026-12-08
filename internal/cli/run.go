@@ -49,7 +49,7 @@ service proxy. Computers join it with "flotilla agent".`,
 			defer stop()
 			log.Info("flotilla control plane started", "version", version.Version, "dashboard", "http://"+cp.Addr(), "data", cfg.DataDir)
 			if !cp.PasswordConfigured() {
-				log.Info("open the dashboard on this computer to choose a password", "url", cp.LocalURL())
+				log.Info("open the dashboard on this computer to create the first account", "url", cp.LocalURL())
 			}
 			return cp.Run(ctx)
 		},
@@ -133,20 +133,29 @@ func newAgentCommand() *cobra.Command {
 }
 
 func newResetPasswordCommand() *cobra.Command {
-	var dataDir string
+	var dataDir, user string
 	cmd := &cobra.Command{
 		Use:   "reset-password",
-		Short: "Forget the dashboard password so a new one can be chosen",
-		Args:  cobra.NoArgs,
+		Short: "Forget an account's password so a new one can be chosen",
+		Long: `Forget the password of a dashboard account. Then open the dashboard on
+this computer to choose a new one. Without --user it resets "admin", or the
+only account.`,
+		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if err := auth.ResetPassword(dataDir); err != nil {
+			name, err := auth.ResetPassword(dataDir, user)
+			if err != nil {
 				return err
 			}
-			fmt.Fprintln(cmd.OutOrStdout(), "Password removed. Open the dashboard on this computer to choose a new one.")
+			if name == "" {
+				fmt.Fprintln(cmd.OutOrStdout(), "Password removed. Open the dashboard on this computer to create an account.")
+			} else {
+				fmt.Fprintf(cmd.OutOrStdout(), "Password of %s removed. Open the dashboard on this computer to choose a new one.\n", name)
+			}
 			return nil
 		},
 	}
 	cmd.Flags().StringVar(&dataDir, "data-dir", server.DefaultDataDir(), "flotilla data directory")
+	cmd.Flags().StringVar(&user, "user", "", "account whose password to reset")
 	return cmd
 }
 

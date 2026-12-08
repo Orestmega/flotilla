@@ -1,10 +1,10 @@
 // Apps (deployments and daemon sets): list and detail pages.
 import { post, del, get, put, enc } from "../api.js";
-import { h, mount, patch, age, dateTime, busy, button, toast, confirmDialog, infoGrid, joinCommand, fmtKV, pill, emptyState, avatar, iconButton, parseCPU, parseMem } from "../dom.js";
+import { h, mount, patch, age, dateTime, busy, button, toast, confirmDialog, infoGrid, joinCommand, fmtKV, pill, emptyState, avatar, iconButton, parseCPU, parseMem, allow } from "../dom.js";
 import { icon } from "../icons.js";
 import { t } from "../i18n.js";
 import {
-  state, deployment, daemonset, appPods, appReplicaSets, appServices, appStatus, revision, serviceURL, usageOf, autoscaler, podUsage,
+  state, deployment, daemonset, appPods, appReplicaSets, appServices, appStatus, revision, serviceURL, usageOf, autoscaler, podUsage, projOf,
 } from "../state.js";
 import { pageHeader, breadcrumb, appStatusPill, podStatusPill, readyDots, tabs, eventsTable, openLogs, metricsCard, usageText } from "./common.js";
 
@@ -16,8 +16,8 @@ export function renderList(root) {
   const body = h("div");
   mount(root,
     pageHeader(t("nav.apps"), t("apps.subtitle"),
-      h("a", { class: "btn", href: "#/apps/new" }, icon("sparkles", 15), t("overview.templates")),
-      h("a", { class: "btn primary", href: "#/apps/new/blank" }, icon("plus", 15), t("apps.new"))),
+      h("a", { class: "btn", href: "#/apps/new", can: ["create", "deployments"] }, icon("sparkles", 15), t("overview.templates")),
+      h("a", { class: "btn primary", href: "#/apps/new/blank", can: ["create", "deployments"] }, icon("plus", 15), t("apps.new"))),
     h("div", { class: "toolbar" }, search),
     body);
   function draw() {
@@ -27,7 +27,7 @@ export function renderList(root) {
     ].filter((r) => r.d.metadata.name.toLowerCase().includes(query));
     if (!state.deployments.length && !state.daemonsets.length) {
       patch(body, emptyState("apps", t("apps.empty"), t("apps.emptyHint"),
-        h("a", { class: "btn primary", href: "#/apps/new" }, icon("sparkles", 15), t("overview.templates")),
+        h("a", { class: "btn primary", href: "#/apps/new", can: ["create", "deployments"] }, icon("sparkles", 15), t("overview.templates")),
         h("a", { class: "btn", href: "#/" }, icon("play", 15), t("overview.launchDemo"))));
       return;
     }
@@ -137,15 +137,15 @@ export function renderDetail(root, { name }) {
       breadcrumb(h("a", { href: "#/apps" }, t("nav.apps")), name),
       pageHeader([avatar(name), h("h1", null, name), appStatusPill(d)], null,
         svcs.length ? h("a", { class: "btn", href: serviceURL(svcs[0].spec.ports[0].port), target: "_blank", rel: "noopener" }, icon("external", 15), t("apps.open")) : null,
-        h("a", { class: "btn", href: `#/apps/${enc(name)}/edit` }, icon("edit", 15), t("common.edit")),
-        iconButton("refresh", t("apps.restart"), (e) => restart(e.currentTarget, name)),
-        iconButton("trash", "", () => remove(d, svcs, hpa), "danger icon-only")),
+        h("a", { class: "btn", href: `#/apps/${enc(name)}/edit`, can: ["update", "deployments", projOf(d)] }, icon("edit", 15), t("common.edit")),
+        allow("update", "deployments", projOf(d)) && iconButton("refresh", t("apps.restart"), (e) => restart(e.currentTarget, name)),
+        allow("delete", "deployments", projOf(d)) && iconButton("trash", "", () => remove(d, svcs, hpa), "danger icon-only")),
       h("div", { class: "summary" },
         h("div", null, h("span", { class: "label" }, t("apps.instances")),
           h("div", { class: "scale" },
-            hpa ? null : button("−", (e) => scale(e.currentTarget, name, Math.max(0, want - 1)), "small icon-only"),
+            hpa || !allow("update", "deployments", projOf(d)) ? null : button("−", (e) => scale(e.currentTarget, name, Math.max(0, want - 1)), "small icon-only"),
             h("b", null, `${d.status.readyReplicas} / ${want}`),
-            hpa ? h("span", { class: "tag accent" }, icon("zap", 11), t("apps.autoscaled")) : button("+", (e) => scale(e.currentTarget, name, want + 1), "small icon-only"))),
+            hpa ? h("span", { class: "tag accent" }, icon("zap", 11), t("apps.autoscaled")) : !allow("update", "deployments", projOf(d)) ? null : button("+", (e) => scale(e.currentTarget, name, want + 1), "small icon-only"))),
         h("div", null, h("span", { class: "label" }, t("apps.version")), h("b", { class: "mono" }, d.status.revision ? `v${d.status.revision}` : "—")),
         h("div", null, h("span", { class: "label" }, t("metrics.usage")), usageText(usageOf(appPods(name), parseCPU, parseMem))),
         h("div", null, h("span", { class: "label" }, t("apps.address")), addressLinks(d))),
@@ -237,7 +237,7 @@ function autoscalerCard(a) {
 function gitCard(d, g) {
   return h("div", { class: "card" },
     h("div", { class: "card-head" }, h("h3", null, icon("git", 15), t("git.title")),
-      iconButton("refresh", t("git.pull"), (e) => busy(e.currentTarget, async () => {
+      allow("update", "deployments", projOf(d)) && iconButton("refresh", t("git.pull"), (e) => busy(e.currentTarget, async () => {
         const res = await post(`/api/v1/deployments/${enc(d.metadata.name)}/pull`);
         toast(res.commit === g.commit ? t("git.upToDate") : t("git.deploying", { commit: res.commit.slice(0, 7) }));
       }), "small")),
@@ -331,15 +331,15 @@ export function renderDaemonSet(root, { name }) {
     patch(root,
       breadcrumb(h("a", { href: "#/apps" }, t("nav.apps")), name),
       pageHeader([avatar(name), h("h1", null, name), appStatusPill(d, "DaemonSet"), h("span", { class: "tag" }, icon("server", 11), t("apps.everyNode"))], t("ds.subtitle"),
-        h("a", { class: "btn", href: `#/daemonsets/${enc(name)}/edit` }, icon("edit", 15), t("common.edit")),
-        iconButton("refresh", t("apps.restart"), (e) => busy(e.currentTarget, async () => {
+        h("a", { class: "btn", href: `#/daemonsets/${enc(name)}/edit`, can: ["update", "daemonsets", projOf(d)] }, icon("edit", 15), t("common.edit")),
+        allow("update", "daemonsets", projOf(d)) && iconButton("refresh", t("apps.restart"), (e) => busy(e.currentTarget, async () => {
           const cur = await get(`/api/v1/daemonsets/${enc(name)}`);
           cur.spec.template.metadata.annotations = { ...(cur.spec.template.metadata.annotations || {}), "flotilla.io/restartedAt": new Date().toISOString() };
           delete cur.metadata.resourceVersion;
           await put(`/api/v1/daemonsets/${enc(name)}`, cur);
           toast(t("apps.restarting"));
         })),
-        iconButton("trash", "", async () => {
+        allow("delete", "daemonsets", projOf(d)) && iconButton("trash", "", async () => {
           const ok = await confirmDialog({ title: t("apps.deleteTitle"), message: t("apps.deleteConfirm", { name }), confirmLabel: t("common.delete"), danger: true });
           if (!ok) return;
           await del(`/api/v1/daemonsets/${enc(name)}`);

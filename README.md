@@ -25,7 +25,7 @@ Docker, no YAML required, and it runs on Windows, macOS and Linux.
 2. Start flotilla:
    - **Windows:** double-click `flotilla.exe`
    - **macOS / Linux:** run `./flotilla`
-3. The dashboard opens at http://127.0.0.1:7070. Choose a password.
+3. The dashboard opens at http://127.0.0.1:7070. Create the first account (it becomes the cluster admin).
 4. Click **Launch the demo app**, or **New app** to run your own program.
 
 Building from source is a single command (requires Go 1.25+):
@@ -50,7 +50,8 @@ go build -o bin/ ./cmd/flotilla && ./bin/flotilla
 | **Projects** | Group apps, jobs and settings and switch between them |
 | **Several computers** | Other machines join with one command; work is spread across them; "on every computer" apps; failover when a computer goes offline |
 | **Polished dashboard** | Dark and light themes, command palette (Ctrl+K), Ukrainian and English, live updates, detail pages with logs and events |
-| **Secure by default** | Password-protected dashboard (first-run setup), token-protected API and agents, localhost-only unless you pass `--remote` |
+| **Accounts & RBAC** | User accounts, invite links, service accounts with API tokens, and Kubernetes-style roles (`view`, `edit`, `admin`, `cluster-admin` or your own) given cluster-wide or per project |
+| **Secure by default** | No open sign-up (first account only from the computer running flotilla), token-protected API and agents, localhost-only unless you pass `--remote` |
 
 ### Compared to Kubernetes
 
@@ -63,10 +64,11 @@ go build -o bin/ ./cmd/flotilla && ./bin/flotilla
 | HorizontalPodAutoscaler, metrics-server | ✓ (CPU / memory, with downscale stabilization) |
 | Liveness / readiness probes, resource requests & memory limits | ✓ |
 | Namespaces | projects (labels; names stay cluster-wide) |
+| RBAC: Role, RoleBinding, ServiceAccount, `kubectl auth can-i` | ✓ (`flotilla auth can-i`, `flotilla login`) |
 | kubectl | `flotilla` CLI (`get`, `apply`, `logs -f`, `rollout`, `top`, `drain`, …) |
 | Dashboard, GitOps, alerting | **built in** (separate add-ons in Kubernetes) |
 | One-click templates, single binary, runs on Windows | **built in** |
-| Containers, multi-tenant RBAC, HA control plane, network policies | not (yet) |
+| Containers, HA control plane, network policies, OIDC | not (yet) |
 <p align="center"><img src="docs/app.jpg" width="49%" alt="app page"> <img src="docs/new-app.jpg" width="49%" alt="new app form"></p>
 
 Everything is also scriptable through the `flotilla` CLI and a REST API.
@@ -158,9 +160,54 @@ flotilla describe deploy echo
 | `flotilla` / `flotilla up` | start the control plane and a local node, open the dashboard (`--remote` to allow other computers) |
 | `flotilla server` | control plane only |
 | `flotilla agent --server URL --token T` | join a computer to a cluster |
-| `flotilla reset-password` | forget the dashboard password |
+| `flotilla reset-password [--user NAME]` | forget an account's password (choose a new one in the dashboard on this computer) |
+| `login`, `logout`, `auth whoami`, `auth can-i VERB RESOURCE` | sign the CLI in with your account and check your access |
+| `create user NAME`, `create serviceaccount NAME`, `create invite` | add accounts (`--role`, `--project`) |
 | `get`, `describe`, `apply`, `delete`, `logs`, `scale`, `rollout`, `events`, `cordon`, `uncordon`, `drain` | kubectl-style cluster management |
 | `top`, `trigger cronjob/NAME`, `pull deploy/NAME` | live usage, run a schedule now, deploy the newest Git commit |
+
+## Accounts and access
+
+Access works like Kubernetes RBAC: a **Role** lists allowed verbs on
+resources, a **RoleBinding** gives a role to users or service accounts, either
+for the whole cluster or inside one project (projects play the part of
+namespaces).
+
+| Built-in role | Can |
+|---|---|
+| `view` | see apps, jobs, computers, logs and usage; no secrets, no changes |
+| `edit` | `view` + create, change and delete apps, jobs, services, routes, configs and secrets |
+| `admin` | `edit` + computers, projects and notifications; sees accounts |
+| `cluster-admin` | everything, including accounts, roles and the cluster token |
+
+- There is **no open sign-up**. The first account is created on the computer
+  running flotilla and becomes `cluster-admin`. Others are added by an admin or
+  join through a **one-time invite link** that carries a role.
+- **Service accounts** get API tokens for scripts and CI.
+- `flotilla login` gives the CLI a personal token, so commands run with your
+  role. On the flotilla computer itself the CLI still uses the cluster token.
+- Custom roles are plain YAML:
+
+```yaml
+apiVersion: flotilla/v1
+kind: Role
+metadata: {name: deployer}
+spec:
+  rules:
+    - resources: [deployments, pods, pods/log]
+      verbs: [get, list, watch, update]
+---
+apiVersion: flotilla/v1
+kind: RoleBinding
+metadata: {name: ci-deployer}
+spec:
+  role: deployer
+  project: shop          # leave out for the whole cluster
+  subjects: [{kind: ServiceAccount, name: github-actions}]
+```
+
+Upgrading from a version with a single password turns it into the account
+`admin` with the `cluster-admin` role.
 
 ## Manifest reference
 
@@ -260,8 +307,10 @@ The agent sets these environment variables for every process: `PORT`,
 
 ## API
 
-All endpoints except `/api/auth/*` require a session cookie (the dashboard) or
-`Authorization: Bearer <cluster token>`.
+All endpoints except the public auth ones require a session cookie (the
+dashboard) or `Authorization: Bearer <token>` (cluster token, service account
+or personal token). Every request is checked against the caller's roles;
+lists only contain objects the caller may see.
 
 | Method | Path | |
 |---|---|---|
@@ -278,9 +327,11 @@ All endpoints except `/api/auth/*` require a session cookie (the dashboard) or
 | `GET` / `POST` | `/api/v1/metrics`, `/api/v1/metrics/{pods,nodes,deployments}/{name}` | current usage and 30-minute history (agents post samples) |
 | `POST` | `/api/v1/cronjobs/{name}/run`, `/api/v1/jobs/{name}/rerun`, `/api/v1/deployments/{name}/pull` | run now, run again, deploy newest commit |
 | `POST` | `/api/v1/notificationchannels/{name}/test` | send a test notification |
-| | `/api/auth/status \| setup \| login \| logout \| password \| token` | authentication |
+| | `/api/auth/status \| setup \| login \| logout \| join \| tokens` | sign-in, first account, invite sign-up, CLI tokens |
+| | `/api/auth/whoami \| can-i \| password` | your identity, roles and access checks |
+| | `/api/auth/users \| serviceaccounts \| invites \| token` | account management (needs the matching role) |
 
-`{resource}` is one of `nodes`, `pods`, `replicasets`, `deployments`, `daemonsets`, `services`, `jobs`, `cronjobs`, `autoscalers`, `configmaps`, `secrets`, `ingresses`, `notificationchannels` or `projects`.
+`{resource}` is one of `nodes`, `pods`, `replicasets`, `deployments`, `daemonsets`, `services`, `jobs`, `cronjobs`, `autoscalers`, `configmaps`, `secrets`, `ingresses`, `notificationchannels`, `projects`, `roles` or `rolebindings`.
 
 ## Project layout
 
@@ -289,7 +340,8 @@ cmd/flotilla/        the single binary (UI, control plane, agent, CLI)
 pkg/
   api/               resource types, defaults, validation, quantities, selectors, manifests
   store/             bbolt-backed versioned store + watch broadcaster
-  auth/              password (PBKDF2), signed sessions, cluster token, CSRF guard, rate limiting
+  auth/              accounts (PBKDF2), invites, service accounts, tokens, signed sessions, CSRF guard, rate limiting
+  rbac/              roles and role bindings: who may do what, cluster-wide or per project
   apiserver/         REST API, watch (SSE), apply, log proxy, deployment actions
   server/            assembles the control plane
   scheduler/         filter & score scheduler
@@ -332,8 +384,11 @@ macOS and Linux (amd64/arm64) and publishes them on GitHub Releases.
   and cascading deletion are covered too.
 - **Agent** tests use the test binary itself as the workload: exit codes,
   restart policies, back-off, probes, logs.
-- **Auth** tests cover password hashing, session expiry and invalidation,
-  tokens, the CSRF guard, loopback-only setup and rate limiting.
+- **Auth** tests cover accounts, session expiry and invalidation, tokens,
+  invites, service accounts, the CSRF guard, loopback-only setup, the
+  last-admin guard, migration from the single-password version and rate
+  limiting. **RBAC** tests check roles in projects and cluster-wide, and an
+  end-to-end test runs real users with different roles against the API.
 - The **end-to-end** test runs the real control plane with authentication and
   two agents with real processes. It checks spreading, load balancing, log
   streaming and that a rolling update completes **without a single failed
@@ -355,10 +410,13 @@ CI runs everything on Linux, macOS and Windows.
 - **Watch via server-sent events.** SSE works with `curl` and `EventSource`. Slow
   watchers are disconnected instead of slowing writers down. They re-list,
   which is safe because every consumer is level-triggered.
-- **Auth without a database.** The password is hashed with PBKDF2-SHA256.
-  Sessions are HMAC-signed cookies bound to the password hash, so changing the
-  password logs everyone out. Mutating requests from cookies need a custom
-  header (CSRF). The first password can only be set from localhost.
+- **Auth without a database, RBAC like Kubernetes.** Accounts live in a small
+  JSON file (passwords hashed with PBKDF2-SHA256, tokens stored as SHA-256).
+  Sessions are HMAC-signed cookies bound to the user's password hash, so a
+  password change logs that user out. Mutating requests from cookies need a
+  custom header (CSRF). Roles and bindings are normal API objects, so they can
+  be applied from YAML; the dashboard hides what a role cannot do, but every
+  check happens on the server.
 - **No frontend build.** The dashboard is plain ES modules embedded with
   `go:embed`, so the binary has no Node toolchain and no npm dependencies.
 
@@ -372,7 +430,7 @@ CI runs everything on Linux, macOS and Windows.
 - [ ] Resource limits via cgroups (Linux) / job objects (Windows)
 - [ ] Highly available control plane (Raft-replicated store)
 - [ ] Run as a system service (`flotilla service install`) and a tray icon
-- [ ] Multiple users and roles
+- [ ] Sign-in with GitHub / Google (OIDC)
 
 ## License
 

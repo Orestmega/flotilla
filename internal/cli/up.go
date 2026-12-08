@@ -230,7 +230,7 @@ func printBanner(out io.Writer, dashboard string, o *upOptions, cp *server.Contr
 	fmt.Fprintf(out, "\n  ⛵ flotilla %s is running\n\n", version.Version)
 	fmt.Fprintf(out, "  Dashboard:   %s\n", dashboard)
 	if !cp.PasswordConfigured() {
-		fmt.Fprintln(out, "               (first visit: choose a password in the browser)")
+		fmt.Fprintln(out, "               (first visit: create your account in the browser)")
 	}
 	if o.remote {
 		for _, ip := range server.LANAddresses() {

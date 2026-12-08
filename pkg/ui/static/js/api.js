@@ -1,4 +1,5 @@
 // HTTP helpers for the flotilla API.
+import { t } from "./i18n.js";
 
 export class ApiError extends Error {
   constructor(message, status, reason, body) {
@@ -32,7 +33,8 @@ export async function api(method, path, body, opts = {}) {
     if (res.status === 401 && !path.startsWith("/api/auth/")) {
       window.dispatchEvent(new CustomEvent("flotilla:unauthorized"));
     }
-    const msg = (data && data.message) || (typeof data === "string" && data) || res.statusText;
+    let msg = (data && data.message) || (typeof data === "string" && data) || res.statusText;
+    if (res.status === 403 && data?.reason === "Forbidden" && !msg.includes("X-Flotilla")) msg = t("access.forbidden");
     throw new ApiError(msg, res.status, data && data.reason, data);
   }
   return data;

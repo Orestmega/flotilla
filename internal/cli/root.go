@@ -27,13 +27,24 @@ type rootOptions struct {
 	token  string
 }
 
-// client returns an API client. Without --token it reuses the token of a
-// flotilla running on this machine, so local commands just work.
+// client returns an API client. The token comes from --token (or
+// FLOTILLA_TOKEN), else from "flotilla login", else - for a flotilla on this
+// computer - from its data directory, so local commands just work.
 func (o *rootOptions) client() *client.Client {
 	tok := o.token
+	if tok == "" {
+		tok = loadCLIConfig().Servers[serverKey(o.server)].Token
+	}
 	if tok == "" && isLocalURL(o.server) {
 		tok, _ = auth.TokenFile(localDataDir())
 	}
+	return client.New(o.server).WithStaticToken(tok)
+}
+
+// anonymousClient talks to the server without credentials (to log in).
+func (o *rootOptions) anonymousClient() *client.Client { return client.New(o.server) }
+
+func (o *rootOptions) clientWithToken(tok string) *client.Client {
 	return client.New(o.server).WithStaticToken(tok)
 }
 
@@ -87,6 +98,7 @@ this computer and open the dashboard in your browser.`,
 		&cobra.Group{ID: "run", Title: "Running flotilla:"},
 		&cobra.Group{ID: "apps", Title: "Managing apps:"},
 		&cobra.Group{ID: "cluster", Title: "Cluster and computers:"},
+		&cobra.Group{ID: "access", Title: "Accounts and access:"},
 	)
 	add := func(group string, cmds ...*cobra.Command) {
 		for _, c := range cmds {
@@ -99,6 +111,7 @@ this computer and open the dashboard in your browser.`,
 		newApplyCommand(opts), newGetCommand(opts), newDescribeCommand(opts), newDeleteCommand(opts),
 		newLogsCommand(opts), newScaleCommand(opts), newRolloutCommand(opts), newTriggerCommand(opts), newPullCommand(opts),
 	)
+	add("access", newLoginCommand(opts), newLogoutCommand(opts), newAuthCommand(opts), newCreateCommand(opts))
 	add("cluster", newTopCommand(opts), newEventsCommand(opts), newCordonCommand(opts, true), newCordonCommand(opts, false), newDrainCommand(opts))
 	cmd.AddCommand(&cobra.Command{
 		Use:   "version",
@@ -128,7 +141,10 @@ func Execute() {
 		fmt.Fprintln(os.Stderr, "error:", err)
 		var ae *client.APIError
 		if errors.As(err, &ae) && ae.Code == http.StatusUnauthorized {
-			fmt.Fprintln(os.Stderr, "hint: run this on the computer where flotilla runs, or pass --token (shown in the dashboard under Settings)")
+			fmt.Fprintln(os.Stderr, "hint: run \"flotilla login\", run this on the computer where flotilla runs, or pass --token")
+		}
+		if errors.As(err, &ae) && ae.Code == http.StatusForbidden {
+			fmt.Fprintln(os.Stderr, "hint: your role does not allow this; \"flotilla auth whoami\" shows your roles")
 		}
 		pauseIfDoubleClicked()
 		os.Exit(1)

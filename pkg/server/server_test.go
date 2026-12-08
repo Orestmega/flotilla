@@ -76,7 +76,7 @@ func TestControlPlaneWithAuth(t *testing.T) {
 		resp.Body.Close()
 		return resp.StatusCode
 	}
-	if code := post("/api/auth/setup", `{"password":"correct horse"}`, true); code != 200 {
+	if code := post("/api/auth/setup", `{"username":"admin","password":"correct horse"}`, true); code != 200 {
 		t.Fatalf("setup: %d", code)
 	}
 	if !cp.PasswordConfigured() {
