@@ -1,6 +1,6 @@
 // Instances (pods): list and detail with live logs and usage charts.
 import { del, enc } from "../api.js";
-import { h, mount, age, dateTime, busy, toast, confirmDialog, infoGrid, emptyState, iconButton } from "../dom.js";
+import { h, mount, patch, age, dateTime, busy, toast, confirmDialog, infoGrid, emptyState, iconButton } from "../dom.js";
 import { icon } from "../icons.js";
 import { t } from "../i18n.js";
 import { state, pod, podOwner, podStatus, podProblem, podUsage } from "../state.js";
@@ -21,7 +21,7 @@ export function renderList(root) {
     body);
 
   function draw() {
-    mount(nodeSelect, h("option", { value: "" }, t("pods.allNodes")),
+    patch(nodeSelect, h("option", { value: "" }, t("pods.allNodes")),
       state.nodes.map((n) => h("option", { value: n.metadata.name, selected: n.metadata.name === nodeFilter }, n.metadata.name)));
     const pods = state.pods.filter((p) => {
       const s = podStatus(p);
@@ -33,8 +33,8 @@ export function renderList(root) {
       if (filter === "finished") return ["Succeeded", "Failed"].includes(s);
       return true;
     });
-    if (!state.pods.length) return mount(body, emptyState("layers", t("pods.empty"), t("pods.emptyHint")));
-    mount(body, h("div", { class: "table-wrap" }, h("table", null,
+    if (!state.pods.length) return patch(body, emptyState("layers", t("pods.empty"), t("pods.emptyHint")));
+    patch(body, h("div", { class: "table-wrap" }, h("table", null,
       h("thead", null, h("tr", null, ["pods.name", "pods.app", "pods.status", "metrics.usage", "pods.restarts", "pods.node", "pods.age", ""].map((k) => h("th", null, k ? t(k) : "")))),
       h("tbody", null, pods.map((p) => h("tr", null,
         h("td", { class: "mono" }, h("a", { href: `#/pods/${enc(p.metadata.name)}` }, p.metadata.name)),
@@ -68,15 +68,15 @@ export function renderDetail(root, { name }) {
   function draw() {
     const p = pod(name);
     if (!p) {
-      mount(header, pageHeader(name, t("pods.gone")));
-      mount(info);
+      patch(header, pageHeader(name, t("pods.gone")));
+      patch(info);
       return;
     }
-    mount(header, pageHeader([h("h1", { class: "mono" }, name), podStatusPill(p)], null,
+    patch(header, pageHeader([h("h1", { class: "mono" }, name), podStatusPill(p)], null,
       iconButton("refresh", t("pods.restart"), (e) => restartPod(e.currentTarget, name))));
     const s = p.status;
     const lim = p.spec.resources?.limits?.memory;
-    mount(info, h("div", { class: "card" }, infoGrid([
+    patch(info, h("div", { class: "card" }, infoGrid([
       [t("pods.app"), podOwnerLink(p)],
       [t("pods.node"), p.spec.nodeName ? h("a", { href: `#/nodes/${enc(p.spec.nodeName)}` }, p.spec.nodeName) : t("pods.waiting")],
       [t("pods.status"), [podStatusPill(p), s.message ? h("div", { class: "faint small" }, s.message) : null]],
@@ -87,7 +87,7 @@ export function renderDetail(root, { name }) {
       [t("pods.restarts"), s.restartCount || 0],
       [t("pods.lastExit"), s.lastExitCode ?? "—"],
     ])));
-    mount(events, eventsTable(state.events.filter((e) => e.involvedObject.name === name), { showObject: false, compact: true }));
+    patch(events, eventsTable(state.events.filter((e) => e.involvedObject.name === name), { showObject: false, compact: true }));
   }
   draw();
   return { update: draw, destroy: () => { viewer.stop(); metrics.stop(); } };

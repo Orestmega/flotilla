@@ -1,5 +1,5 @@
 // Event log with filters.
-import { h, mount } from "../dom.js";
+import { h, mount, patch } from "../dom.js";
 import { t } from "../i18n.js";
 import { state } from "../state.js";
 import { pageHeader, eventsTable } from "./common.js";
@@ -21,7 +21,7 @@ export function render(root) {
     const evs = state.events.filter((e) =>
       (!type || e.type === type) && (!kind || e.involvedObject.kind === kind) &&
       (!query || `${e.reason} ${e.message} ${e.involvedObject.name}`.toLowerCase().includes(query)));
-    mount(body, eventsTable(evs));
+    patch(body, eventsTable(evs));
   }
   draw();
   return { update: draw };

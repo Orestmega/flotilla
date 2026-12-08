@@ -1,5 +1,5 @@
 // Components shared by several pages.
-import { h, mount, pill, age, button, toast, modal, dateTime, parseCPU, parseMem, fmtCPU, fmtMem } from "../dom.js";
+import { h, mount, patch, pill, age, button, toast, modal, dateTime, parseCPU, parseMem, fmtCPU, fmtMem } from "../dom.js";
 import { icon } from "../icons.js";
 import { areaChart } from "../charts.js";
 import { t } from "../i18n.js";
@@ -47,24 +47,19 @@ export function readyDots(ready, want) {
   return h("span", { class: "progress" }, Array.from({ length: Math.min(want, 12) }, (_, i) => h("span", { class: i < ready ? "on" : "" })));
 }
 
-/** Simple tabs. items: [[key, label, renderFn, iconName?]] */
-export function tabs(items, initial) {
-  const body = h("div", { class: "tab-body" });
-  const bar = h("div", { class: "tabs" });
-  let active = items.some((i) => i[0] === initial) ? initial : items[0][0];
-  const show = (key) => {
-    active = key;
-    for (const b of bar.children) b.classList.toggle("active", b.dataset.key === key);
-    const item = items.find((i) => i[0] === key);
-    mount(body, h("div", { class: "page" }, item[2]()));
-  };
-  for (const [key, label, , ico] of items) {
-    bar.appendChild(h("button", { class: "tab", "data-key": key, onclick: () => show(key) }, ico ? icon(ico, 14) : null, label));
-  }
-  show(active);
-  return { el: h("div", null, bar, body), refresh: () => show(active), active: () => active };
+/**
+ * Tabs: tabs(items, active, onSelect) with items [[key, label, renderFn, iconName?]].
+ * Clicking a tab calls onSelect(key); the page then re-renders with the new
+ * active key. Only the active tab is rendered.
+ */
+export function tabs(items, active, onSelect) {
+  const current = items.find((i) => i[0] === active) || items[0];
+  return h("div", null,
+    h("div", { class: "tabs" }, items.map(([key, label, , ico]) =>
+      h("button", { class: `tab ${key === current[0] ? "active" : ""}`, "data-tab": key, onclick: () => onSelect(key) }, ico ? icon(ico, 14) : null, label))),
+    // data-key: switching tabs replaces (and fades in) the content; updates within a tab are patched
+    h("div", { class: "tab-body" }, h("div", { class: "page", "data-key": current[0] }, current[2]())));
 }
-
 export function eventsTable(events, { showObject = true, compact = false, limit = 200 } = {}) {
   if (!events.length) return h("div", { class: "empty small" }, t("events.none"));
   const list = events.slice(-limit).reverse();
@@ -120,7 +115,7 @@ export function metricsCard(title, url, { cpuMax, memMax } = {}) {
       if (!alive) return;
       const cpu = points.map((p) => [p.t, parseCPU(p.cpu)]);
       const mem = points.map((p) => [p.t, parseMem(p.memory)]);
-      mount(body,
+      patch(body,
         h("div", null, h("div", { class: "chart-legend" }, h("span", { style: { "--c": "var(--accent)" } }, "CPU")),
           areaChart({ series: [{ label: "CPU", color: "#3b82f6", points: cpu }], format: (v) => fmtCPU(Math.round(v)) + " CPU", max: cpuMax, empty: t("metrics.waiting") })),
         h("div", null, h("div", { class: "chart-legend" }, h("span", { style: { "--c": "var(--violet)" } }, t("metrics.memory"))),
@@ -129,6 +124,7 @@ export function metricsCard(title, url, { cpuMax, memMax } = {}) {
       mount(body, h("div", { class: "faint" }, e.message));
     }
   };
+  card._keep = true; // the same element is reused across page re-renders
   load();
   timer = setInterval(load, 5000);
   return { el: card, stop: () => { alive = false; clearInterval(timer); } };
@@ -187,6 +183,7 @@ export function logViewer(podName) {
   const el = h("div", { class: "log-viewer" },
     h("div", { class: "row log-tools" }, status, h("div", { class: "spacer" }), followBox, wrapBox, button(t("logs.reload"), connect, "small"), download),
     pre);
+  el._keep = true;
   connect();
   return { el, stop: () => controller?.abort() };
 }

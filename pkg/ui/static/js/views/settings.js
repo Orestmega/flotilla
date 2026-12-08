@@ -1,6 +1,6 @@
 // Settings: appearance, notifications, projects, access.
 import { get, post, put, del, enc } from "../api.js";
-import { h, mount, busy, toast, confirmDialog, copyBox, infoGrid, iconButton, age, pill, emptyState } from "../dom.js";
+import { h, mount, patch, busy, toast, confirmDialog, copyBox, infoGrid, iconButton, age, pill, emptyState } from "../dom.js";
 import { icon } from "../icons.js";
 import { t, lang, setLang, languages } from "../i18n.js";
 import { state } from "../state.js";
@@ -8,12 +8,26 @@ import { pageHeader, errorBox, tabs } from "./common.js";
 
 const EVENTS = ["crash", "nodeDown", "deploy", "job", "scale"];
 const CHANNEL_ICONS = { telegram: "send", discord: "bell", slack: "bell", webhook: "globe" };
+// The add forms survive live re-renders (so half-typed input is never lost)
+// and are only rebuilt empty after a successful save.
+let forms = {};
+let redraw = () => {};
+function kept(key, make) {
+  if (!forms[key]) {
+    forms[key] = make(() => { forms[key] = null; redraw(); });
+    forms[key]._keep = true;
+  }
+  return forms[key];
+}
+
 const COLORS = ["#3b82f6", "#22c55e", "#f59e0b", "#ef4444", "#a855f7", "#06b6d4", "#ec4899", "#64748b"];
 
 export function render(root) {
   const initial = location.hash.includes("?projects") ? "projects" : location.hash.includes("?notify") ? "notify" : "general";
   let active = initial;
   const body = h("div");
+  forms = {};
+  redraw = () => draw();
   mount(root, pageHeader(t("nav.settings"), t("settings.subtitle")), body);
   function draw() {
     const tb = tabs([
@@ -21,13 +35,12 @@ export function render(root) {
       ["notify", t("notify.title"), notifyTab, "bell"],
       ["projects", t("projects.title"), projectsTab, "folder"],
       ["access", t("settings.access"), accessTab, "shield"],
-    ], active);
-    tb.el.addEventListener("click", () => { active = tb.active(); });
-    mount(body, tb.el);
+    ], active, (k) => { active = k; draw(); });
+    patch(body, tb);
   }
   draw();
   // re-render live lists, but never while the user is typing in a form
-  return { update: () => { if (["notify", "projects"].includes(active) && !document.activeElement?.closest("form")) draw(); } };
+  return { update: () => { if (["notify", "projects"].includes(active)) draw(); } };
 }
 
 // ------------------------------------------------------------ general
@@ -58,7 +71,7 @@ function generalTab() {
 
 function notifyTab() {
   const list = h("div");
-  const form = channelForm();
+  const form = kept("channel", channelForm);
   const channels = state.all.notificationchannels;
   mount(list, channels.length ? h("div", { class: "cards" }, channels.map((c) => h("div", { class: "card" },
     h("div", { class: "card-head" },
@@ -85,7 +98,7 @@ function notifyTab() {
   return h("div", null, list, form);
 }
 
-function channelForm() {
+function channelForm(done) {
   const m = { name: "", type: "telegram", token: "", chat: "", url: "", events: [...EVENTS] };
   const errors = h("div");
   const fields = h("div");
@@ -113,6 +126,7 @@ function channelForm() {
       try {
         await post("/api/v1/notificationchannels", { apiVersion: "flotilla/v1", kind: "NotificationChannel", metadata: { name: m.name.trim() }, spec });
         await post(`/api/v1/notificationchannels/${enc(m.name.trim())}/test`).then(() => toast(t("notify.testSent"))).catch((err) => toast(err.message, "bad"));
+        done();
       } catch (err) {
         mount(errors, errorBox(err));
       } finally {
@@ -133,11 +147,6 @@ function channelForm() {
 // ------------------------------------------------------------ projects
 
 function projectsTab() {
-  const m = { name: "", description: "", color: COLORS[0] };
-  const errors = h("div");
-  const colorsEl = h("div", { class: "row" });
-  const drawColors = () => mount(colorsEl, COLORS.map((c) => h("button", { type: "button", class: "icon-btn", style: { outline: m.color === c ? "2px solid var(--text)" : "none" }, onclick: () => { m.color = c; drawColors(); } }, h("span", { class: "project-dot", style: { background: c, width: "16px", height: "16px" } }))));
-  drawColors();
   const projects = state.all.projects;
   const count = (p) => ["deployments", "daemonsets", "cronjobs", "services"].reduce((a, r) => a + state.all[r].filter((o) => o.metadata.labels?.["flotilla.io/project"] === p).length, 0);
   return h("div", null,
@@ -150,26 +159,36 @@ function projectsTab() {
         if (!await confirmDialog({ title: t("projects.delete"), message: t("projects.deleteConfirm", { name: p.metadata.name }), confirmLabel: t("common.delete"), danger: true })) return;
         await del(`/api/v1/projects/${enc(p.metadata.name)}`);
       }, "small danger icon-only"))))))) : null,
-    h("form", {
-      class: "card form",
-      onsubmit: async (e) => {
-        e.preventDefault();
-        mount(errors);
-        try {
-          await post("/api/v1/projects", { apiVersion: "flotilla/v1", kind: "Project", metadata: { name: m.name.trim() }, spec: { description: m.description, color: m.color } });
-          toast(t("form.saved"));
-        } catch (err) {
-          mount(errors, errorBox(err));
-        }
-      },
+    kept("project", projectForm));
+}
+
+function projectForm(done) {
+  const m = { name: "", description: "", color: COLORS[0] };
+  const errors = h("div");
+  const colorsEl = h("div", { class: "row" });
+  const drawColors = () => mount(colorsEl, COLORS.map((c) => h("button", { type: "button", class: "icon-btn", style: { outline: m.color === c ? "2px solid var(--text)" : "none" }, onclick: () => { m.color = c; drawColors(); } }, h("span", { class: "project-dot", style: { background: c, width: "16px", height: "16px" } }))));
+  drawColors();
+  return h("form", {
+    class: "card form",
+    onsubmit: async (e) => {
+      e.preventDefault();
+      mount(errors);
+      try {
+        await post("/api/v1/projects", { apiVersion: "flotilla/v1", kind: "Project", metadata: { name: m.name.trim() }, spec: { description: m.description, color: m.color } });
+        toast(t("form.saved"));
+        done();
+      } catch (err) {
+        mount(errors, errorBox(err));
+      }
     },
-      h("h3", null, icon("folder", 15), t("projects.new")),
-      h("div", { class: "grid-2" },
-        h("label", { class: "field" }, h("span", { class: "field-label" }, t("form.name")), h("input", { class: "mono", required: true, placeholder: "work", oninput: (e) => { m.name = e.target.value; } })),
-        h("label", { class: "field" }, h("span", { class: "field-label" }, t("projects.description")), h("input", { oninput: (e) => { m.description = e.target.value; } }))),
-      h("div", { class: "field" }, h("span", { class: "field-label" }, t("projects.color")), colorsEl),
-      errors,
-      h("button", { class: "btn primary", type: "submit" }, icon("plus", 15), t("projects.create"))));
+  },
+    h("h3", null, icon("folder", 15), t("projects.new")),
+    h("div", { class: "grid-2" },
+      h("label", { class: "field" }, h("span", { class: "field-label" }, t("form.name")), h("input", { class: "mono", required: true, placeholder: "work", oninput: (e) => { m.name = e.target.value; } })),
+      h("label", { class: "field" }, h("span", { class: "field-label" }, t("projects.description")), h("input", { oninput: (e) => { m.description = e.target.value; } }))),
+    h("div", { class: "field" }, h("span", { class: "field-label" }, t("projects.color")), colorsEl),
+    errors,
+    h("button", { class: "btn primary", type: "submit" }, icon("plus", 15), t("projects.create")));
 }
 
 // ------------------------------------------------------------ access
@@ -214,7 +233,7 @@ function passwordCard() {
   const errors = h("div");
   const submit = h("button", { class: "btn primary", type: "submit" }, t("settings.changePassword"));
   return h("form", {
-    class: "card form",
+  class: "card form",
     onsubmit: async (e) => {
       e.preventDefault();
       mount(errors);

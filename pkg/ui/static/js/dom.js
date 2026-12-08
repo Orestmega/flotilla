@@ -8,7 +8,7 @@ export function h(tag, attrs, ...children) {
   if (attrs) {
     for (const [k, v] of Object.entries(attrs)) {
       if (v === undefined || v === null || v === false) continue;
-      if (k.startsWith("on") && typeof v === "function") el.addEventListener(k.slice(2), v);
+      if (k.startsWith("on") && typeof v === "function") on(el, k.slice(2), v);
       else if (k === "class") el.className = v;
       else if (k === "style" && typeof v === "object") Object.assign(el.style, v);
       else if (k === "value") el.value = v;
@@ -34,6 +34,96 @@ export function mount(el, ...children) {
   el.replaceChildren();
   append(el, children);
   return el;
+}
+
+/**
+ * on(el, "click", fn) — attach an event handler that can be swapped later.
+ * The real listener only dispatches to el._on[type], so patch() can move
+ * handlers from a freshly rendered element onto the element already on screen.
+ */
+export function on(el, type, fn) {
+  if (!el._on) el._on = {};
+  if (!(type in el._on)) el.addEventListener(type, (e) => el._on[type]?.(e));
+  el._on[type] = fn;
+}
+
+/**
+ * patch(el, ...children) — like mount(), but updates the existing DOM in
+ * place instead of replacing it. Unchanged elements stay, so live pages do
+ * not flicker, keep their scroll position, hover state and animations.
+ *
+ * Special markers:
+ *   node._keep = true    the exact node is reused across renders (logs, charts)
+ *   data-key="x"         a different key replaces the element (e.g. tab content)
+ *   data-sig="x"         same signature: keep the old element untouched
+ */
+export function patch(el, ...children) {
+  const fresh = document.createDocumentFragment();
+  append(fresh, children);
+  morphChildren(el, fresh);
+  return el;
+}
+
+function morphChildren(oldParent, newParent) {
+  const next = [...newParent.childNodes];
+  for (let i = 0; i < next.length; i++) {
+    const n = next[i];
+    const o = oldParent.childNodes[i];
+    if (!o) oldParent.appendChild(n);
+    else if (o === n) continue;
+    // A kept node was moved out of this very tree while the new one was
+    // built, so its old siblings have shifted up by one: insert it back
+    // instead of replacing whatever now sits at its position.
+    else if (n._keep && !o._keep) oldParent.insertBefore(n, o);
+    else if (n._keep || o._keep) oldParent.replaceChild(n, o);
+    else if (similar(o, n)) morphNode(o, n);
+    // A block appeared (e.g. a "rolling out" notice) or disappeared: shift
+    // around it instead of morphing every following sibling into its
+    // neighbour, which would rebuild the rest of the page.
+    else if (next[i + 1] && similar(o, next[i + 1])) oldParent.insertBefore(n, o);
+    else if (o.nextSibling && similar(o.nextSibling, n)) { oldParent.removeChild(o); i--; }
+    else if (sameKind(o, n)) morphNode(o, n);
+    else oldParent.replaceChild(n, o);
+  }
+  while (oldParent.childNodes.length > next.length) oldParent.removeChild(oldParent.lastChild);
+}
+
+// similar: same kind of node and, for elements, the same classes, i.e.
+// very likely the same block of the page in its next state.
+function similar(o, n) {
+  return sameKind(o, n) && (o.nodeType !== 1 || o.getAttribute("class") === n.getAttribute("class"));
+}
+
+function sameKind(o, n) {
+  if (o.nodeType !== n.nodeType || o.nodeName !== n.nodeName) return false;
+  if (o.nodeType !== 1) return true;
+  if (o.namespaceURI !== n.namespaceURI) return false;
+  if (o.getAttribute("data-key") !== n.getAttribute("data-key")) return false;
+  const so = o.getAttribute("data-sig"), sn = n.getAttribute("data-sig");
+  return so === sn || (so === null && sn === null);
+}
+
+const FORM_TAGS = new Set(["INPUT", "TEXTAREA", "SELECT"]);
+
+function morphNode(o, n) {
+  if (o.nodeType !== 1) {
+    if (o.nodeValue !== n.nodeValue) o.nodeValue = n.nodeValue;
+    return;
+  }
+  if (o.hasAttribute("data-sig")) return; // identical signature: keep as is
+  for (const a of [...o.attributes]) if (!n.hasAttribute(a.name)) o.removeAttribute(a.name);
+  for (const a of n.attributes) if (o.getAttribute(a.name) !== a.value) o.setAttribute(a.name, a.value);
+  if (FORM_TAGS.has(o.tagName)) {
+    // never overwrite what the user is typing or choosing
+    if (document.activeElement !== o) {
+      if (o.type === "checkbox" || o.type === "radio") o.checked = n.checked;
+    }
+  } else if ("disabled" in n && o.disabled !== n.disabled) {
+    o.disabled = n.disabled;
+  }
+  if (o._on) for (const type of Object.keys(o._on)) if (!n._on || !(type in n._on)) o._on[type] = null;
+  if (n._on) for (const [type, fn] of Object.entries(n._on)) on(o, type, fn);
+  morphChildren(o, n);
 }
 
 export const link = (href, ...children) => h("a", { href }, ...children);

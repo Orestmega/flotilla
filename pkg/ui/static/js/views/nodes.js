@@ -1,6 +1,6 @@
 // Computers (nodes): list and detail with live usage.
 import { enc } from "../api.js";
-import { h, mount, age, dateTime, meter, parseCPU, parseMem, fmtCPU, fmtMem, infoGrid, emptyState, pill } from "../dom.js";
+import { h, mount, patch, age, dateTime, meter, parseCPU, parseMem, fmtCPU, fmtMem, infoGrid, emptyState, pill } from "../dom.js";
 import { icon } from "../icons.js";
 import { t } from "../i18n.js";
 import { state, node, podUsage } from "../state.js";
@@ -29,7 +29,7 @@ function nodeCard(n) {
 
 export function renderList(root) {
   function draw() {
-    mount(root,
+    patch(root,
       pageHeader(t("nav.nodes"), t("nodes.subtitle"), h("a", { class: "btn", href: "#/settings" }, icon("plus", 15), t("nodes.add"))),
       state.nodes.length ? h("div", { class: "cards" }, state.nodes.map(nodeCard)) : emptyState("server", t("nodes.none")),
       h("div", { class: "card", style: { borderStyle: "dashed", background: "transparent" } }, h("h3", null, icon("sparkles", 15), t("nodes.aboutTitle")), h("p", { class: "muted", style: { margin: 0 } }, t("nodes.aboutText"))));
@@ -42,10 +42,10 @@ export function renderDetail(root, { name }) {
   const metrics = metricsCard(t("metrics.nodeUsage"), `/api/v1/metrics/nodes/${enc(name)}`);
   function draw() {
     const n = node(name);
-    if (!n) return mount(root, breadcrumb(h("a", { href: "#/nodes" }, t("nav.nodes")), name), emptyState("server", t("nodes.notFound")));
+    if (!n) return patch(root, breadcrumb(h("a", { href: "#/nodes" }, t("nav.nodes")), name), emptyState("server", t("nodes.notFound")));
     const u = usage(n);
     const capCPU = parseCPU(n.status.capacity.cpu), capMem = parseMem(n.status.capacity.memory);
-    mount(root,
+    patch(root,
       breadcrumb(h("a", { href: "#/nodes" }, t("nav.nodes")), name),
       pageHeader([icon("server", 22), h("h1", null, name), nodeStatusPill(n)], null),
       h("div", { class: "grid-2" },
