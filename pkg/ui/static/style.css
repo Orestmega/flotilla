@@ -413,9 +413,27 @@ pre.logs.nowrap { white-space: pre; word-break: normal; }
 .warn-text { color: var(--warn); }
 
 /* ---------------------------------------------------------------- auth */
-.auth { min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 20px;
-  background: radial-gradient(60% 50% at 50% 0%, rgba(59, 130, 246, .14), transparent 70%), var(--bg); }
-.auth-card { width: min(400px, 100%); background: var(--panel); border: 1px solid var(--border); border-radius: 14px; padding: 32px; box-shadow: var(--shadow); animation: pop-in .25s ease-out; }
+@property --top { syntax: "<percentage>"; inherits: true; initial-value: 50%; }
+.auth { --mx: 50%; --my: -20%; --glow: 0; --top: 50%; transition: --top .6s ease;
+  position: relative; overflow: hidden; isolation: isolate;
+  min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 20px;
+  background: radial-gradient(60% 50% at var(--top) 0%, rgba(59, 130, 246, .14), transparent 70%), var(--bg); }
+/* Sign-in page only: a spotlight and a dot grid follow the mouse (set by views/auth.js). */
+.auth::before, .auth::after { content: ""; position: absolute; inset: 0; pointer-events: none; z-index: -1; opacity: var(--glow); transition: opacity .5s ease; }
+.auth::before { background: radial-gradient(520px circle at var(--mx) var(--my), rgba(59, 130, 246, .11), transparent 62%); }
+.auth::after {
+  background-image: radial-gradient(circle, color-mix(in srgb, var(--text) 22%, transparent) 1px, transparent 1.4px);
+  background-size: 22px 22px;
+  -webkit-mask-image: radial-gradient(240px circle at var(--mx) var(--my), #000, transparent 72%);
+  mask-image: radial-gradient(240px circle at var(--mx) var(--my), #000, transparent 72%);
+}
+.auth-card { --cx: 50%; --cy: 0%; position: relative; width: min(400px, 100%); background: var(--panel); border: 1px solid var(--border); border-radius: 14px; padding: 32px; box-shadow: var(--shadow); animation: pop-in .25s ease-out; }
+.auth-card::before { content: ""; position: absolute; inset: -1px; border-radius: inherit; padding: 1px; pointer-events: none;
+  background: radial-gradient(260px circle at var(--cx) var(--cy), rgba(96, 165, 250, .75), transparent 65%);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+  opacity: var(--glow, 0); transition: opacity .5s ease; }
+@media (prefers-reduced-motion: reduce) { .auth::before, .auth::after, .auth-card::before { display: none; } }
 .auth-card .ship-loader { margin: 0 auto 14px; }
 .auth-card h2 { text-align: center; }
 .auth-card > p { text-align: center; }

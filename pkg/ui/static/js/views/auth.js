@@ -5,8 +5,40 @@ import { h, mount } from "../dom.js";
 import { shipLoader } from "../icons.js";
 import { t, lang, setLang, languages } from "../i18n.js";
 
+/**
+ * followMouse moves the sign-in page's spotlight, dot grid, top glow and
+ * card border highlight with the cursor (CSS variables, one update per frame).
+ */
+function followMouse(page) {
+  let frame = 0, x = 0, y = 0;
+  const apply = () => {
+    frame = 0;
+    const r = page.getBoundingClientRect();
+    page.style.setProperty("--mx", `${x - r.left}px`);
+    page.style.setProperty("--my", `${y - r.top}px`);
+    page.style.setProperty("--top", `${50 + ((x - r.left) / r.width - 0.5) * 30}%`); // the top glow leans toward the cursor
+    page.style.setProperty("--glow", "1");
+    const card = page.querySelector(".auth-card");
+    if (card) {
+      const c = card.getBoundingClientRect();
+      card.style.setProperty("--cx", `${x - c.left}px`);
+      card.style.setProperty("--cy", `${y - c.top}px`);
+    }
+  };
+  page.addEventListener("pointermove", (e) => {
+    x = e.clientX;
+    y = e.clientY;
+    if (!frame) frame = requestAnimationFrame(apply);
+  });
+  page.addEventListener("pointerleave", () => {
+    page.style.setProperty("--glow", "0");
+    page.style.setProperty("--top", "50%");
+  });
+  return page;
+}
+
 function authCard(root, rerender, title, hint, body, foot) {
-  mount(root, h("div", { class: "auth" },
+  mount(root, followMouse(h("div", { class: "auth" },
     h("div", { class: "auth-card" },
       shipLoader(),
       h("h2", null, title),
@@ -15,7 +47,7 @@ function authCard(root, rerender, title, hint, body, foot) {
       h("div", { class: "auth-foot" },
         h("select", { class: "compact", "aria-label": t("settings.language"), onchange: (e) => { setLang(e.target.value); rerender(); } },
           languages.map(([code, label]) => h("option", { value: code, selected: code === lang() }, label))),
-        foot ? h("span", { class: "faint small" }, foot) : null))));
+        foot ? h("span", { class: "faint small" }, foot) : null)))));
 }
 
 function errorText(err) {
