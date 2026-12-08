@@ -76,12 +76,34 @@ export function logo(size = 22) {
   return span;
 }
 
-/** The loading indicator: the same ship mark, gently rocking above a thin line. */
+// A smooth wave line with a 24-unit period, wide enough to slide by one
+// period without showing its ends (see the .wave animations in style.css).
+const wave = (y, amp) => `M-24 ${y} q6 ${-amp} 12 0` + " t12 0".repeat(11);
+let scenes = 0;
+
+/** The ship mark afloat: rocking on two drifting waves, hull half under water. */
+export function shipScene(width = 72) {
+  const id = `ss${++scenes}`;
+  return `<svg class="ship-scene" width="${width}" height="${Math.round(width * 62 / 96)}" viewBox="0 0 96 62" aria-hidden="true">
+    <defs>
+      <linearGradient id="ship-sail" x1="0" y1="0" x2="1" y2="1"><stop offset="0" style="stop-color: var(--sail-a, #fff)"/><stop offset="1" style="stop-color: var(--sail-b, #9ecbff)"/></linearGradient>
+      <linearGradient id="${id}-fade"><stop offset="0" stop-color="#fff" stop-opacity="0"/><stop offset=".3" stop-color="#fff"/><stop offset=".7" stop-color="#fff"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>
+      <mask id="${id}-edges"><rect width="96" height="62" fill="url(#${id}-fade)"/></mask>
+      <clipPath id="${id}-sea"><rect x="-10" y="-10" width="116" height="64.5"/></clipPath>
+    </defs>
+    <g clip-path="url(#${id}-sea)"><g class="hull" transform="translate(16 2)">${SHIP}</g></g>
+    <g mask="url(#${id}-edges)" fill="none" stroke-linecap="round">
+      <path class="wave back" d="${wave(58, 1.6)}" stroke="currentColor" stroke-opacity=".3" stroke-width="1.4"/>
+      <path class="wave front" d="${wave(53.5, 2.2)}" style="stroke: var(--sail-b, #9ecbff)" stroke-width="1.8"/>
+    </g>
+  </svg>`;
+}
+
+/** The loading indicator: the ship sailing on gentle waves. */
 export function shipLoader(text = "") {
   const div = document.createElement("div");
   div.className = "ship-loader";
   div.setAttribute("role", "status");
-  div.innerHTML = `<svg class="ship" width="44" height="44" viewBox="0 0 64 64" aria-hidden="true">${SAIL_GRADIENT}${SHIP}</svg>
-    <span class="ship-line" aria-hidden="true"></span>${text ? `<div class="ship-loader-text">${text}</div>` : ""}`;
+  div.innerHTML = shipScene() + (text ? `<div class="ship-loader-text">${text}</div>` : "");
   return div;
 }
