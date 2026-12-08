@@ -359,14 +359,30 @@ func (a *Agent) allocatePorts(pod *api.Pod) (map[string]int, error) {
 	return ports, nil
 }
 
+// DrainDelay is how long a deleted pod keeps running before it is stopped.
+// The pod has already left its services' endpoints; the delay lets every
+// proxy learn that before the process goes away, so no request is sent to
+// a dying instance (Kubernetes users add a preStop sleep for the same
+// reason). It never exceeds the pod's grace period.
+var DrainDelay = 2 * time.Second
+
 // stopWorker stops a pod's process in the background. If finalize is set,
-// the pod object is deleted from the API once the process has exited.
+// the pod was deleted gracefully: the process gets DrainDelay to finish
+// serving, and the pod object is deleted from the API once it has exited.
 // Must be called with a.mu held.
 func (a *Agent) stopWorker(w *podWorker, finalize bool) {
 	w.stopping = true
 	a.wg.Add(1)
 	go func() {
 		defer a.wg.Done()
+		if finalize {
+			if d := min(DrainDelay, w.gracePeriod()); d > 0 {
+				select {
+				case <-time.After(d):
+				case <-w.done: // exited on its own, or the agent is shutting down
+				}
+			}
+		}
 		w.stop()
 		a.mu.Lock()
 		delete(a.workers, w.pod.Metadata.UID)
