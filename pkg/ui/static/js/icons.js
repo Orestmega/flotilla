@@ -59,34 +59,29 @@ export function icon(name, size = 16, cls = "") {
   return span;
 }
 
-/** The flotilla ship mark. */
+// The ship mark: mast, two sails and a hull (same shapes everywhere).
+const SHIP = `
+    <path d="M31 8v34" stroke="currentColor" stroke-width="3" stroke-linecap="round"/>
+    <path d="M34 11c9 6 14 15 15 27H34Z" fill="url(#ship-sail)"/>
+    <path d="M28 16c-6 5-9 12-10 22h10Z" fill="currentColor" opacity=".85"/>
+    <path d="M10 44h44l-6 9c-1 1.5-2.5 2-4 2H20c-1.5 0-3-.5-4-2Z" fill="currentColor"/>`;
+const SAIL_GRADIENT = `<defs><linearGradient id="ship-sail" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0" style="stop-color: var(--sail-a, #fff)"/><stop offset="1" style="stop-color: var(--sail-b, #9ecbff)"/></linearGradient></defs>`;
+
+/** The flotilla ship mark (top-left logo). */
 export function logo(size = 22) {
   const span = document.createElement("span");
   span.className = "logo-mark";
-  span.innerHTML = `<svg width="${size}" height="${size}" viewBox="0 0 64 64" aria-hidden="true">
-    <defs><linearGradient id="lg-sail" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff"/><stop offset="1" stop-color="#9ecbff"/></linearGradient></defs>
-    <path d="M31 8v34" stroke="currentColor" stroke-width="3" stroke-linecap="round"/>
-    <path d="M34 11c9 6 14 15 15 27H34Z" fill="url(#lg-sail)"/>
-    <path d="M28 16c-6 5-9 12-10 22h10Z" fill="currentColor" opacity=".85"/>
-    <path d="M10 44h44l-6 9c-1 1.5-2.5 2-4 2H20c-1.5 0-3-.5-4-2Z" fill="currentColor"/>
-  </svg>`;
+  span.innerHTML = `<svg width="${size}" height="${size}" viewBox="0 0 64 64" aria-hidden="true">${SAIL_GRADIENT}${SHIP}</svg>`;
   return span;
 }
 
-/** The animated ship used while loading. */
+/** The loading indicator: the same ship mark, gently rocking above a thin line. */
 export function shipLoader(text = "") {
   const div = document.createElement("div");
   div.className = "ship-loader";
-  div.innerHTML = `<svg viewBox="0 0 160 90" aria-hidden="true">
-    <g class="ship"><g class="ship-inner">
-      <path d="M78 14v42" stroke="currentColor" stroke-width="3" stroke-linecap="round"/>
-      <path d="M82 18c11 7 17 18 18 33H82Z" class="sail"/>
-      <path d="M74 24c-7 6-11 15-12 27h12Z" class="sail2"/>
-      <path d="M86 12l9 3-9 3Z" class="flag"/>
-      <path d="M52 58h56l-7 11c-1.2 1.8-3 2.6-5 2.6H64c-2 0-3.8-.8-5-2.6Z" class="hull"/>
-    </g></g>
-    <path class="wave w1" d="M0 70 q10 -6 20 0 t20 0 t20 0 t20 0 t20 0 t20 0 t20 0 t20 0 t20 0 t20 0 V90 H0Z"/>
-    <path class="wave w2" d="M0 75 q10 -5 20 0 t20 0 t20 0 t20 0 t20 0 t20 0 t20 0 t20 0 t20 0 t20 0 V90 H0Z"/>
-  </svg>${text ? `<div class="ship-loader-text">${text}</div>` : ""}`;
+  div.setAttribute("role", "status");
+  div.innerHTML = `<svg class="ship" width="44" height="44" viewBox="0 0 64 64" aria-hidden="true">${SAIL_GRADIENT}${SHIP}</svg>
+    <span class="ship-line" aria-hidden="true"></span>${text ? `<div class="ship-loader-text">${text}</div>` : ""}`;
   return div;
 }
