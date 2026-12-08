@@ -119,6 +119,10 @@ this computer and open the dashboard in your browser.`,
 
 // Execute runs flotilla.
 func Execute() {
+	// cobra refuses to run when started from Explorer ("This is a command
+	// line tool...") on Windows. Double-clicking flotilla is the main way to
+	// start it, so turn that check off.
+	cobra.MousetrapHelpText = ""
 	cmd := NewRootCommand()
 	if err := cmd.ExecuteContext(context.Background()); err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)
