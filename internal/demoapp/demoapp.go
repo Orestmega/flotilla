@@ -9,6 +9,7 @@
 package demoapp
 
 import (
+	"context"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -16,7 +17,9 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"os/signal"
 	"sync/atomic"
+	"syscall"
 	"time"
 )
 
@@ -104,7 +107,21 @@ func Run(args []string) error {
 	})
 
 	log.Printf("demo app %s listening on :%s (instance=%s computer=%s)", version, port, pod, node)
-	return http.ListenAndServe(":"+port, mux)
+	srv := &http.Server{Addr: ":" + port, Handler: mux, ReadHeaderTimeout: 10 * time.Second}
+	errCh := make(chan error, 1)
+	go func() { errCh <- srv.ListenAndServe() }()
+	stop := make(chan os.Signal, 1)
+	signal.Notify(stop, os.Interrupt, syscall.SIGTERM)
+	select {
+	case err := <-errCh:
+		return err
+	case sig := <-stop:
+		// Finish the requests already in flight instead of cutting them off.
+		log.Printf("received %v, finishing open requests", sig)
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		return srv.Shutdown(ctx)
+	}
 }
 
 func envOr(k, def string) string {
