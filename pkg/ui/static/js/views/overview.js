@@ -1,6 +1,6 @@
 // Overview: health at a glance, live usage, things that need attention.
 import { post } from "../api.js";
-import { h, mount, link, busy, meter, parseCPU, parseMem, fmtCPU, fmtMem, toast, avatar } from "../dom.js";
+import { h, mount, patch, link, busy, meter, parseCPU, parseMem, fmtCPU, fmtMem, toast, avatar } from "../dom.js";
 import { icon, shipLoader } from "../icons.js";
 import { areaChart, sparkline } from "../charts.js";
 import { t } from "../i18n.js";
@@ -8,7 +8,7 @@ import { state, appStatus, dsStatus, appPods, podStatus, podProblem, appServices
 import { pageHeader, appStatusPill, readyDots, eventsTable, nodeStatusPill, usageText } from "./common.js";
 
 export function render(root) {
-  const update = () => mount(root, view());
+  const update = () => patch(root, view());
   update();
   return { update };
 }

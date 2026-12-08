@@ -1,6 +1,6 @@
 // Apps (deployments and daemon sets): list and detail pages.
 import { post, del, get, put, enc } from "../api.js";
-import { h, mount, age, dateTime, busy, button, toast, confirmDialog, infoGrid, joinCommand, fmtKV, pill, emptyState, avatar, iconButton, parseCPU, parseMem } from "../dom.js";
+import { h, mount, patch, age, dateTime, busy, button, toast, confirmDialog, infoGrid, joinCommand, fmtKV, pill, emptyState, avatar, iconButton, parseCPU, parseMem } from "../dom.js";
 import { icon } from "../icons.js";
 import { t } from "../i18n.js";
 import {
@@ -26,12 +26,12 @@ export function renderList(root) {
       ...state.daemonsets.map((d) => ({ d, kind: "DaemonSet", href: `#/daemonsets/${enc(d.metadata.name)}`, want: d.status.desired, ready: d.status.ready })),
     ].filter((r) => r.d.metadata.name.toLowerCase().includes(query));
     if (!state.deployments.length && !state.daemonsets.length) {
-      mount(body, emptyState("apps", t("apps.empty"), t("apps.emptyHint"),
+      patch(body, emptyState("apps", t("apps.empty"), t("apps.emptyHint"),
         h("a", { class: "btn primary", href: "#/apps/new" }, icon("sparkles", 15), t("overview.templates")),
         h("a", { class: "btn", href: "#/" }, icon("play", 15), t("overview.launchDemo"))));
       return;
     }
-    mount(body, h("div", { class: "table-wrap" }, h("table", null,
+    patch(body, h("div", { class: "table-wrap" }, h("table", null,
       h("thead", null, h("tr", null, ["apps.name", "apps.status", "apps.instances", "metrics.usage", "apps.version", "apps.address", "apps.updated"].map((k) => h("th", null, t(k))))),
       h("tbody", null, rows.map(({ d, kind, href, want, ready }) => {
         const pods = appPods(d.metadata.name, kind);
@@ -120,7 +120,7 @@ export function renderDetail(root, { name }) {
   function draw() {
     const d = deployment(name);
     if (!d) {
-      mount(root, breadcrumb(h("a", { href: "#/apps" }, t("nav.apps")), name), emptyState("apps", state.loaded ? t("apps.notFound") : t("common.loading")));
+      patch(root, breadcrumb(h("a", { href: "#/apps" }, t("nav.apps")), name), emptyState("apps", state.loaded ? t("apps.notFound") : t("common.loading")));
       return;
     }
     const want = d.spec.replicas ?? 1;
@@ -131,10 +131,9 @@ export function renderDetail(root, { name }) {
       ["history", t("apps.tabHistory"), () => historyTab(d), "undo"],
       ["events", t("apps.tabEvents"), () => eventsTab(d), "activity"],
       ["yaml", "YAML", () => yamlTab(d), "file"],
-    ], activeTab);
-    tb.el.addEventListener("click", () => { activeTab = tb.active(); });
+    ], activeTab, (k) => { activeTab = k; draw(); });
 
-    mount(root,
+    patch(root,
       breadcrumb(h("a", { href: "#/apps" }, t("nav.apps")), name),
       pageHeader([avatar(name), h("h1", null, name), appStatusPill(d)], null,
         svcs.length ? h("a", { class: "btn", href: serviceURL(svcs[0].spec.ports[0].port), target: "_blank", rel: "noopener" }, icon("external", 15), t("apps.open")) : null,
@@ -151,7 +150,7 @@ export function renderDetail(root, { name }) {
         h("div", null, h("span", { class: "label" }, t("metrics.usage")), usageText(usageOf(appPods(name), parseCPU, parseMem))),
         h("div", null, h("span", { class: "label" }, t("apps.address")), addressLinks(d))),
       rolloutBanner(d),
-      tb.el);
+      tb);
   }
 
   function overviewTab(d) {
@@ -318,7 +317,7 @@ export function renderDaemonSet(root, { name }) {
   function draw() {
     const d = daemonset(name);
     if (!d) {
-      mount(root, breadcrumb(h("a", { href: "#/apps" }, t("nav.apps")), name), emptyState("apps", state.loaded ? t("apps.notFound") : t("common.loading")));
+      patch(root, breadcrumb(h("a", { href: "#/apps" }, t("nav.apps")), name), emptyState("apps", state.loaded ? t("apps.notFound") : t("common.loading")));
       return;
     }
     const s = d.status;
@@ -328,9 +327,8 @@ export function renderDaemonSet(root, { name }) {
         h("div", { class: "card" }, h("h3", null, icon("layers", 15), t("ds.perNode")), instancesTable(pods)),
         h("div", { class: "grid-2" }, settingsCard(d.spec.template.spec), envCard(d.spec.template.spec))), "home"],
       ["events", t("apps.tabEvents"), () => eventsTable(state.events.filter((e) => e.involvedObject.name === name || e.involvedObject.name.startsWith(name + "-"))), "activity"],
-    ], activeTab);
-    tb.el.addEventListener("click", () => { activeTab = tb.active(); });
-    mount(root,
+    ], activeTab, (k) => { activeTab = k; draw(); });
+    patch(root,
       breadcrumb(h("a", { href: "#/apps" }, t("nav.apps")), name),
       pageHeader([avatar(name), h("h1", null, name), appStatusPill(d, "DaemonSet"), h("span", { class: "tag" }, icon("server", 11), t("apps.everyNode"))], t("ds.subtitle"),
         h("a", { class: "btn", href: `#/daemonsets/${enc(name)}/edit` }, icon("edit", 15), t("common.edit")),
@@ -352,7 +350,7 @@ export function renderDaemonSet(root, { name }) {
         h("div", null, h("span", { class: "label" }, t("ds.computers")), h("b", null, `${s.ready} / ${s.desired}`)),
         h("div", null, h("span", { class: "label" }, t("ds.updated")), h("b", null, `${s.updated} / ${s.desired}`)),
         h("div", null, h("span", { class: "label" }, t("metrics.usage")), usageText(usageOf(pods, parseCPU, parseMem)))),
-      tb.el);
+      tb);
   }
   draw();
   return { update: draw };

@@ -1,6 +1,6 @@
 // Services: list, detail and form.
 import { post, put, del, enc } from "../api.js";
-import { h, mount, age, toast, confirmDialog, infoGrid, fmtKV, parseKV, pill, emptyState, iconButton } from "../dom.js";
+import { h, mount, patch, age, toast, confirmDialog, infoGrid, fmtKV, parseKV, pill, emptyState, iconButton } from "../dom.js";
 import { icon } from "../icons.js";
 import { t } from "../i18n.js";
 import { state, service, servicePods, serviceURL, podApp, PROJECT_LABEL } from "../state.js";
@@ -16,8 +16,8 @@ export function renderList(root) {
     pageHeader(t("nav.services"), t("services.subtitle"), h("a", { class: "btn primary", href: "#/services/new" }, icon("plus", 15), t("services.new"))),
     body);
   function draw() {
-    if (!state.services.length) return mount(body, emptyState("globe", t("services.empty"), t("services.emptyHint"), h("a", { class: "btn primary", href: "#/services/new" }, icon("plus", 15), t("services.new"))));
-    mount(body, h("div", { class: "table-wrap" }, h("table", null,
+    if (!state.services.length) return patch(body, emptyState("globe", t("services.empty"), t("services.emptyHint"), h("a", { class: "btn primary", href: "#/services/new" }, icon("plus", 15), t("services.new"))));
+    patch(body, h("div", { class: "table-wrap" }, h("table", null,
       h("thead", null, h("tr", null, ["services.name", "services.address", "services.target", "services.backends", "pods.age"].map((k) => h("th", null, t(k))))),
       h("tbody", null, state.services.map((s) => {
         const n = (s.status.endpoints || []).length;
@@ -36,9 +36,9 @@ export function renderList(root) {
 export function renderDetail(root, { name }) {
   function draw() {
     const s = service(name);
-    if (!s) return mount(root, breadcrumb(h("a", { href: "#/services" }, t("nav.services")), name), emptyState("globe", t("services.notFound")));
+    if (!s) return patch(root, breadcrumb(h("a", { href: "#/services" }, t("nav.services")), name), emptyState("globe", t("services.notFound")));
     const eps = s.status.endpoints || [];
-    mount(root,
+    patch(root,
       breadcrumb(h("a", { href: "#/services" }, t("nav.services")), name),
       pageHeader(name, t("services.detailSubtitle"),
         h("a", { class: "btn", href: serviceURL(s.spec.ports[0].port), target: "_blank", rel: "noopener" }, icon("external", 15), t("apps.open")),

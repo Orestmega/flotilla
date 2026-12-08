@@ -1,6 +1,6 @@
 // Jobs (one-off runs) and cron jobs (scheduled tasks).
 import { post, put, del, get, enc } from "../api.js";
-import { h, mount, age, dateTime, busy, toast, confirmDialog, infoGrid, joinCommand, splitCommand, emptyState, iconButton, pill } from "../dom.js";
+import { h, mount, patch, age, dateTime, busy, toast, confirmDialog, infoGrid, joinCommand, splitCommand, emptyState, iconButton, pill } from "../dom.js";
 import { icon } from "../icons.js";
 import { t } from "../i18n.js";
 import { state, job, cronjob, appPods, PROJECT_LABEL } from "../state.js";
@@ -44,9 +44,8 @@ export function renderList(root) {
     const tb = tabs([
       ["scheduled", `${t("jobs.scheduled")} · ${state.cronjobs.length}`, cronTable, "calendar"],
       ["runs", `${t("jobs.runs")} · ${state.jobs.length}`, jobTable, "play"],
-    ], active);
-    tb.el.addEventListener("click", () => { active = tb.active(); });
-    mount(body, tb.el);
+    ], active, (k) => { active = k; draw(); });
+    patch(body, tb);
   }
   draw();
   return { update: draw };
@@ -96,11 +95,11 @@ async function runNow(btn, name) {
 export function renderCronJob(root, { name }) {
   function draw() {
     const c = cronjob(name);
-    if (!c) return mount(root, breadcrumb(h("a", { href: "#/jobs" }, t("nav.jobs")), name), emptyState("calendar", t("jobs.notFound")));
+    if (!c) return patch(root, breadcrumb(h("a", { href: "#/jobs" }, t("nav.jobs")), name), emptyState("calendar", t("jobs.notFound")));
     const spec = c.spec.jobTemplate.spec.template.spec;
     const runs = state.all.jobs.filter((j) => (j.metadata.ownerReferences || []).some((r) => r.uid === c.metadata.uid))
       .sort((a, b) => new Date(b.metadata.creationTimestamp) - new Date(a.metadata.creationTimestamp));
-    mount(root,
+    patch(root,
       breadcrumb(h("a", { href: "#/jobs" }, t("nav.jobs")), name),
       pageHeader([h("h1", null, name), c.spec.suspend ? pill(t("jobs.paused"), "muted") : pill(t("jobs.activeSchedule"), "ok")], describeSchedule(c.spec.schedule),
         iconButton("play", t("jobs.runNow"), (e) => runNow(e.currentTarget, name), "primary"),
@@ -155,9 +154,10 @@ export function renderJob(root, { name }) {
   let viewer = null;
   let viewerPod = null;
   const logsBox = h("div");
+  logsBox._keep = true; // keeps the live log stream across re-renders
   function draw() {
     const j = job(name);
-    if (!j) return mount(root, breadcrumb(h("a", { href: "#/jobs?runs" }, t("nav.jobs")), name), emptyState("play", t("jobs.notFound")));
+    if (!j) return patch(root, breadcrumb(h("a", { href: "#/jobs?runs" }, t("nav.jobs")), name), emptyState("play", t("jobs.notFound")));
     const pods = appPods(name, "Job");
     const p = lastPod(j);
     if (p && p.metadata.name !== viewerPod) {
@@ -167,7 +167,7 @@ export function renderJob(root, { name }) {
       mount(logsBox, viewer.el);
     }
     const owner = (j.metadata.ownerReferences || []).find((r) => r.kind === "CronJob");
-    mount(root,
+    patch(root,
       breadcrumb(h("a", { href: "#/jobs?runs" }, t("nav.jobs")), owner ? h("a", { href: `#/cronjobs/${enc(owner.name)}` }, owner.name) : null, name),
       pageHeader([h("h1", { class: "mono" }, name), jobStatusPill(j)], j.status.message || null,
         iconButton("refresh", t("jobs.rerun"), (e) => busy(e.currentTarget, async () => {

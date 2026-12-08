@@ -1,6 +1,6 @@
 // Config maps and secrets: shared settings and passwords for apps.
 import { post, put, del, enc } from "../api.js";
-import { h, mount, age, toast, confirmDialog, emptyState, iconButton, button, copyText } from "../dom.js";
+import { h, mount, patch, age, toast, confirmDialog, emptyState, iconButton, button, copyText } from "../dom.js";
 import { icon } from "../icons.js";
 import { t } from "../i18n.js";
 import { state, usedBy, PROJECT_LABEL } from "../state.js";
@@ -23,9 +23,9 @@ export function renderList(root) {
       ...state.configmaps.map((o) => ({ o, kind: "configmap" })),
     ].filter(({ o }) => o.metadata.name.includes(query));
     if (!state.secrets.length && !state.configmaps.length) {
-      return mount(body, emptyState("key", t("config.empty"), t("config.emptyHint"), h("a", { class: "btn primary", href: "#/config/new" }, icon("plus", 15), t("config.new"))));
+      return patch(body, emptyState("key", t("config.empty"), t("config.emptyHint"), h("a", { class: "btn primary", href: "#/config/new" }, icon("plus", 15), t("config.new"))));
     }
-    mount(body, h("div", { class: "table-wrap" }, h("table", null,
+    patch(body, h("div", { class: "table-wrap" }, h("table", null,
       h("thead", null, h("tr", null, ["config.name", "config.type", "config.keys", "config.usedBy", "pods.age"].map((k) => h("th", null, t(k))))),
       h("tbody", null, items.map(({ o, kind }) => {
         const keys = Object.keys(o.data || {});

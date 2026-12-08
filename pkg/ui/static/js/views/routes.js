@@ -1,6 +1,6 @@
 // Routes (ingress): send http://host/path to services through the gateway.
 import { post, put, del, enc } from "../api.js";
-import { h, mount, age, toast, confirmDialog, emptyState, iconButton, button } from "../dom.js";
+import { h, mount, patch, age, toast, confirmDialog, emptyState, iconButton, button } from "../dom.js";
 import { icon } from "../icons.js";
 import { t } from "../i18n.js";
 import { state, ingressURL, PROJECT_LABEL } from "../state.js";
@@ -27,9 +27,9 @@ export function renderList(root) {
     body);
   function draw() {
     if (!state.ingresses.length) {
-      return mount(body, emptyState("route", t("routes.empty"), t("routes.emptyHint"), h("a", { class: "btn primary", href: "#/routes/new" }, icon("plus", 15), t("routes.new"))));
+      return patch(body, emptyState("route", t("routes.empty"), t("routes.emptyHint"), h("a", { class: "btn primary", href: "#/routes/new" }, icon("plus", 15), t("routes.new"))));
     }
-    mount(body, h("div", { class: "cards" }, state.ingresses.map((ing) => h("div", { class: "card" },
+    patch(body, h("div", { class: "cards" }, state.ingresses.map((ing) => h("div", { class: "card" },
       h("div", { class: "card-head" }, h("h3", null, icon("route", 15), ing.metadata.name),
         h("div", { class: "row" },
           h("a", { class: "btn small", href: `#/routes/${enc(ing.metadata.name)}/edit` }, icon("edit", 13), t("common.edit")),

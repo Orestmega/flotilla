@@ -16,6 +16,8 @@ export function areaChart({ series, format = (v) => String(v), height = 160, max
   const W = 600, H = height, PAD_T = 10, PAD_B = 18;
   const wrap = document.createElement("div");
   wrap.className = "chart";
+  // patch() keeps the chart on screen while its data is unchanged
+  wrap.dataset.sig = series.map((s) => `${s.label}:${s.points.length}:${(s.points[s.points.length - 1] || []).join(",")}`).join("|") + `:${height}:${max ?? ""}`;
   const all = series.flatMap((s) => s.points);
   if (all.length < 2) {
     wrap.classList.add("chart-empty");
