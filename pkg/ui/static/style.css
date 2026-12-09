@@ -121,7 +121,6 @@ kbd { font-family: var(--mono); font-size: 11px; color: var(--muted); border: 1p
 }
 .brand { display: flex; align-items: center; gap: 9px; padding: 18px 18px 14px; font-weight: 650; font-size: 16px; color: var(--text); letter-spacing: -0.02em; }
 .brand:hover { text-decoration: none; }
-.brand:hover .logo-mark { animation: bob 1.6s ease-in-out infinite; }
 .logo-mark { display: inline-flex; color: var(--text); }
 .brand .version { font-family: var(--mono); font-size: 10.5px; color: var(--faint); font-weight: 400; margin-left: auto; }
 .nav-section { padding: 4px 10px 10px; }
@@ -569,7 +568,6 @@ td.message { min-width: 260px; }
 .nav-link.active .icon { color: var(--accent-2); }
 .badge { transition: color .2s; }
 .badge.bad { animation: bump .4s var(--ease-spring); }
-.brand .logo-mark { transition: transform .3s var(--ease-out); }
 
 /* top bar */
 .icon-btn { transition: color .12s, background .12s, transform .12s; }
