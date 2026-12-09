@@ -23,12 +23,12 @@ Docker, no YAML required, and it runs on Windows, macOS and Linux.
 
 1. Download the archive for your system from **[Releases](../../releases)**, then unpack it.
 2. Start flotilla:
-   - **Windows:** double-click `flotilla.exe`
-   - **macOS / Linux:** run `./flotilla`
+   - **Windows:** double-click `flotilla.exe`. The file is not code-signed, so Windows may show *"Windows protected your PC"*: click **More info → Run anyway**.
+   - **macOS / Linux:** run `./flotilla` in a terminal. On macOS, if it is blocked as coming from an unidentified developer, run `xattr -d com.apple.quarantine flotilla` once.
 3. The dashboard opens at http://127.0.0.1:7070. Create the first account (it becomes the cluster admin).
 4. Click **Launch the demo app**, or **New app** to run your own program.
 
-Building from source is a single command (requires Go 1.25+):
+Building from source is a single command (requires Go 1.26+):
 
 ```bash
 go build -o bin/ ./cmd/flotilla && ./bin/flotilla
