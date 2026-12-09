@@ -2,7 +2,7 @@
 import { get, post, put, del, enc } from "../api.js";
 import { h, mount, patch, busy, toast, confirmDialog, copyBox, infoGrid, iconButton, age, pill, emptyState, allow } from "../dom.js";
 import { icon } from "../icons.js";
-import { t, lang, setLang, languages } from "../i18n.js";
+import { t, lang, languages } from "../i18n.js";
 import { state } from "../state.js";
 import { pageHeader, errorBox, tabs } from "./common.js";
 
@@ -47,17 +47,21 @@ export function render(root) {
 
 function generalTab() {
   const theme = document.documentElement.dataset.theme;
-  const setTheme = (v) => { document.documentElement.dataset.theme = v; localStorage.setItem("flotilla.theme", v); location.reload(); };
+  const setTheme = (v, e) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    window.dispatchEvent(new CustomEvent("flotilla:theme", { detail: { theme: v, origin: { x: r.left + r.width / 2, y: r.top + r.height / 2 } } }));
+    setTimeout(redraw, 0);
+  };
   const i = state.info;
   return h("div", { class: "grid-2" },
     h("div", null,
       h("div", { class: "card" }, h("h3", null, icon("sun", 15), t("settings.theme")),
         h("div", { class: "segmented" },
-          h("button", { class: theme === "dark" ? "active" : "", onclick: () => setTheme("dark") }, icon("moon", 14), t("settings.dark")),
-          h("button", { class: theme === "light" ? "active" : "", onclick: () => setTheme("light") }, icon("sun", 14), t("settings.light")))),
+          h("button", { class: theme === "dark" ? "active" : "", onclick: (e) => setTheme("dark", e) }, icon("moon", 14), t("settings.dark")),
+          h("button", { class: theme === "light" ? "active" : "", onclick: (e) => setTheme("light", e) }, icon("sun", 14), t("settings.light")))),
       h("div", { class: "card" }, h("h3", null, icon("globe", 15), t("settings.language")),
         h("div", { class: "segmented" }, languages.map(([code, label]) =>
-          h("button", { class: code === lang() ? "active" : "", onclick: () => { setLang(code); location.reload(); } }, label))))),
+          h("button", { class: code === lang() ? "active" : "", onclick: () => window.dispatchEvent(new CustomEvent("flotilla:lang", { detail: { lang: code } })) }, label))))),
     h("div", { class: "card" }, h("h3", null, icon("sparkles", 15), t("settings.about")), infoGrid([
       [t("settings.version"), `${i.version || "?"} (${i.commit || "?"})`],
       [t("settings.system"), `${i.os}/${i.arch}`],
@@ -108,8 +112,8 @@ function channelForm(done) {
     mount(typeSeg, ["telegram", "discord", "slack", "webhook"].map((v) => h("button", { type: "button", class: m.type === v ? "active" : "", onclick: () => { m.type = v; drawType(); } }, icon(CHANNEL_ICONS[v], 14), t("notify.type." + v))));
     mount(fields, m.type === "telegram"
       ? h("div", { class: "grid-2" },
-        fld(t("notify.botToken"), h("input", { type: "password", value: m.token, oninput: (e) => { m.token = e.target.value; } }), t("notify.botTokenHint")),
-        fld(t("notify.chatId"), h("input", { class: "mono", value: m.chat, oninput: (e) => { m.chat = e.target.value; } }), t("notify.chatIdHint")))
+        fld(t("notify.botToken"), h("input", { type: "password", autocomplete: "new-password", "data-1p-ignore": "", "data-lpignore": "true", value: m.token, oninput: (e) => { m.token = e.target.value; } }), t("notify.botTokenHint")),
+        fld(t("notify.chatId"), h("input", { class: "mono", autocomplete: "off", value: m.chat, oninput: (e) => { m.chat = e.target.value; } }), t("notify.chatIdHint")))
       : fld(t("notify.url"), h("input", { class: "mono", value: m.url, placeholder: "https://…", oninput: (e) => { m.url = e.target.value; } }), t("notify.urlHint." + m.type)));
   };
   drawType();
@@ -135,7 +139,7 @@ function channelForm(done) {
     },
   },
     h("h3", null, icon("plus", 15), t("notify.new")),
-    fld(t("notify.name"), h("input", { class: "mono", required: true, placeholder: "my-telegram", oninput: (e) => { m.name = e.target.value; } })),
+    fld(t("notify.name"), h("input", { class: "mono", autocomplete: "off", required: true, placeholder: "my-telegram", oninput: (e) => { m.name = e.target.value; } })),
     fld(t("notify.where"), typeSeg),
     fields,
     fld(t("notify.events"), h("div", { class: "row" }, EVENTS.map((ev) => h("label", { class: "check", style: { marginRight: "12px" } },

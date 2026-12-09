@@ -1,6 +1,7 @@
 // Small DOM toolkit: element builder, formatting helpers, dialogs and toasts.
 import { t } from "./i18n.js";
 import { icon } from "./icons.js";
+import { closeAnimated } from "./motion.js";
 
 let permit = () => true;
 /** setPermit(fn) installs the access check used by allow() and the "can" attribute. */
@@ -292,9 +293,12 @@ export function toast(message, type = "ok") {
 
 /** Open a modal. Returns a function that closes it. */
 export function modal({ title, body, actions = [], wide = false, onClose }) {
+  let closed = false;
   const close = () => {
-    overlay.remove();
+    if (closed) return;
+    closed = true;
     document.removeEventListener("keydown", onKey);
+    closeAnimated(overlay);
     onClose?.();
   };
   const onKey = (e) => { if (e.key === "Escape") close(); };
