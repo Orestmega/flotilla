@@ -173,10 +173,43 @@ function projectSwitcher() {
   return wrap;
 }
 
+/**
+ * sailingLogo rocks the ship mark while the mouse is over the brand and,
+ * when it leaves, lets the ship settle back from wherever it is instead of
+ * snapping upright.
+ */
+function sailingLogo(brand) {
+  const mark = brand.querySelector(".logo-mark");
+  if (!mark?.animate) return brand;
+  let anim = null;
+  brand.addEventListener("mouseenter", () => {
+    if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const from = getComputedStyle(mark).transform;
+    anim?.cancel();
+    anim = mark.animate([
+      { transform: from === "none" ? "none" : from },
+      { transform: "translateY(-3px) rotate(-5deg)", offset: 0.25 },
+      { transform: "translateY(-1px) rotate(4deg)", offset: 0.75 },
+      { transform: "none" },
+    ], { duration: 1800, iterations: Infinity, easing: "ease-in-out" });
+  });
+  brand.addEventListener("mouseleave", () => {
+    if (!anim) return;
+    const from = getComputedStyle(mark).transform;
+    anim.cancel();
+    anim = mark.animate([
+      { transform: from === "none" ? "none" : from },
+      { transform: "translateY(0.5px) rotate(-1.5deg)", offset: 0.55 },
+      { transform: "none" },
+    ], { duration: 700, easing: "cubic-bezier(.2, .8, .2, 1)" });
+  });
+  return brand;
+}
+
 function layout() {
   const content = h("main", { class: "content", id: "content" });
   const sidebar = h("aside", { class: "sidebar" },
-    h("a", { class: "brand", href: "#/" }, logo(22), "flotilla", h("span", { class: "version" }, state.info.version ? "v" + state.info.version.replace(/-dev$/, "") : "")),
+    sailingLogo(h("a", { class: "brand", href: "#/" }, logo(22), "flotilla", h("span", { class: "version" }, state.info.version ? "v" + state.info.version.replace(/-dev$/, "") : ""))),
     h("nav", { id: "nav" }),
     h("div", { class: "sidebar-foot" },
       state.me && !state.me.insecure ? h("a", { class: "me-chip", href: "#/access", title: t("access.myAccess") },
