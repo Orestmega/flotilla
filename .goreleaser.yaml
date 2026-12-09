@@ -42,5 +42,5 @@ changelog:
 
 release:
   footer: |
-    **Windows:** download `flotilla_*_windows_amd64.zip`, unzip it and double-click `flotilla.exe`.
+    **Windows:** download `flotilla_*_windows_amd64.zip`, unzip it and double-click `flotilla.exe`. The file is not code-signed: if Windows shows "Windows protected your PC", click **More info → Run anyway**.
     **macOS / Linux:** download the archive for your system, unpack it and run `./flotilla`.
