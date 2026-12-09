@@ -17,6 +17,7 @@ import (
 
 	"github.com/Orestmega/flotilla/pkg/api"
 	"github.com/Orestmega/flotilla/pkg/apiserver"
+	"github.com/Orestmega/flotilla/pkg/audit"
 	"github.com/Orestmega/flotilla/pkg/auth"
 	"github.com/Orestmega/flotilla/pkg/controller"
 	"github.com/Orestmega/flotilla/pkg/events"
@@ -53,6 +54,7 @@ type ControlPlane struct {
 	store     *store.BoltStore
 	auth      *auth.Store
 	authz     *rbac.Authorizer
+	audit     *audit.Log
 	rec       *events.Recorder
 	ln        net.Listener
 	ingressLn net.Listener
@@ -122,6 +124,11 @@ func New(cfg Config) (*ControlPlane, error) {
 	}
 	cp := &ControlPlane{cfg: cfg, store: st, auth: as, authz: authz, rec: events.NewRecorder(2000), ln: ln, log: cfg.Log,
 		secrets: box, metrics: metrics.NewStore()}
+	if cp.audit, err = audit.Open(cfg.DataDir); err != nil {
+		_ = ln.Close()
+		_ = st.Close()
+		return nil, fmt.Errorf("open audit log: %w", err)
+	}
 	cp.git = &controller.GitController{Store: st, Recorder: cp.rec, Log: cfg.Log.With("controller", "git")}
 	cp.notifier = &notify.Notifier{Store: st, Secrets: box, Log: cfg.Log.With("component", "notify")}
 	cp.rec.OnEvent(cp.notifier.Handle)
@@ -189,6 +196,7 @@ func (cp *ControlPlane) Handler() http.Handler {
 		GitPull:     func(ctx context.Context, name string) (string, error) { return cp.git.Pull(ctx, name, "manual") },
 		NotifyTest:  cp.notifier.Test,
 		Access:      cp.access,
+		Audit:       cp.audit,
 	})
 	if cp.cfg.DisableAuth {
 		// The dashboard asks whether a login is needed: it is not.
@@ -202,13 +210,13 @@ func (cp *ControlPlane) Handler() http.Handler {
 			_, _ = io.WriteString(w, `{"kind":"System","name":"anonymous","superuser":true,"insecure":true,"grants":[]}`)
 		})
 		mux.Handle("/", api)
-		return securityHeaders(mux)
+		return securityHeaders(cp.auditRequests(mux))
 	}
 	h := auth.NewHTTP(cp.auth, cp.authz)
 	mux := http.NewServeMux()
 	mux.Handle("/api/auth/", h.Handler())
 	mux.Handle("/", h.Middleware(api))
-	return securityHeaders(mux)
+	return securityHeaders(cp.auditRequests(mux))
 }
 
 // access returns the RBAC checker for the caller of a request.
@@ -243,6 +251,7 @@ func (cp *ControlPlane) info() map[string]any {
 // Run serves the API and runs all control loops until ctx is cancelled.
 func (cp *ControlPlane) Run(ctx context.Context) error {
 	defer cp.store.Close()
+	defer cp.audit.Close()
 	httpSrv := &http.Server{Handler: cp.Handler(), ReadHeaderTimeout: 10 * time.Second}
 
 	var wg sync.WaitGroup

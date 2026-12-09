@@ -27,6 +27,7 @@ import (
 
 	"github.com/Orestmega/flotilla/internal/version"
 	"github.com/Orestmega/flotilla/pkg/api"
+	"github.com/Orestmega/flotilla/pkg/audit"
 	"github.com/Orestmega/flotilla/pkg/events"
 	"github.com/Orestmega/flotilla/pkg/metrics"
 	"github.com/Orestmega/flotilla/pkg/secretbox"
@@ -54,6 +55,8 @@ type Options struct {
 	GitPull func(ctx context.Context, name string) (string, error)
 	// NotifyTest sends a test message through a notification channel.
 	NotifyTest func(ctx context.Context, name string) error
+	// Audit records who changed what (nil = no audit log).
+	Audit *audit.Log
 	// Access returns the access checker for a request's caller. Nil lets
 	// everyone do everything (tests and --insecure-no-auth).
 	Access func(r *http.Request) Checker
@@ -88,6 +91,7 @@ func New(s store.Store, rec *events.Recorder, log *slog.Logger, opts Options) *S
 	m.HandleFunc("POST /api/v1/cronjobs/{name}/run", srv.handleCronJobRun)
 	m.HandleFunc("POST /api/v1/jobs/{name}/rerun", srv.handleJobRerun)
 	m.HandleFunc("POST /api/v1/notificationchannels/{name}/test", srv.handleNotifyTest)
+	m.HandleFunc("GET /api/v1/audit", srv.handleAudit)
 	m.HandleFunc("GET /api/v1/events", srv.handleListEvents)
 	m.HandleFunc("POST /api/v1/events", srv.handleCreateEvent)
 	m.HandleFunc("GET /api/v1/{resource}", srv.handleList)
@@ -230,6 +234,7 @@ func (s *Server) handleCreate(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	note(r, obj.GetObjectMeta().Name, api.ProjectOf(obj.GetObjectMeta()), "")
 	if !s.authorize(w, r, "create", ri.Plural, api.ProjectOf(obj.GetObjectMeta())) {
 		return
 	}
@@ -285,6 +290,13 @@ func (s *Server) handleUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 	if !s.authorizeObject(w, r, "update", ri.Plural, ri.Kind, name) || !s.authorize(w, r, "update", ri.Plural, api.ProjectOf(meta)) {
 		return
+	}
+	if cur := ri.New(); s.store.Get(ri.Kind, name, cur) == nil && s.open(cur) == nil {
+		next := ri.New()
+		if b, err := json.Marshal(obj); err == nil && json.Unmarshal(b, next) == nil {
+			api.SetDefaults(next)
+			note(r, name, api.ProjectOf(meta), describeChange(cur, next))
+		}
 	}
 	result, _, err := s.updateObject(obj)
 	if err != nil {
@@ -423,6 +435,7 @@ func (s *Server) handleDelete(w http.ResponseWriter, r *http.Request) {
 		writeStoreError(w, err)
 		return
 	}
+	note(r, name, api.ProjectOf(obj.GetObjectMeta()), "")
 	if !s.authorize(w, r, "delete", ri.Plural, api.ProjectOf(obj.GetObjectMeta())) {
 		return
 	}

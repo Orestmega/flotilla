@@ -45,7 +45,7 @@ func Builtins() []*api.Role {
 	)
 	admin := append(slices.Clone(edit),
 		rule([]string{"*"}, "nodes", "projects", "notificationchannels"),
-		rule(read, "roles", "rolebindings", "users", "serviceaccounts", "invites"),
+		rule(read, "roles", "rolebindings", "users", "serviceaccounts", "invites", "audit"),
 	)
 	mk := func(name, desc string, rules []api.PolicyRule) *api.Role {
 		return &api.Role{
@@ -57,7 +57,7 @@ func Builtins() []*api.Role {
 	return []*api.Role{
 		mk(api.RoleView, "Look at apps, jobs, computers, logs and usage. Cannot see secrets or change anything.", view),
 		mk(api.RoleEdit, "Everything in view, plus create, change and delete apps, jobs, services, routes, configs and secrets.", edit),
-		mk(api.RoleAdmin, "Everything in edit, plus computers, projects and notifications. Can see accounts but not change access.", admin),
+		mk(api.RoleAdmin, "Everything in edit, plus computers, projects and notifications. Can see accounts and the audit log but not change access.", admin),
 		mk(api.RoleClusterAdmin, "Full control, including accounts, roles and the cluster token.", []api.PolicyRule{rule([]string{"*"}, "*")}),
 	}
 }

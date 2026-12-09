@@ -51,6 +51,8 @@ go build -o bin/ ./cmd/flotilla && ./bin/flotilla
 | **Several computers** | Other machines join with one command; work is spread across them; "on every computer" apps; failover when a computer goes offline |
 | **Polished dashboard** | Dark and light themes, command palette (Ctrl+K), Ukrainian and English, live updates, detail pages with logs and events |
 | **Accounts & RBAC** | User accounts, invite links, service accounts with API tokens, and Kubernetes-style roles (`view`, `edit`, `admin`, `cluster-admin` or your own) given cluster-wide or per project |
+| **Cluster map** | A live picture of every computer, the instances on it and the traffic from services and routes to them; highlights overloaded computers and apps that live on one computer only |
+| **Audit log** | Who changed what (dashboard, CLI or API), with what changed (`replicas: 2 → 3`) and refused attempts; kept on disk, merged with events on each app's timeline |
 | **Secure by default** | No open sign-up (first account only from the computer running flotilla), token-protected API and agents, localhost-only unless you pass `--remote` |
 
 ### Compared to Kubernetes
@@ -65,6 +67,7 @@ go build -o bin/ ./cmd/flotilla && ./bin/flotilla
 | Liveness / readiness probes, resource requests & memory limits | ✓ |
 | Namespaces | projects (labels; names stay cluster-wide) |
 | RBAC: Role, RoleBinding, ServiceAccount, `kubectl auth can-i` | ✓ (`flotilla auth can-i`, `flotilla login`) |
+| Audit logging | ✓ (`flotilla audit`, *Events → People's actions*) |
 | kubectl | `flotilla` CLI (`get`, `apply`, `logs -f`, `rollout`, `top`, `drain`, …) |
 | Dashboard, GitOps, alerting | **built in** (separate add-ons in Kubernetes) |
 | One-click templates, single binary, runs on Windows | **built in** |
@@ -163,6 +166,7 @@ flotilla describe deploy echo
 | `flotilla reset-password [--user NAME]` | forget an account's password (choose a new one in the dashboard on this computer) |
 | `login`, `logout`, `auth whoami`, `auth can-i VERB RESOURCE` | sign the CLI in with your account and check your access |
 | `create user NAME`, `create serviceaccount NAME`, `create invite` | add accounts (`--role`, `--project`) |
+| `audit [NAME] [--user U]` | who changed what |
 | `get`, `describe`, `apply`, `delete`, `logs`, `scale`, `rollout`, `events`, `cordon`, `uncordon`, `drain` | kubectl-style cluster management |
 | `top`, `trigger cronjob/NAME`, `pull deploy/NAME` | live usage, run a schedule now, deploy the newest Git commit |
 
@@ -205,6 +209,12 @@ spec:
   project: shop          # leave out for the whole cluster
   subjects: [{kind: ServiceAccount, name: github-actions}]
 ```
+
+Every change made through the API is recorded in an **audit log**
+(`audit.log` in the data directory): who, what, which object, what changed
+(values of secrets are never written) and whether the role allowed it. Admins
+read it under *Events → People's actions*, on each app's timeline or with
+`flotilla audit`.
 
 Upgrading from a version with a single password turns it into the account
 `admin` with the `cluster-admin` role.

@@ -111,7 +111,7 @@ this computer and open the dashboard in your browser.`,
 		newApplyCommand(opts), newGetCommand(opts), newDescribeCommand(opts), newDeleteCommand(opts),
 		newLogsCommand(opts), newScaleCommand(opts), newRolloutCommand(opts), newTriggerCommand(opts), newPullCommand(opts),
 	)
-	add("access", newLoginCommand(opts), newLogoutCommand(opts), newAuthCommand(opts), newCreateCommand(opts))
+	add("access", newLoginCommand(opts), newLogoutCommand(opts), newAuthCommand(opts), newCreateCommand(opts), newAuditCommand(opts))
 	add("cluster", newTopCommand(opts), newEventsCommand(opts), newCordonCommand(opts, true), newCordonCommand(opts, false), newDrainCommand(opts))
 	cmd.AddCommand(&cobra.Command{
 		Use:   "version",

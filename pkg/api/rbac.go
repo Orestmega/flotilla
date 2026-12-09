@@ -41,6 +41,7 @@ var ExtraResources = []string{
 	"serviceaccounts", // API tokens for scripts and CI
 	"invites",         // sign-up links
 	"clustertoken",    // the token agents join with
+	"audit",           // who changed what
 }
 
 // ClusterScoped reports whether objects of a resource belong to the cluster

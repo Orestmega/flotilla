@@ -156,6 +156,44 @@ func TestRoleBasedAccess(t *testing.T) {
 		t.Fatalf("whoami: %+v", me)
 	}
 
+	// The audit log shows who did what, including refused attempts.
+	type entry struct {
+		User, Action, Resource, Name, Project, Detail string
+		Allowed                                       bool
+	}
+	var log struct{ Items []entry }
+	if c := code(viewer.Do(ctx, "GET", "/api/v1/audit", nil, &log)); c != http.StatusForbidden {
+		t.Fatalf("a viewer must not read the audit log: %d", c)
+	}
+	must(boss.Do(ctx, "GET", "/api/v1/audit?limit=100", nil, &log))
+	find := func(user, action, resource, name string) *entry {
+		for i := range log.Items {
+			e := &log.Items[i]
+			if e.User == user && e.Action == action && e.Resource == resource && e.Name == name {
+				return e
+			}
+		}
+		return nil
+	}
+	if e := find("boss", "create", "users", "dev"); e == nil || e.Project != "shop" || e.Detail != "role: edit" {
+		t.Errorf("user creation not audited: %+v", e)
+	}
+	if e := find("dev", "scale", "deployments", "web"); e == nil || e.Detail != "replicas: 1 → 2" || e.Project != "shop" {
+		t.Errorf("scale not audited: %+v", e)
+	}
+	if e := find("dev", "create", "deployments", "other"); e == nil || e.Allowed {
+		t.Errorf("refused attempt not audited: %+v", e)
+	}
+	if e := find("dev", "create", "secrets", "db"); e == nil || strings.Contains(e.Detail, "x") {
+		t.Errorf("secret creation not audited or leaks data: %+v", e)
+	}
+	if e := find("viewer", "login", "session", ""); e == nil {
+		t.Errorf("sign-in not audited")
+	}
+	if e := find("system", "create", "deployments", "infra"); e == nil {
+		t.Errorf("changes made with the cluster token (local CLI) must be audited")
+	}
+
 	// apply checks every object.
 	manifest := "kind: Service\nmetadata: {name: s1}\nspec: {selector: {a: b}, ports: [{port: 9999}]}\n"
 	req, _ := http.NewRequest("POST", base+"/api/v1/apply", strings.NewReader(manifest))
