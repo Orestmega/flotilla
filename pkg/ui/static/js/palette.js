@@ -1,5 +1,6 @@
 // Command palette (Ctrl+K): jump to any page, object or action.
 import { h } from "./dom.js";
+import { closeAnimated } from "./motion.js";
 import { icon } from "./icons.js";
 import { t } from "./i18n.js";
 import { state } from "./state.js";
@@ -19,7 +20,7 @@ export function initPalette(actions) {
 export function showPalette(actions) { show(actions); }
 
 function close() {
-  open?.remove();
+  if (open) closeAnimated(open);
   open = null;
 }
 

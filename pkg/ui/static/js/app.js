@@ -1,6 +1,7 @@
 // Entry point: authentication gate, layout, router, palette.
 import { get, post } from "./api.js";
-import { h, mount, toast, setPermit, avatar } from "./dom.js";
+import { h, mount, patch, toast, setPermit, avatar } from "./dom.js";
+import { initMotion, applyTheme, originOf, transition } from "./motion.js";
 import { icon, logo, shipLoader } from "./icons.js";
 import { t, lang, setLang, languages } from "./i18n.js";
 import { state, start, stop, subscribe, setProject, loadMe, can, canSomewhere, roleSummary, grantProjects } from "./state.js";
@@ -106,11 +107,24 @@ let unsubscribe = null;
 
 const currentPath = () => (location.hash.replace(/^#/, "") || "/").split("?")[0];
 
-export function setTheme(theme) {
-  document.documentElement.dataset.theme = theme;
-  localStorage.setItem("flotilla.theme", theme);
+export function setTheme(theme, origin) {
+  return applyTheme(theme, origin).then(syncThemeButton);
 }
-const toggleTheme = () => setTheme(document.documentElement.dataset.theme === "light" ? "dark" : "light");
+const toggleTheme = (e) => setTheme(document.documentElement.dataset.theme === "light" ? "dark" : "light", originOf(e));
+
+// The theme button shows the theme it switches to; its icon spins in on change.
+function themeIcon() {
+  return icon(document.documentElement.dataset.theme === "light" ? "moon" : "sun", 17);
+}
+function syncThemeButton() {
+  const btn = document.getElementById("theme-btn");
+  if (btn) mount(btn, themeIcon());
+}
+
+// Language changes rebuild the whole dashboard; cross-fade between the two.
+function switchLang(code) {
+  return transition(() => { setLang(code); return boot(); });
+}
 
 function paletteActions() {
   return [
@@ -120,7 +134,7 @@ function paletteActions() {
     can("create", "ingresses") && { label: t("routes.new"), icon: "route", run: () => { location.hash = "#/routes/new"; } },
     { label: t("nav.access"), icon: "shield", run: () => { location.hash = "#/access"; } },
     { label: t("palette.toggleTheme"), icon: "sun", run: toggleTheme },
-    { label: t("palette.switchLang"), icon: "globe", run: () => { setLang(lang() === "uk" ? "en" : "uk"); boot(); } },
+    { label: t("palette.switchLang"), icon: "globe", run: () => switchLang(lang() === "uk" ? "en" : "uk") },
     { label: t("nav.logout"), icon: "logout", run: logout },
   ].filter(Boolean);
 }
@@ -140,7 +154,7 @@ function projectSwitcher() {
   };
   const btn = h("button", { class: "btn small", onclick: (e) => { e.stopPropagation(); toggle(); } }, label(), icon("chevronDown", 14));
   let menu = null;
-  const close = () => { menu?.remove(); menu = null; document.removeEventListener("click", close); };
+  const close = () => { menu?.remove(); menu = null; btn.classList.remove("open"); document.removeEventListener("click", close); };
   const toggle = () => {
     if (menu) return close();
     const item = (name, color, text) => h("button", { class: `menu-item ${state.project === name ? "active" : ""}`, onclick: () => { setProject(name); close(); mount(btn, label(), icon("chevronDown", 14)); } },
@@ -152,6 +166,7 @@ function projectSwitcher() {
       can("create", "projects", "") ? h("div", { class: "menu-sep" }) : null,
       can("create", "projects", "") ? h("button", { class: "menu-item", onclick: () => { close(); location.hash = "#/settings?projects"; } }, icon("folder", 14), t("projects.manage")) : null);
     wrap.appendChild(menu);
+    btn.classList.add("open");
     setTimeout(() => document.addEventListener("click", close), 0);
   };
   wrap.appendChild(btn);
@@ -172,8 +187,8 @@ function layout() {
     projectSwitcher(),
     h("button", { class: "search-btn", onclick: () => showPalette(paletteActions) }, icon("search", 15), h("span", null, t("palette.search")), h("kbd", null, "Ctrl K")),
     h("div", { class: "spacer" }),
-    h("button", { class: "icon-btn", title: t("palette.toggleTheme"), onclick: toggleTheme }, icon("sun", 17)),
-    h("select", { class: "compact", "aria-label": t("settings.language"), onchange: (e) => { setLang(e.target.value); boot(); } },
+    h("button", { class: "icon-btn theme-btn", id: "theme-btn", title: t("palette.toggleTheme"), onclick: toggleTheme }, themeIcon()),
+    h("select", { class: "compact", "aria-label": t("settings.language"), onchange: (e) => switchLang(e.target.value) },
       languages.map(([code, l]) => h("option", { value: code, selected: code === lang() }, l))),
     h("button", { class: "icon-btn", title: t("nav.logout"), onclick: logout }, icon("logout", 17)));
   mount(root, h("div", { class: "shell" }, sidebar, h("div", { class: "main" }, top, content)));
@@ -195,7 +210,7 @@ function renderNav() {
   };
   const problems = state.pods.filter((p) => ["CrashLoopBackOff", "Unschedulable", "StartError"].includes(p.status.reason)).length
     + state.nodes.filter((n) => n.status.state !== "Ready").length;
-  mount(el, nav.filter(([, links]) => links.some(([href]) => navVisible(href))).map(([title, links]) => h("div", { class: "nav-section" },
+  patch(el, nav.filter(([, links]) => links.some(([href]) => navVisible(href))).map(([title, links]) => h("div", { class: "nav-section" },
     title ? h("div", { class: "nav-title" }, t(title)) : null,
     links.filter(([href]) => navVisible(href)).map(([href, key, ico]) => {
       const active = href === "/" ? path === "/" : path.startsWith(href) || (href === "/apps" && path.startsWith("/daemonsets")) || (href === "/jobs" && path.startsWith("/cronjobs"));
@@ -280,10 +295,14 @@ async function boot() {
 }
 
 window.addEventListener("hashchange", route);
+// settings page asks for these without importing the app shell
+window.addEventListener("flotilla:theme", (e) => setTheme(e.detail.theme, e.detail.origin));
+window.addEventListener("flotilla:lang", (e) => switchLang(e.detail.lang));
 window.addEventListener("flotilla:unauthorized", () => {
   toast(t("auth.sessionExpired"), "bad");
   stop();
   boot();
 });
 initPalette(paletteActions);
+initMotion(root);
 boot();

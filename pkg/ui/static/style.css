@@ -95,7 +95,8 @@ kbd { font-family: var(--mono); font-size: 11px; color: var(--muted); border: 1p
 @keyframes shimmer { from { background-position: -400px 0; } to { background-position: 400px 0; } }
 @keyframes bob { 0%, 100% { transform: translateY(0) rotate(-2.5deg); } 50% { transform: translateY(-4px) rotate(2.5deg); } }
 @keyframes spin { to { transform: rotate(360deg); } }
-.page { animation: fade-in .22s ease-out; }
+.page { animation: page-in .2s ease-out; }
+@keyframes page-in { from { opacity: 0; } to { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .001s !important; transition-duration: .001s !important; } }
 
 /* ---------------------------------------------------------------- ship loader */
@@ -221,7 +222,7 @@ a.card:hover { text-decoration: none; border-color: var(--border-2); background:
 .empty { text-align: center; color: var(--muted); padding: 48px 20px; border: 1px dashed var(--border-2); border-radius: var(--radius); }
 .empty .icon { color: var(--faint); margin-bottom: 10px; }
 .empty.small { padding: 18px; border: none; }
-.empty h3 { color: var(--text); margin-bottom: 4px; }
+.empty h3 { color: var(--text); margin-bottom: 4px; justify-content: center; }
 
 /* ---------------------------------------------------------------- tables */
 .table-wrap { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); overflow-x: auto; }
@@ -329,6 +330,7 @@ select.compact { min-height: 30px; padding: 4px 8px; font-size: 12.5px; }
 .form { max-width: 880px; }
 .field { display: flex; flex-direction: column; gap: 6px; margin-bottom: 16px; }
 .field input, .field select, .field textarea { width: 100%; }
+.field input[type=checkbox], .field input[type=radio] { width: auto; flex-shrink: 0; }
 .field-label { font-weight: 500; font-size: 13px; }
 .hint { color: var(--faint); font-size: 12px; margin: 0; }
 .check { display: flex; align-items: center; gap: 9px; cursor: pointer; margin: 6px 0; }
@@ -546,3 +548,130 @@ td.message { min-width: 260px; }
 .totals b { color: var(--text); }
 .totals .usage { color: var(--text); font-family: var(--mono); font-size: 12.5px; }
 .totals .icon { color: var(--accent-2); }
+
+/* ==========================================================================
+   motion — quiet, minimal animations (entrances on page open are in js/motion.js)
+   ========================================================================== */
+:root { --ease-out: cubic-bezier(.2, .8, .2, 1); --ease-spring: cubic-bezier(.2, 1.5, .4, 1); }
+@keyframes rise-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+@keyframes fade-out { to { opacity: 0; } }
+@keyframes pop-out { to { opacity: 0; transform: scale(.97) translateY(4px); } }
+@keyframes grow-y { from { transform: scaleY(0); } to { transform: scaleY(1); } }
+@keyframes grow-x { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+@keyframes spin-in { from { opacity: 0; transform: rotate(-90deg) scale(.6); } to { opacity: 1; transform: none; } }
+@keyframes bump { 0% { transform: scale(1); } 40% { transform: scale(1.25); } 100% { transform: scale(1); } }
+@keyframes press { 0% { transform: scale(.94); } 100% { transform: none; } }
+
+/* sidebar: the active marker grows in, icons lean towards the label on hover */
+.nav-link.active::before { transform-origin: center; animation: grow-y .28s var(--ease-out); }
+.nav-link .icon { transition: transform .18s var(--ease-out), color .12s; }
+.nav-link:hover .icon { transform: translateX(2px); }
+.nav-link.active .icon { color: var(--accent-2); }
+.badge { transition: color .2s; }
+.badge.bad { animation: bump .4s var(--ease-spring); }
+.brand .logo-mark { transition: transform .3s var(--ease-out); }
+
+/* top bar */
+.icon-btn { transition: color .12s, background .12s, transform .12s; }
+.icon-btn:active { transform: scale(.9); }
+.theme-btn .icon { animation: spin-in .45s var(--ease-out); }
+.theme-btn:hover .icon { transform: rotate(18deg); transition: transform .3s var(--ease-out); }
+.search-btn { transition: border-color .15s, color .15s, box-shadow .15s; }
+.search-btn:hover { box-shadow: 0 0 0 3px var(--accent-bg); }
+.search-btn .icon { transition: transform .2s var(--ease-out); }
+.search-btn:hover .icon { transform: scale(1.1) rotate(-8deg); }
+.menu-wrap > .btn .icon:last-child { transition: transform .2s var(--ease-out); }
+.menu-wrap > .btn.open .icon:last-child { transform: rotate(180deg); }
+.menu-item { transition: background .1s, color .1s; }
+.menu-item .project-dot { transition: transform .15s var(--ease-out); }
+.menu-item:hover .project-dot { transform: scale(1.3); }
+
+/* theme switch: the new theme spreads as a circle from the button (js/motion.js) */
+html.vt-reveal::view-transition-old(root), html.vt-reveal::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
+html.vt-reveal::view-transition-new(root) { z-index: 1; }
+::view-transition-old(root), ::view-transition-new(root) { animation-duration: .22s; }
+html.theme-fade, html.theme-fade *, html.theme-fade *::before, html.theme-fade *::after {
+  transition: background-color .35s ease, border-color .35s ease, color .35s ease, fill .35s ease !important;
+}
+
+/* tabs: the underline grows from the centre, the new tab's content fades in */
+.tab { position: relative; transition: color .15s; border-bottom-color: transparent !important; }
+.tab::after { content: ""; position: absolute; left: 8px; right: 8px; bottom: -1px; height: 2px; border-radius: 2px; background: var(--text); transform: scaleX(0); transition: transform .2s var(--ease-out); }
+.tab.active::after { transform: scaleX(1); animation: grow-x .3s var(--ease-out); }
+.tab:hover:not(.active)::after { transform: scaleX(.35); background: var(--border-2); }
+.tab .icon { transition: transform .2s var(--ease-out); }
+.tab.active .icon { animation: bump .35s var(--ease-out); }
+
+/* segmented controls (theme, language, app kind): the choice pops */
+.segmented button { transition: color .15s, background .15s; }
+.segmented button.active { animation: press .22s var(--ease-out); }
+
+/* cards, stats and rows */
+.stat-card, .card, .table-wrap { transition: border-color .2s, background .2s, box-shadow .2s, transform .2s var(--ease-out); }
+a.stat-card:hover { transform: translateY(-2px); box-shadow: var(--shadow); }
+a.stat-card:hover .stat-label .icon { color: var(--accent-2); }
+.stat-label .icon { transition: color .2s; }
+a.card:hover { transform: translateY(-1px); }
+tbody tr td:first-child { transition: box-shadow .15s; }
+tbody tr.clickable:hover td:first-child { box-shadow: inset 2px 0 0 var(--accent); }
+.bar > div, .map-meter-bar > span { transform-origin: left center; }
+.progress span { transition: background .3s, border-color .3s, transform .2s; }
+.avatar { transition: transform .2s var(--ease-out); }
+tr:hover .avatar, .name-cell:hover .avatar { transform: rotate(-6deg) scale(1.05); }
+
+/* status pills: a fresh status settles in, a working one breathes softly */
+.pill { transition: background .3s, color .3s; }
+.pill.ok::before { animation: soft-ring 3s ease-out infinite; }
+@keyframes soft-ring { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, currentColor 45%, transparent); } 70%, 100% { box-shadow: 0 0 0 5px transparent; } }
+.pill.bad::before { animation: pulse 1.6s ease-in-out infinite; }
+
+/* buttons */
+.btn { transition: background .12s, border-color .12s, transform .12s var(--ease-out), box-shadow .15s; }
+.btn:active { transform: scale(.97); }
+.btn.primary:hover, .btn.blue:hover { box-shadow: 0 4px 14px color-mix(in srgb, var(--accent) 22%, transparent); }
+.btn .icon { transition: transform .2s var(--ease-out); }
+.btn:hover .icon:first-child { transform: scale(1.1); }
+a.ext .icon { transition: transform .15s var(--ease-out); }
+a.ext:hover .icon { transform: translate(2px, -2px); }
+
+/* templates */
+.template .t-icon { transition: transform .25s var(--ease-spring); }
+.template:hover .t-icon { transform: scale(1.08) rotate(-6deg); }
+
+/* forms: details open smoothly, new key/value rows slide in */
+details.card[open] > :not(summary) { animation: rise-in .22s var(--ease-out); }
+.kv-rows > .kv-row:last-child { animation: rise-in .2s var(--ease-out); }
+input, select, textarea { transition: border-color .15s, box-shadow .2s; }
+.check input { transition: transform .15s var(--ease-spring); }
+.check input:active { transform: scale(.85); }
+
+/* routes and services: the arrow nudges along the path on hover */
+.route-line .arrow { display: inline-block; transition: transform .2s var(--ease-out), color .2s; }
+.route-line:hover .arrow, tr:hover .route-line .arrow { transform: translateX(3px); color: var(--accent-2); }
+
+/* access: chips and roles */
+.chip-add, .chip-x { transition: color .12s, border-color .12s, background .12s, transform .12s; }
+.chip-add:hover { transform: translateY(-1px); }
+.me-chip .avatar { transition: transform .2s var(--ease-out); }
+.me-chip:hover .avatar { transform: scale(1.06); }
+
+/* events */
+.event-item .icon { transition: transform .2s var(--ease-out); }
+.event-item:hover .icon { transform: scale(1.15); }
+
+/* code / copy */
+.copybox { transition: border-color .15s; }
+.copybox:hover { border-color: var(--border-2); }
+
+/* overlays leave as gently as they arrive */
+.modal.closing, .palette-overlay.closing { animation: fade-out .16s ease-in forwards; }
+.modal.closing .modal-box, .palette-overlay.closing .palette { animation: pop-out .16s ease-in forwards; }
+.palette-item { transition: background .08s, color .08s; }
+.toast { animation: toast-in .32s var(--ease-spring); }
+@keyframes toast-in { from { opacity: 0; transform: translateX(24px) scale(.98); } to { opacity: 1; transform: none; } }
+.toast .icon { animation: bump .45s .1s var(--ease-spring) backwards; }
+
+@media (prefers-reduced-motion: reduce) {
+  .pill.ok::before, .pill.bad::before { animation: none; }
+  a.stat-card:hover, a.card:hover, .template:hover { transform: none; }
+}
