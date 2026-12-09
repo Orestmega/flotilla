@@ -1,10 +1,10 @@
 // Instances (pods): list and detail with live logs and usage charts.
 import { del, enc } from "../api.js";
-import { h, mount, patch, age, dateTime, busy, toast, confirmDialog, infoGrid, emptyState, iconButton, allow } from "../dom.js";
+import { h, mount, patch, age, dateTime, busy, toast, confirmDialog, infoGrid, emptyState, iconButton, allow, parseCPU, parseMem } from "../dom.js";
 import { icon } from "../icons.js";
 import { t } from "../i18n.js";
-import { state, pod, podOwner, podStatus, podProblem, podUsage, projOf } from "../state.js";
-import { pageHeader, breadcrumb, podStatusPill, podOwnerLink, eventsTable, logViewer, openLogs, metricsCard, usageText } from "./common.js";
+import { state, pod, podOwner, podStatus, podProblem, podUsage, projOf, usageOf } from "../state.js";
+import { pageHeader, breadcrumb, podStatusPill, podOwnerLink, eventsTable, logViewer, openLogs, metricsCard, usageText, totalsBar } from "./common.js";
 
 export function renderList(root) {
   let query = "", filter = "all", nodeFilter = "";
@@ -34,7 +34,7 @@ export function renderList(root) {
       return true;
     });
     if (!state.pods.length) return patch(body, emptyState("layers", t("pods.empty"), t("pods.emptyHint")));
-    patch(body, h("div", { class: "table-wrap" }, h("table", null,
+    patch(body, totalsBar(t("totals.instances", { n: pods.length }), usageOf(pods, parseCPU, parseMem)), h("div", { class: "table-wrap" }, h("table", null,
       h("thead", null, h("tr", null, ["pods.name", "pods.app", "pods.status", "metrics.usage", "pods.restarts", "pods.node", "pods.age", ""].map((k) => h("th", null, k ? t(k) : "")))),
       h("tbody", null, pods.map((p) => h("tr", null,
         h("td", { class: "mono" }, h("a", { href: `#/pods/${enc(p.metadata.name)}` }, p.metadata.name)),

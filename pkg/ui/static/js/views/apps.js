@@ -6,7 +6,7 @@ import { t } from "../i18n.js";
 import {
   state, deployment, daemonset, appPods, appReplicaSets, appServices, appStatus, revision, serviceURL, usageOf, autoscaler, podUsage, projOf,
 } from "../state.js";
-import { pageHeader, breadcrumb, appStatusPill, podStatusPill, readyDots, tabs, eventsTable, activityList, openLogs, metricsCard, usageText } from "./common.js";
+import { pageHeader, breadcrumb, appStatusPill, podStatusPill, readyDots, tabs, eventsTable, activityList, openLogs, metricsCard, usageText, totalsBar } from "./common.js";
 
 // ------------------------------------------------------------ list
 
@@ -31,7 +31,8 @@ export function renderList(root) {
         h("a", { class: "btn", href: "#/" }, icon("play", 15), t("overview.launchDemo"))));
       return;
     }
-    patch(body, h("div", { class: "table-wrap" }, h("table", null,
+    const allPods = rows.flatMap((r) => appPods(r.d.metadata.name, r.kind));
+    patch(body, totalsBar(t("totals.apps", { n: rows.length, pods: allPods.length }), usageOf(allPods, parseCPU, parseMem)), h("div", { class: "table-wrap" }, h("table", null,
       h("thead", null, h("tr", null, ["apps.name", "apps.status", "apps.instances", "metrics.usage", "apps.version", "apps.address", "apps.updated"].map((k) => h("th", null, t(k))))),
       h("tbody", null, rows.map(({ d, kind, href, want, ready }) => {
         const pods = appPods(d.metadata.name, kind);

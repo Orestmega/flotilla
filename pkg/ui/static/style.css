@@ -540,3 +540,9 @@ td.message { min-width: 260px; }
 @media (prefers-reduced-motion: reduce) { .map-link { animation: none; } }
 .map-node-head { border-radius: calc(var(--radius) - 1px) calc(var(--radius) - 1px) 0 0; }
 .map-svc, .map-svc:hover, .map-svc * { text-decoration: none; }
+
+/* totals above lists */
+.totals { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 0 0 12px; padding: 10px 14px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--panel); font-size: 13px; color: var(--muted); }
+.totals b { color: var(--text); }
+.totals .usage { color: var(--text); font-family: var(--mono); font-size: 12.5px; }
+.totals .icon { color: var(--accent-2); }
