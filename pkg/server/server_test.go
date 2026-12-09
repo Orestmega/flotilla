@@ -98,6 +98,7 @@ func TestSecondInstanceReportsAddressInUse(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer cp.store.Close()
+	defer cp.audit.Close()
 	defer cp.ln.Close()
 	_, err = New(Config{Listen: cp.Addr(), DataDir: t.TempDir(), DisableProxy: true, IngressAddr: "off"})
 	if err == nil || !strings.Contains(err.Error(), ErrAddressInUse.Error()) {
@@ -111,6 +112,7 @@ func TestInsecureModeTellsDashboardNoLoginNeeded(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer cp.store.Close()
+	defer cp.audit.Close()
 	defer cp.ln.Close()
 	srv := httptest.NewServer(cp.Handler())
 	defer srv.Close()

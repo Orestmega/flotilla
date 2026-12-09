@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"runtime"
 	"strconv"
+	"strings"
 
 	"github.com/Orestmega/flotilla/internal/version"
 	"github.com/Orestmega/flotilla/pkg/api"
@@ -51,6 +52,11 @@ func (s *Server) handleApply(w http.ResponseWriter, r *http.Request) {
 		}
 		results = append(results, res)
 	}
+	summary := make([]string, 0, len(results))
+	for _, res := range results {
+		summary = append(summary, strings.ToLower(res.Kind)+"/"+res.Name+" "+res.Action)
+	}
+	note(r, "", "", strings.Join(summary, ", "))
 	code := http.StatusOK
 	if failed {
 		code = http.StatusUnprocessableEntity

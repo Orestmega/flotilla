@@ -162,6 +162,7 @@ func (s *Server) handleGitPull(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadGateway, "GitError", err.Error())
 		return
 	}
+	note(r, "", "", "commit "+commit[:min(7, len(commit))])
 	writeJSON(w, http.StatusOK, map[string]string{"commit": commit})
 }
 
@@ -180,6 +181,7 @@ func (s *Server) handleCronJobRun(w http.ResponseWriter, r *http.Request) {
 		writeStoreError(w, err)
 		return
 	}
+	note(r, "", api.ProjectOf(&cj.Metadata), "started "+name)
 	s.recorder.Eventf(api.KindCronJob, cj.Metadata.Name, api.EventNormal, "ManualRun", "Started job %s manually", name)
 	writeJSON(w, http.StatusCreated, map[string]string{"job": name})
 }

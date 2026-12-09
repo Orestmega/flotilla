@@ -48,7 +48,9 @@ func (s *Server) handleScale(w http.ResponseWriter, r *http.Request) {
 	if !s.authorizeObject(w, r, "update", "deployments", api.KindDeployment, r.PathValue("name")) {
 		return
 	}
+	before := 0
 	d, err := store.Mutate[api.Deployment](s.store, r.PathValue("name"), func(d *api.Deployment) error {
+		before = d.DesiredReplicas()
 		if d.DesiredReplicas() == req.Replicas {
 			return store.ErrNoChange
 		}
@@ -61,6 +63,7 @@ func (s *Server) handleScale(w http.ResponseWriter, r *http.Request) {
 		writeStoreError(w, err)
 		return
 	}
+	note(r, d.Metadata.Name, api.ProjectOf(&d.Metadata), fmt.Sprintf("replicas: %d → %d", before, req.Replicas))
 	s.recorder.Eventf(api.KindDeployment, d.Metadata.Name, api.EventNormal, "Scaled", "Scaled to %d replicas", req.Replicas)
 	writeJSON(w, http.StatusOK, d)
 }
@@ -77,6 +80,10 @@ func (s *Server) handleRollback(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeStoreError(w, err)
 		return
+	}
+	note(r, name, api.ProjectOf(&d.Metadata), "")
+	if req.ToRevision > 0 {
+		note(r, "", "", fmt.Sprintf("to version %d", req.ToRevision))
 	}
 	if !s.authorize(w, r, "update", "deployments", api.ProjectOf(&d.Metadata)) {
 		return

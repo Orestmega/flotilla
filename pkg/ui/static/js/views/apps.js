@@ -6,7 +6,7 @@ import { t } from "../i18n.js";
 import {
   state, deployment, daemonset, appPods, appReplicaSets, appServices, appStatus, revision, serviceURL, usageOf, autoscaler, podUsage, projOf,
 } from "../state.js";
-import { pageHeader, breadcrumb, appStatusPill, podStatusPill, readyDots, tabs, eventsTable, openLogs, metricsCard, usageText } from "./common.js";
+import { pageHeader, breadcrumb, appStatusPill, podStatusPill, readyDots, tabs, eventsTable, activityList, openLogs, metricsCard, usageText } from "./common.js";
 
 // ------------------------------------------------------------ list
 
@@ -190,7 +190,8 @@ export function renderDetail(root, { name }) {
   function eventsTab(d) {
     const names = new Set([d.metadata.name, ...appPods(d.metadata.name).map((p) => p.metadata.name), ...appReplicaSets(d).map((r) => r.metadata.name)]);
     const evs = state.events.filter((e) => names.has(e.involvedObject.name) || e.involvedObject.name.startsWith(d.metadata.name + "-"));
-    return eventsTable(evs);
+    const actions = state.audit.filter((e) => e.resource === "deployments" && e.name === d.metadata.name);
+    return activityList(evs, actions);
   }
 
   function yamlTab(d) {

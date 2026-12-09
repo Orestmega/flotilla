@@ -13,6 +13,7 @@ export const state = {
   loaded: false,
   connected: false,
   events: [],
+  audit: [], // who changed what (only for roles that may read the audit log)
   info: {},
   metrics: { pods: {}, nodes: {}, cluster: [] },
   project: localStorage.getItem("flotilla.project") || "",
@@ -109,11 +110,13 @@ export async function refresh() {
   if (inflight) return inflight;
   inflight = (async () => {
     try {
-      const [lists, events, metrics] = await Promise.all([
+      const [lists, events, metrics, audit] = await Promise.all([
         Promise.all(RESOURCES.map((r) => get(`/api/v1/${r}`).then((l) => l.items).catch(() => []))),
         get("/api/v1/events").catch(() => ({ items: [] })),
         get("/api/v1/metrics").catch(() => null),
+        can("list", "audit", "") ? get("/api/v1/audit?limit=500").catch(() => ({ items: [] })) : { items: [] },
       ]);
+      state.audit = audit.items || [];
       RESOURCES.forEach((r, i) => { state.all[r] = lists[i]; });
       state.events = events.items;
       if (metrics) state.metrics = metrics;

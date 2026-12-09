@@ -7,6 +7,7 @@ import { state, start, stop, subscribe, setProject, loadMe, can, canSomewhere, r
 import { initPalette, showPalette } from "./palette.js";
 import { renderAuth, renderJoin } from "./views/auth.js";
 import * as access from "./views/access.js";
+import * as clusterMap from "./views/map.js";
 import * as overview from "./views/overview.js";
 import * as apps from "./views/apps.js";
 import * as appForm from "./views/appform.js";
@@ -53,6 +54,7 @@ const routes = [
   ["/events", eventsView.render],
   ["/settings", settings.render],
   ["/access", access.render],
+  ["/map", clusterMap.render],
 ];
 
 const nav = [
@@ -60,7 +62,7 @@ const nav = [
   ["nav.workloads", [["/apps", "nav.apps", "apps"], ["/jobs", "nav.jobs", "clock"], ["/pods", "nav.pods", "layers"]]],
   ["nav.network", [["/services", "nav.services", "globe"], ["/routes", "nav.routes", "route"]]],
   ["nav.configuration", [["/config", "nav.config", "key"]]],
-  ["nav.cluster", [["/nodes", "nav.nodes", "server"], ["/events", "nav.events", "activity"]]],
+  ["nav.cluster", [["/map", "nav.map", "map"], ["/nodes", "nav.nodes", "server"], ["/events", "nav.events", "activity"]]],
   [null, [["/access", "nav.access", "shield"], ["/settings", "nav.settings", "settings"]]],
 ];
 
@@ -73,6 +75,7 @@ const navNeeds = {
   "/routes": ["ingresses"],
   "/config": ["configmaps", "secrets"],
   "/nodes": ["nodes"],
+  "/map": ["pods"],
   "/events": ["events"],
 };
 const navVisible = (href) => !navNeeds[href] || navNeeds[href].some((r) => canSomewhere("list", r));

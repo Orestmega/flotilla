@@ -1,5 +1,5 @@
 // Components shared by several pages.
-import { h, mount, patch, pill, age, button, toast, modal, dateTime, parseCPU, parseMem, fmtCPU, fmtMem } from "../dom.js";
+import { h, mount, patch, pill, age, button, toast, modal, dateTime, parseCPU, parseMem, fmtCPU, fmtMem, avatar } from "../dom.js";
 import { icon } from "../icons.js";
 import { areaChart } from "../charts.js";
 import { t } from "../i18n.js";
@@ -226,4 +226,72 @@ export function describeSchedule(s) {
   }
   if (/^\d+$/.test(min) && /^\d+$/.test(hour) && /^\d+$/.test(dom) && mon === "*" && dow === "*") return t("cron.monthlyAt", { day: dom, time: `${pad(hour)}:${pad(min)}` });
   return s;
+}
+
+// ------------------------------------------------------------ audit log
+
+const RESOURCE_KIND = {
+  deployments: "Deployment", pods: "Pod", services: "Service", nodes: "Node", daemonsets: "DaemonSet", jobs: "Job", cronjobs: "CronJob",
+};
+
+/** What an audit entry did, in words: "Scaling", "Failed sign-in", ... */
+export function auditAction(e) {
+  if (e.action === "login" && !e.allowed) return t("audit.action.loginBlocked");
+  if (e.action === "login" && e.code >= 400) return t("audit.action.loginFailed");
+  return t(`audit.action.${e.action}`, {}, e.action);
+}
+
+/** The object of an audit entry, linked when it has a page. */
+export function auditObject(e) {
+  const kind = RESOURCE_KIND[e.resource];
+  const what = t(`audit.res.${e.resource}`, {}, e.resource);
+  if (!e.name) return h("span", null, what);
+  const label = [h("span", { class: "faint" }, what + " "), h("b", null, e.name)];
+  return kind && e.action !== "delete" ? h("a", { href: `#/${kind === "Deployment" ? "apps" : e.resource}/${enc(e.name)}` }, label) : h("span", null, label);
+}
+
+function auditWho(e) {
+  const ico = e.userKind === "ServiceAccount" ? icon("terminal", 13) : e.userKind === "System" ? icon("server", 13) : null;
+  const name = e.userKind === "System" ? t("audit.system") : e.user;
+  const pic = ico ? h("span", { class: "avatar small sys" }, ico) : avatar(e.user || "?");
+  pic.classList.add("small");
+  return h("div", { class: "name-cell" }, pic, h("span", null, name));
+}
+
+/** auditTable shows who changed what, newest first. */
+export function auditTable(entries) {
+  if (!entries.length) return h("div", { class: "empty small" }, t("audit.none"));
+  return h("div", { class: "table-wrap" }, h("table", null,
+    h("thead", null, h("tr", null, ["events.when", "audit.who", "audit.what", "events.object", "audit.detail", ""].map((k) => h("th", null, k ? t(k) : "")))),
+    h("tbody", null, entries.map((e) => h("tr", { "data-key": e.time + e.user + e.action },
+      h("td", { class: "nowrap muted", title: dateTime(e.time) }, age(e.time)),
+      h("td", { class: "nowrap" }, auditWho(e)),
+      h("td", { class: "nowrap" }, auditAction(e)),
+      h("td", { class: "nowrap" }, auditObject(e), e.project ? h("span", { class: "tag", style: { marginLeft: "6px" } }, e.project) : null),
+      h("td", { class: "wrap message mono small" }, e.detail || ""),
+      h("td", { class: "right" }, !e.allowed ? pill(t("audit.forbidden"), "bad") : e.code >= 400 ? pill(t("audit.failed"), "warn") : null))))));
+}
+
+/**
+ * activityList merges system events and people's actions into one
+ * timeline (newest first), for an object's page.
+ */
+export function activityList(events, entries, limit = 150) {
+  const items = [
+    ...events.map((e) => ({ at: e.lastTimestamp, event: e })),
+    ...entries.map((e) => ({ at: e.time, audit: e })),
+  ].sort((a, b) => new Date(b.at) - new Date(a.at)).slice(0, limit);
+  if (!items.length) return h("div", { class: "empty small" }, t("events.none"));
+  return h("div", { class: "event-list" }, items.map(({ event: e, audit: a }) => a
+    ? h("div", { class: `event-item person ${a.allowed ? "" : "warn"}` },
+      icon("user", 14),
+      h("div", { class: "row" }, h("b", null, a.userKind === "System" ? t("audit.system") : a.user), h("span", null, auditAction(a).toLowerCase()),
+        !a.allowed ? pill(t("audit.forbidden"), "bad") : null),
+      h("span", { class: "faint small nowrap", title: dateTime(a.time) }, age(a.time)),
+      a.detail ? h("div", { class: "ev-msg wrap mono" }, a.detail) : null)
+    : h("div", { class: `event-item ${e.type === "Warning" ? "warn" : ""}` },
+      icon(e.type === "Warning" ? "alert" : "dot", 14),
+      h("div", { class: "row" }, h("b", null, e.reason), e.count > 1 ? h("span", { class: "faint small" }, `×${e.count}`) : null, h("span", { class: "small" }, objectLink(e.involvedObject.kind, e.involvedObject.name))),
+      h("span", { class: "faint small nowrap", title: dateTime(e.lastTimestamp) }, age(e.lastTimestamp)),
+      h("div", { class: "ev-msg wrap" }, e.message))));
 }

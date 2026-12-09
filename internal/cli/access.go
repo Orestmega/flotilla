@@ -353,3 +353,63 @@ func scope(project string) string {
 	}
 	return "in project " + project
 }
+
+// ---------------------------------------------------------------- audit
+
+func newAuditCommand(opts *rootOptions) *cobra.Command {
+	var user, resource string
+	var limit int
+	cmd := &cobra.Command{
+		Use:     "audit [NAME]",
+		Short:   "Show who changed what (the audit log)",
+		Example: "  flotilla audit\n  flotilla audit --user olena\n  flotilla audit web --resource deployments",
+		Args:    cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			q := url.Values{"limit": {fmt.Sprint(limit)}}
+			if user != "" {
+				q.Set("user", user)
+			}
+			if resource != "" {
+				q.Set("resource", resource)
+			}
+			if len(args) == 1 {
+				q.Set("name", args[0])
+			}
+			var resp struct {
+				Items []struct {
+					Time                                          string
+					User, Action, Resource, Name, Project, Detail string
+					Allowed                                       bool
+				}
+			}
+			if err := opts.client().Do(cmd.Context(), "GET", "/api/v1/audit?"+q.Encode(), nil, &resp); err != nil {
+				return err
+			}
+			tw := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 3, ' ', 0)
+			fmt.Fprintln(tw, "TIME\tUSER\tACTION\tOBJECT\tDETAIL\tRESULT")
+			for _, e := range resp.Items {
+				obj := e.Resource
+				if e.Name != "" {
+					obj += "/" + e.Name
+				}
+				if e.Project != "" {
+					obj += " (" + e.Project + ")"
+				}
+				result := "ok"
+				if !e.Allowed {
+					result = "forbidden"
+				}
+				ts := e.Time
+				if len(ts) >= 19 {
+					ts = strings.Replace(ts[:19], "T", " ", 1)
+				}
+				fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", ts, e.User, e.Action, obj, summarizeText(e.Detail, 50), result)
+			}
+			return tw.Flush()
+		},
+	}
+	cmd.Flags().StringVar(&user, "user", "", "only this user or service account")
+	cmd.Flags().StringVar(&resource, "resource", "", "only this kind of object, e.g. deployments")
+	cmd.Flags().IntVar(&limit, "limit", 50, "how many entries")
+	return cmd
+}

@@ -105,7 +105,7 @@ func New(cfg Config, log *slog.Logger) (*Agent, error) {
 	}
 	return &Agent{
 		cfg:        cfg,
-		client:     client.New(cfg.Server).WithToken(cfg.Token),
+		client:     client.New(cfg.Server).WithToken(cfg.Token).WithUserAgent(AgentUserAgent + cfg.NodeName),
 		log:        log,
 		ports:      newPortAllocator(cfg.PortRangeStart, cfg.PortRangeEnd),
 		logDir:     logDir,
@@ -358,6 +358,9 @@ func (a *Agent) allocatePorts(pod *api.Pod) (map[string]int, error) {
 	}
 	return ports, nil
 }
+
+// AgentUserAgent prefixes the User-Agent of agent requests.
+const AgentUserAgent = "flotilla-agent/"
 
 // DrainDelay is how long a deleted pod keeps running before it is stopped.
 // The pod has already left its services' endpoints; the delay lets every

@@ -25,6 +25,14 @@ type Client struct {
 	// stream is used for long-lived requests (watch, logs) without a timeout.
 	stream *http.Client
 	token  func() string
+	agent  string // User-Agent
+}
+
+// WithUserAgent sets the User-Agent header of every request. Agents use it
+// so their routine calls stay out of the audit log.
+func (c *Client) WithUserAgent(ua string) *Client {
+	c.agent = ua
+	return c
 }
 
 // WithToken makes the client authenticate with a bearer token. The function
@@ -43,6 +51,9 @@ func (c *Client) WithStaticToken(token string) *Client {
 }
 
 func (c *Client) authorize(req *http.Request) {
+	if c.agent != "" {
+		req.Header.Set("User-Agent", c.agent)
+	}
 	if c.token != nil {
 		if t := c.token(); t != "" {
 			req.Header.Set("Authorization", "Bearer "+t)

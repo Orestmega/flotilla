@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/Orestmega/flotilla/pkg/api"
+	"github.com/Orestmega/flotilla/pkg/audit"
 )
 
 const (
@@ -150,6 +151,9 @@ func (h *HTTP) requireIf(protected func(*http.Request) bool, next http.Handler) 
 			writeErr(w, http.StatusForbidden, "Forbidden", "missing "+RequestHeader+" header")
 			return
 		}
+		if e := audit.From(r.Context()); e != nil {
+			e.UserKind, e.User = id.Kind, id.Name
+		}
 		next.ServeHTTP(w, r.WithContext(WithIdentity(r.Context(), id)))
 	})
 }
@@ -230,6 +234,7 @@ func (h *HTTP) setup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name := strings.TrimSpace(strings.ToLower(req.Username))
+	noteActor(r, KindUser, name, name)
 	created, err := h.Store.Setup(name, req.Password)
 	if err == nil && created && h.Access != nil {
 		err = h.Access.Bind(Identity{Kind: KindUser, Name: name}, api.RoleClusterAdmin, "")
@@ -261,6 +266,7 @@ func (h *HTTP) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name := strings.TrimSpace(strings.ToLower(req.Username))
+	noteActor(r, KindUser, name, "")
 	if err := h.Store.Login(name, req.Password); err != nil {
 		if !errors.Is(err, ErrDisabled) {
 			h.limiter.fail(clientIP(r))
@@ -289,6 +295,7 @@ func (h *HTTP) createUserToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name := strings.TrimSpace(strings.ToLower(req.Username))
+	noteActor(r, KindUser, name, "")
 	tok, err := h.Store.CreateUserToken(name, req.Password, req.Label)
 	if err != nil {
 		if errors.Is(err, ErrWrongPassword) {
@@ -336,9 +343,13 @@ func (h *HTTP) join(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name := strings.TrimSpace(strings.ToLower(req.Username))
+	noteActor(r, KindUser, name, name)
 	info, err := h.Store.AcceptInvite(req.Token, name, req.Password)
 	if errors.Is(err, ErrInviteInvalid) {
 		h.limiter.fail(clientIP(r))
+	}
+	if e := audit.From(r.Context()); e != nil && err == nil {
+		e.Project, e.Detail = info.Project, "role: "+info.Role
 	}
 	if err == nil && h.Access != nil {
 		err = h.Access.Bind(Identity{Kind: KindUser, Name: name}, info.Role, info.Project)
@@ -418,6 +429,7 @@ func (h *HTTP) createUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name := strings.TrimSpace(strings.ToLower(req.Username))
+	noteObject(r, name, req.Project, roleDetail(req.Role))
 	if req.Role != "" && (h.Access == nil || !h.Access.RoleExists(req.Role)) {
 		writeErr(w, http.StatusUnprocessableEntity, "Invalid", "unknown role "+strconv.Quote(req.Role))
 		return
@@ -466,6 +478,14 @@ func (h *HTTP) updateUser(w http.ResponseWriter, r *http.Request) {
 	if !h.Store.UserExists(name) {
 		h.storeError(w, ErrNotFound)
 		return
+	}
+	switch {
+	case req.Disabled != nil && *req.Disabled:
+		noteObject(r, name, "", "turned off")
+	case req.Disabled != nil:
+		noteObject(r, name, "", "turned on")
+	case req.Password != "":
+		noteObject(r, name, "", "new password")
 	}
 	if req.Disabled != nil {
 		me, _ := IdentityFrom(r.Context())
@@ -534,6 +554,7 @@ func (h *HTTP) createServiceAccount(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name := strings.TrimSpace(strings.ToLower(req.Name))
+	noteObject(r, name, req.Project, roleDetail(req.Role))
 	if req.Role != "" && (h.Access == nil || !h.Access.RoleExists(req.Role)) {
 		writeErr(w, http.StatusUnprocessableEntity, "Invalid", "unknown role "+strconv.Quote(req.Role))
 		return
@@ -594,6 +615,7 @@ func (h *HTTP) createInvite(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	noteObject(r, "", req.Project, roleDetail(req.Role))
 	if h.Access == nil || !h.Access.RoleExists(req.Role) {
 		writeErr(w, http.StatusUnprocessableEntity, "Invalid", "unknown role "+strconv.Quote(req.Role))
 		return
@@ -666,6 +688,36 @@ func (h *HTTP) storeError(w http.ResponseWriter, err error) {
 	default:
 		writeErr(w, http.StatusInternalServerError, "InternalError", err.Error())
 	}
+}
+
+// ---------------------------------------------------------------- audit notes
+
+// noteActor records who is acting on a public endpoint (sign-in, sign-up),
+// where there is no authenticated identity yet.
+func noteActor(r *http.Request, kind, name, object string) {
+	if e := audit.From(r.Context()); e != nil {
+		e.UserKind, e.User = kind, name
+		if object != "" {
+			e.Name = object
+		}
+	}
+}
+
+// noteObject adds the target and a short detail to the audit entry.
+func noteObject(r *http.Request, name, project, detail string) {
+	if e := audit.From(r.Context()); e != nil {
+		if name != "" {
+			e.Name = name
+		}
+		e.Project, e.Detail = project, detail
+	}
+}
+
+func roleDetail(role string) string {
+	if role == "" {
+		return ""
+	}
+	return "role: " + role
 }
 
 // ---------------------------------------------------------------- brute-force protection
