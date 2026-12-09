@@ -26,7 +26,7 @@ type sampler struct {
 	last map[int32]cpuSample // by root pid
 }
 
-// treeUsage sums CPU seconds and resident memory of a process and its children.
+// treeUsage sums CPU seconds and private memory of a process and its children.
 func treeUsage(ctx context.Context, pid int32) (cpuSeconds float64, rss uint64, err error) {
 	p, err := process.NewProcessWithContext(ctx, pid)
 	if err != nil {
@@ -42,9 +42,7 @@ func treeUsage(ctx context.Context, pid int32) (cpuSeconds float64, rss uint64, 
 		if t, err := p.TimesWithContext(ctx); err == nil {
 			cpuSeconds += t.User + t.System
 		}
-		if m, err := p.MemoryInfoWithContext(ctx); err == nil {
-			rss += m.RSS
-		}
+		rss += privateMemory(ctx, p)
 		if children, err := p.ChildrenWithContext(ctx); err == nil {
 			for _, c := range children {
 				walk(c, depth+1)

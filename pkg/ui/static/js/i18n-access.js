@@ -113,6 +113,7 @@ export const accessText = {
     "access.everything": "everything",
     "access.forbidden": "Your role does not allow this.",
     "access.done": "Done",
+    "totals.instances": "{n} instances", "totals.apps": "{n} apps, {pods} instances", "totals.using": "use together",
 
     "nav.map": "Cluster map",
     "map.subtitle": "Every computer with the instances running on it, and the traffic from services to them. Live.",
@@ -258,6 +259,7 @@ export const accessText = {
     "access.everything": "усе",
     "access.forbidden": "Ваша роль цього не дозволяє.",
     "access.done": "Готово",
+    "totals.instances": "Екземплярів: {n}", "totals.apps": "Застосунків: {n}, екземплярів: {pods}", "totals.using": "разом використовують",
 
     "nav.map": "Мапа кластера",
     "map.subtitle": "Усі комп'ютери, екземпляри на них і трафік від сервісів до екземплярів. Наживо.",

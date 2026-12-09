@@ -295,3 +295,9 @@ export function activityList(events, entries, limit = 150) {
       h("span", { class: "faint small nowrap", title: dateTime(e.lastTimestamp) }, age(e.lastTimestamp)),
       h("div", { class: "ev-msg wrap" }, e.message))));
 }
+
+/** totalsBar: "21 instances · 0.3 CPU · 82 MB in total" above a list. */
+export function totalsBar(countText, u) {
+  return h("div", { class: "totals" }, icon("activity", 14), h("b", null, countText),
+    u ? [h("span", { class: "faint" }, "·"), h("span", null, t("totals.using")), h("span", { class: "usage" }, `${fmtCPU(parseCPU(u.cpu))} CPU · ${fmtMem(parseMem(u.memory))}`)] : null);
+}
