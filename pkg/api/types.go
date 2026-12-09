@@ -103,10 +103,13 @@ type NodeSpec struct {
 
 // NodeStatus is reported by the agent via heartbeats.
 type NodeStatus struct {
-	State         NodeState    `json:"state,omitempty"`
-	Message       string       `json:"message,omitempty"`
-	Address       string       `json:"address,omitempty"` // agent API (host:port)
-	HostIP        string       `json:"hostIP,omitempty"`  // address workloads are reachable on
+	State   NodeState `json:"state,omitempty"`
+	Message string    `json:"message,omitempty"`
+	Address string    `json:"address,omitempty"` // agent API (host:port)
+	// APICertSHA256 pins the agent API's certificate when it serves HTTPS
+	// (reported over the already authenticated, encrypted connection).
+	APICertSHA256 string       `json:"apiCertSHA256,omitempty"`
+	HostIP        string       `json:"hostIP,omitempty"` // address workloads are reachable on
 	Capacity      ResourceList `json:"capacity"`
 	LastHeartbeat time.Time    `json:"lastHeartbeat"`
 	AgentVersion  string       `json:"agentVersion,omitempty"`

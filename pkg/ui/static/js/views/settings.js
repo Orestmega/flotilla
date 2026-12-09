@@ -197,6 +197,22 @@ function projectForm(done) {
 
 // ------------------------------------------------------------ access
 
+/** HTTPS status: the CA fingerprint to compare, and the CA to download. */
+function httpsCard() {
+  const tls = state.info.tls || {};
+  const status = !tls.enabled ? pill(t("settings.httpsOff"), "warn") : tls.custom ? pill(t("settings.httpsCustom"), "ok") : pill(t("settings.httpsOn"), "ok");
+  return h("div", { class: "card" },
+    h("div", { class: "card-head" }, h("h3", null, icon("shield", 15), "HTTPS"), status),
+    h("p", { class: "hint" }, tls.enabled ? t("settings.httpsHint") : t("settings.httpsOffHint")),
+    tls.caHash ? [
+      h("div", { class: "field-label", style: { marginTop: "10px" } }, t("settings.caFingerprint")),
+      copyBox(tls.caHash),
+      h("div", { class: "row", style: { marginTop: "10px" } },
+        h("a", { class: "btn small", href: "/ca.crt", download: "flotilla-ca.crt" }, icon("download", 14), t("settings.downloadCA"))),
+      h("p", { class: "hint", style: { marginTop: "8px" } }, t("settings.caBrowserHint")),
+    ] : null);
+}
+
 function accessTab() {
   const tokenBox = h("div");
   const connectBox = h("div");
@@ -218,7 +234,7 @@ function accessTab() {
     }
     const urls = info.serverURLs?.length ? info.serverURLs : [location.origin];
     mount(connectBox, h("p", null, t("settings.connectStep1")), h("p", null, t("settings.connectStep2")),
-      urls.map((u) => copyBox(`flotilla agent --server ${u} --token ${token || "<TOKEN>"}`)),
+      urls.map((u) => copyBox(`flotilla agent --server ${u} --token ${token || "<TOKEN>"}${info.tls?.caHash ? ` --ca-hash ${info.tls.caHash}` : ""}`)),
       token ? null : h("p", { class: "hint" }, t("settings.connectNeedToken")),
       h("p", { class: "hint" }, t("settings.connectHint")));
   }
@@ -226,6 +242,7 @@ function accessTab() {
   return h("div", { class: "grid-2" },
     h("div", null,
       h("div", { class: "card" }, h("h3", null, icon("server", 15), t("settings.connectTitle")), connectBox),
+      httpsCard(),
       h("div", { class: "card" }, h("h3", null, icon("key", 15), t("settings.tokenTitle")), h("p", { class: "hint" }, t("settings.tokenHint")), tokenBox)),
     h("div", { class: "card" }, h("h3", null, icon("users", 15), t("settings.peopleTitle")),
       h("p", { class: "muted" }, t("settings.peopleHint")),

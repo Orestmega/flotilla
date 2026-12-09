@@ -5,6 +5,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -39,6 +40,16 @@ func (c *Client) WithUserAgent(ua string) *Client {
 // is called for every request so the token can change at runtime.
 func (c *Client) WithToken(token func() string) *Client {
 	c.token = token
+	return c
+}
+
+// WithTLS sets how https servers are verified (e.g. pki.PinnedCA).
+func (c *Client) WithTLS(cfg *tls.Config) *Client {
+	if cfg == nil {
+		return c
+	}
+	c.http.Transport = &http.Transport{TLSClientConfig: cfg, Proxy: http.ProxyFromEnvironment}
+	c.stream.Transport = &http.Transport{TLSClientConfig: cfg, Proxy: http.ProxyFromEnvironment}
 	return c
 }
 

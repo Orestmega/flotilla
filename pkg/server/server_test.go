@@ -127,3 +127,33 @@ func TestInsecureModeTellsDashboardNoLoginNeeded(t *testing.T) {
 		t.Fatalf("status: %d %+v", resp.StatusCode, st)
 	}
 }
+
+func TestPlainHTTPFromTheNetworkIsRefused(t *testing.T) {
+	cp, err := New(Config{Listen: "127.0.0.1:0", DataDir: t.TempDir(), DisableProxy: true, IngressAddr: "off"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cp.store.Close()
+	defer cp.audit.Close()
+	defer cp.ln.Close()
+	h := cp.Handler()
+	do := func(method, path, remote string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, path, nil)
+		req.RemoteAddr = remote
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec
+	}
+	if rec := do("GET", "/api/auth/status", "127.0.0.1:5000"); rec.Code != http.StatusOK {
+		t.Fatalf("plain HTTP from this computer must keep working: %d", rec.Code)
+	}
+	if rec := do("GET", "/", "192.168.1.20:5000"); rec.Code != http.StatusPermanentRedirect || !strings.HasPrefix(rec.Header().Get("Location"), "https://") {
+		t.Fatalf("browsers on the network must be sent to https: %d %s", rec.Code, rec.Header().Get("Location"))
+	}
+	if rec := do("POST", "/api/auth/login", "192.168.1.20:5000"); rec.Code != http.StatusForbidden {
+		t.Fatalf("a password over plain HTTP from the network must be refused: %d", rec.Code)
+	}
+	if rec := do("GET", "/ca.crt", "127.0.0.1:5000"); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "BEGIN CERTIFICATE") {
+		t.Fatalf("the CA must be downloadable: %d", rec.Code)
+	}
+}

@@ -36,6 +36,9 @@ type upOptions struct {
 	cpu       string
 	memory    string
 	logLevel  string
+	tlsCert   string
+	tlsKey    string
+	noTLS     bool
 }
 
 func defaultUpOptions() *upOptions {
@@ -58,7 +61,10 @@ without arguments or double-click it.`,
 	}
 	f := cmd.Flags()
 	f.StringVar(&o.listen, "listen", o.listen, "address of the dashboard and API")
-	f.BoolVar(&o.remote, "remote", false, "listen on all network interfaces so other computers can connect")
+	f.BoolVar(&o.remote, "remote", false, "listen on all network interfaces so other computers can connect (over HTTPS)")
+	f.StringVar(&o.tlsCert, "tls-cert", "", "HTTPS certificate file to use instead of flotilla's own CA")
+	f.StringVar(&o.tlsKey, "tls-key", "", "private key of --tls-cert")
+	f.BoolVar(&o.noTLS, "no-tls", false, "serve plain HTTP only (not recommended with --remote)")
 	f.StringVar(&o.dataDir, "data-dir", o.dataDir, "where flotilla keeps its data")
 	f.BoolVar(&o.noBrowser, "no-browser", false, "do not open the browser")
 	f.BoolVar(&o.noNode, "no-local-node", false, "only run the control plane, do not run apps on this computer")
@@ -88,6 +94,7 @@ func runUp(cmd *cobra.Command, o *upOptions) error {
 
 	cp, err := server.New(server.Config{
 		Listen: listen, DataDir: o.dataDir, ProxyBind: proxyBind, DemoCommand: demo, Log: log,
+		TLSCertFile: o.tlsCert, TLSKeyFile: o.tlsKey, DisableTLS: o.noTLS,
 	})
 	if errors.Is(err, server.ErrAddressInUse) {
 		// Most likely flotilla is already running: just show it.
@@ -234,8 +241,13 @@ func printBanner(out io.Writer, dashboard string, o *upOptions, cp *server.Contr
 	}
 	if o.remote {
 		for _, ip := range server.LANAddresses() {
-			_, port, _ := net.SplitHostPort(cp.Addr())
-			fmt.Fprintf(out, "  On network:  http://%s\n", net.JoinHostPort(ip, port))
+			fmt.Fprintf(out, "  On network:  %s\n", cp.NetworkURL(ip))
+		}
+		if fp := cp.CAFingerprint(); fp != "" {
+			fmt.Fprintf(out, "  Certificate: %s\n", fp)
+			fmt.Fprintln(out, "               (browsers warn once: flotilla made this certificate itself)")
+		} else if !cp.TLSEnabled() {
+			fmt.Fprintln(out, "  WARNING:     HTTPS is off; passwords cross the network unencrypted")
 		}
 	}
 	fmt.Fprintf(out, "  Data folder: %s\n\n", o.dataDir)

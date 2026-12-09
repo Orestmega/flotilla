@@ -55,7 +55,7 @@ go build -o bin/ ./cmd/flotilla && ./bin/flotilla
 | **Accounts & RBAC** | User accounts, invite links, service accounts with API tokens, and Kubernetes-style roles (`view`, `edit`, `admin`, `cluster-admin` or your own) given cluster-wide or per project |
 | **Cluster map** | A live picture of every computer, the instances on it and the traffic from services and routes to them; highlights overloaded computers and apps that live on one computer only |
 | **Audit log** | Who changed what (dashboard, CLI or API), with what changed (`replicas: 2 → 3`) and refused attempts; kept on disk, merged with events on each app's timeline |
-| **Secure by default** | No open sign-up (first account only from the computer running flotilla), token-protected API and agents, localhost-only unless you pass `--remote` |
+| **Secure by default** | HTTPS out of the box (flotilla runs its own certificate authority; agents and the CLI pin it like `kubeadm join`), no open sign-up (first account only from the computer running flotilla), token-protected API and agents, localhost-only unless you pass `--remote` |
 
 ### Compared to Kubernetes
 
@@ -164,7 +164,7 @@ flotilla describe deploy echo
 |---|---|
 | `flotilla` / `flotilla up` | start the control plane and a local node, open the dashboard (`--remote` to allow other computers) |
 | `flotilla server` | control plane only |
-| `flotilla agent --server URL --token T` | join a computer to a cluster |
+| `flotilla agent --server https://IP:7070 --token T --ca-hash sha256:…` | join a computer to a cluster (the exact command is in Settings → Computers) |
 | `flotilla reset-password [--user NAME]` | forget an account's password (choose a new one in the dashboard on this computer) |
 | `login`, `logout`, `auth whoami`, `auth can-i VERB RESOURCE` | sign the CLI in with your account and check your access |
 | `create user NAME`, `create serviceaccount NAME`, `create invite` | add accounts (`--role`, `--project`) |
@@ -429,12 +429,20 @@ CI runs everything on Linux, macOS and Windows.
   custom header (CSRF). Roles and bindings are normal API objects, so they can
   be applied from YAML; the dashboard hides what a role cannot do, but every
   check happens on the server.
+- **HTTPS without setup.** On first start flotilla creates its own certificate
+  authority and signs a server certificate for every address of the computer
+  (re-issued when addresses change; the CA stays). One port serves both
+  protocols: the first byte of a connection tells a TLS handshake from plain
+  HTTP, so `http://127.0.0.1:7070` keeps working on the computer itself while
+  the network must use `https://`. Agents and the CLI pin the CA's
+  fingerprint (`--ca-hash`; `flotilla login` asks once, like SSH). Agents
+  encrypt their own API too, and the control plane pins the certificate each
+  agent reports. Bring your own certificate with `--tls-cert`/`--tls-key`.
 - **No frontend build.** The dashboard is plain ES modules embedded with
   `go:embed`, so the binary has no Node toolchain and no npm dependencies.
 
 ## Limitations and roadmap
 
-- [ ] TLS for the API (currently meant for trusted networks; use `--remote` only on a LAN)
 - [ ] Startup probes for slow-starting apps
 - [ ] CPU limits (only memory limits are enforced today)
 - [ ] Real namespaces with per-namespace names and quotas

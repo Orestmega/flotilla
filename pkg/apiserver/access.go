@@ -8,6 +8,7 @@ import (
 
 	"github.com/Orestmega/flotilla/pkg/api"
 	"github.com/Orestmega/flotilla/pkg/auth"
+	"github.com/Orestmega/flotilla/pkg/pki"
 	"github.com/Orestmega/flotilla/pkg/rbac"
 )
 
@@ -92,4 +93,15 @@ func watchProject(raw json.RawMessage) string {
 	}
 	_ = json.Unmarshal(raw, &o)
 	return o.Metadata.Labels[api.LabelProject]
+}
+
+// agentClient returns an HTTP client that talks to an agent's HTTPS API
+// and accepts only the certificate the agent reported.
+func (s *Server) agentClient(fingerprint string) *http.Client {
+	if c, ok := s.agentClients.Load(fingerprint); ok {
+		return c.(*http.Client)
+	}
+	c := &http.Client{Transport: &http.Transport{TLSClientConfig: pki.PinnedConfig(fingerprint)}}
+	s.agentClients.Store(fingerprint, c)
+	return c
 }

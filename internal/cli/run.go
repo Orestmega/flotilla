@@ -60,6 +60,9 @@ service proxy. Computers join it with "flotilla agent".`,
 	f.StringVar(&cfg.ProxyBind, "proxy-bind", "127.0.0.1", "IP address service ports listen on")
 	f.BoolVar(&cfg.DisableProxy, "disable-proxy", false, "do not run the service load balancer")
 	f.BoolVar(&cfg.DisableAuth, "insecure-no-auth", false, "disable authentication (only for trusted test setups)")
+	f.StringVar(&cfg.TLSCertFile, "tls-cert", "", "HTTPS certificate file to use instead of flotilla's own CA (e.g. from Let's Encrypt)")
+	f.StringVar(&cfg.TLSKeyFile, "tls-key", "", "private key of --tls-cert")
+	f.BoolVar(&cfg.DisableTLS, "no-tls", false, "serve plain HTTP only (passwords and tokens then cross the network unencrypted)")
 	f.DurationVar(&cfg.NodeGracePeriod, "node-grace-period", 15*time.Second, "missed-heartbeat time after which a node becomes NotReady")
 	f.DurationVar(&cfg.PodEvictionTimeout, "pod-eviction-timeout", 20*time.Second, "time pods stay on a NotReady node before being rescheduled")
 	f.StringVar(&logLevel, "log-level", "info", "log level: debug, info, warn, error")
@@ -70,18 +73,24 @@ service proxy. Computers join it with "flotilla agent".`,
 func newAgentCommand() *cobra.Command {
 	hostname, _ := os.Hostname()
 	var (
-		serverURL, token, name, labels, cpu, memory  string
-		hostIP, listen, dataDir, portRange, logLevel string
+		serverURL, token, name, labels, cpu, memory, caHash string
+		hostIP, listen, dataDir, portRange, logLevel        string
 	)
 	cmd := &cobra.Command{
 		Use:   "agent",
 		Short: "Join this computer to a flotilla cluster as a node",
 		Example: `  flotilla agent --server http://192.168.1.10:7070 --token flt_...
-  flotilla agent --server http://192.168.1.10:7070 --token flt_... --labels zone=b --cpu 2`,
+  flotilla agent --server https://192.168.1.10:7070 --token flt_... --ca-hash sha256:... --labels zone=b --cpu 2`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			log := logging.New(logLevel)
-			cfg := agent.Config{Server: serverURL, NodeName: name, ListenAddr: listen, DataDir: dataDir}
+			cfg := agent.Config{Server: serverURL, NodeName: name, ListenAddr: listen, DataDir: dataDir, CAHash: caHash}
+			if strings.HasPrefix(serverURL, "https://") && cfg.CAHash == "" && isLocalURL(serverURL) {
+				cfg.CAHash = localCAHash()
+			}
+			if strings.HasPrefix(serverURL, "http://") && !isLocalURL(serverURL) {
+				fmt.Fprintln(cmd.ErrOrStderr(), "warning: plain http:// to another computer sends the cluster token unencrypted; use https:// with --ca-hash (shown in the dashboard under Settings → Computers)")
+			}
 			var err error
 			if cfg.Labels, err = api.ParseLabels(labels); err != nil {
 				return fmt.Errorf("invalid --labels: %w", err)
@@ -118,6 +127,7 @@ func newAgentCommand() *cobra.Command {
 	}
 	f := cmd.Flags()
 	f.StringVar(&serverURL, "server", envOr("FLOTILLA_SERVER", "http://127.0.0.1:7070"), "control plane URL")
+	f.StringVar(&caHash, "ca-hash", os.Getenv("FLOTILLA_CA_HASH"), "fingerprint of the server's certificate authority (sha256:..., shown in Settings → Computers)")
 	f.StringVar(&token, "token", os.Getenv("FLOTILLA_TOKEN"), "cluster token (shown in the dashboard under Settings)")
 	f.StringVar(&name, "name", sanitizeNodeName(hostname), "node name")
 	f.StringVar(&labels, "labels", "", "node labels, e.g. zone=a,disk=ssd")

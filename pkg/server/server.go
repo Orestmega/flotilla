@@ -4,6 +4,7 @@ package server
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
@@ -24,6 +25,7 @@ import (
 	"github.com/Orestmega/flotilla/pkg/ingress"
 	"github.com/Orestmega/flotilla/pkg/metrics"
 	"github.com/Orestmega/flotilla/pkg/notify"
+	"github.com/Orestmega/flotilla/pkg/pki"
 	"github.com/Orestmega/flotilla/pkg/proxy"
 	"github.com/Orestmega/flotilla/pkg/rbac"
 	"github.com/Orestmega/flotilla/pkg/scheduler"
@@ -46,6 +48,12 @@ type Config struct {
 	// IngressAddr is the HTTP gateway address. Empty = <proxy bind>:80,
 	// falling back to :8000 if port 80 is taken; "off" disables it.
 	IngressAddr string
+	// TLSCertFile and TLSKeyFile use your own certificate instead of
+	// flotilla's CA. DisableTLS serves plain HTTP only (not recommended
+	// with remote access).
+	TLSCertFile string
+	TLSKeyFile  string
+	DisableTLS  bool
 }
 
 // ControlPlane is a configured, listening control plane.
@@ -57,6 +65,8 @@ type ControlPlane struct {
 	audit     *audit.Log
 	rec       *events.Recorder
 	ln        net.Listener
+	tls       *tls.Config
+	pki       *pki.Bundle
 	ingressLn net.Listener
 	log       *slog.Logger
 	secrets   *secretbox.Box
@@ -86,9 +96,16 @@ func New(cfg Config) (*ControlPlane, error) {
 	if err := os.MkdirAll(cfg.DataDir, 0o755); err != nil {
 		return nil, err
 	}
+	tlsCfg, bundle, err := setupTLS(cfg)
+	if err != nil {
+		return nil, err
+	}
 	ln, err := net.Listen("tcp", cfg.Listen)
 	if err != nil {
 		return nil, fmt.Errorf("listen on %s: %w (%v)", cfg.Listen, ErrAddressInUse, err)
+	}
+	if tlsCfg != nil {
+		ln = pki.NewSniffListener(ln, tlsCfg) // HTTPS and (local-only) HTTP on one port
 	}
 	st, err := store.OpenBolt(filepath.Join(cfg.DataDir, "state.db"))
 	if err != nil {
@@ -122,7 +139,7 @@ func New(cfg Config) (*ControlPlane, error) {
 			return nil, err
 		}
 	}
-	cp := &ControlPlane{cfg: cfg, store: st, auth: as, authz: authz, rec: events.NewRecorder(2000), ln: ln, log: cfg.Log,
+	cp := &ControlPlane{cfg: cfg, store: st, auth: as, authz: authz, rec: events.NewRecorder(2000), ln: ln, tls: tlsCfg, pki: bundle, log: cfg.Log,
 		secrets: box, metrics: metrics.NewStore()}
 	if cp.audit, err = audit.Open(cfg.DataDir); err != nil {
 		_ = ln.Close()
@@ -209,14 +226,16 @@ func (cp *ControlPlane) Handler() http.Handler {
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = io.WriteString(w, `{"kind":"System","name":"anonymous","superuser":true,"insecure":true,"grants":[]}`)
 		})
+		mux.HandleFunc("GET /ca.crt", cp.serveCA)
 		mux.Handle("/", api)
-		return securityHeaders(cp.auditRequests(mux))
+		return securityHeaders(cp.requireTLSFromNetwork(cp.auditRequests(mux)))
 	}
 	h := auth.NewHTTP(cp.auth, cp.authz)
 	mux := http.NewServeMux()
 	mux.Handle("/api/auth/", h.Handler())
+	mux.HandleFunc("GET /ca.crt", cp.serveCA)
 	mux.Handle("/", h.Middleware(api))
-	return securityHeaders(cp.auditRequests(mux))
+	return securityHeaders(cp.requireTLSFromNetwork(cp.auditRequests(mux)))
 }
 
 // access returns the RBAC checker for the caller of a request.
@@ -229,19 +248,20 @@ func (cp *ControlPlane) access(r *http.Request) apiserver.Checker {
 }
 
 func (cp *ControlPlane) info() map[string]any {
-	host, port, _ := net.SplitHostPort(cp.Addr())
+	host, _, _ := net.SplitHostPort(cp.Addr())
 	ip := net.ParseIP(host)
 	remote := ip == nil || !ip.IsLoopback()
 	var urls []string
 	if remote {
 		for _, a := range LANAddresses() {
-			urls = append(urls, "http://"+net.JoinHostPort(a, port))
+			urls = append(urls, cp.NetworkURL(a))
 		}
 	}
 	return map[string]any{
 		"listen":       cp.Addr(),
 		"remoteAccess": remote,
 		"serverURLs":   urls,
+		"tls":          map[string]any{"enabled": cp.tls != nil, "caHash": cp.CAFingerprint(), "custom": cp.tls != nil && cp.pki == nil},
 		"dataDir":      cp.cfg.DataDir,
 		"proxyBind":    cp.cfg.ProxyBind,
 		"ingress":      cp.IngressAddr(),

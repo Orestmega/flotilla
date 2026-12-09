@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -19,12 +20,14 @@ import (
 	"github.com/Orestmega/flotilla/pkg/api"
 	"github.com/Orestmega/flotilla/pkg/auth"
 	"github.com/Orestmega/flotilla/pkg/client"
+	"github.com/Orestmega/flotilla/pkg/pki"
 	"github.com/Orestmega/flotilla/pkg/server"
 )
 
 type rootOptions struct {
 	server string
 	token  string
+	ca     string // --ca-hash
 }
 
 // client returns an API client. The token comes from --token (or
@@ -38,14 +41,55 @@ func (o *rootOptions) client() *client.Client {
 	if tok == "" && isLocalURL(o.server) {
 		tok, _ = auth.TokenFile(localDataDir())
 	}
-	return client.New(o.server).WithStaticToken(tok)
+	return o.secure(client.New(o.server).WithStaticToken(tok))
 }
 
 // anonymousClient talks to the server without credentials (to log in).
-func (o *rootOptions) anonymousClient() *client.Client { return client.New(o.server) }
+func (o *rootOptions) anonymousClient() *client.Client { return o.secure(client.New(o.server)) }
 
 func (o *rootOptions) clientWithToken(tok string) *client.Client {
-	return client.New(o.server).WithStaticToken(tok)
+	return o.secure(client.New(o.server).WithStaticToken(tok))
+}
+
+// caHash finds the pin of an https server: --ca-hash, the one saved by
+// "flotilla login", or the CA of a flotilla running on this computer.
+func (o *rootOptions) caHash() string {
+	if o.ca != "" {
+		return o.ca
+	}
+	if h := loadCLIConfig().Servers[serverKey(o.server)].CAHash; h != "" {
+		return h
+	}
+	if isLocalURL(o.server) {
+		return localCAHash()
+	}
+	return ""
+}
+
+// secure makes the client verify an https server against its pinned CA.
+// Without a pin, the system's certificate authorities are used (for a
+// server with a publicly trusted certificate).
+func (o *rootOptions) secure(c *client.Client) *client.Client {
+	if !strings.HasPrefix(strings.ToLower(o.server), "https://") {
+		return c
+	}
+	if h := o.caHash(); h != "" {
+		c.WithTLS(pki.PinnedCA(h))
+	}
+	return c
+}
+
+// localCAHash is the fingerprint of the CA of a flotilla on this computer.
+func localCAHash() string {
+	b, err := os.ReadFile(filepath.Join(localDataDir(), pki.Dir, "ca.crt"))
+	if err != nil {
+		return ""
+	}
+	cert, err := pki.ParseCertPEM(b)
+	if err != nil {
+		return ""
+	}
+	return pki.Fingerprint(cert.Raw)
 }
 
 // localDataDir is the data directory of a flotilla running on this computer
@@ -93,6 +137,7 @@ this computer and open the dashboard in your browser.`,
 	}
 	cmd.PersistentFlags().StringVarP(&opts.server, "server", "s", def, "flotilla API server URL (env FLOTILLA_SERVER)")
 	cmd.PersistentFlags().StringVar(&opts.token, "token", os.Getenv("FLOTILLA_TOKEN"), "cluster token (env FLOTILLA_TOKEN; found automatically on this computer)")
+	cmd.PersistentFlags().StringVar(&opts.ca, "ca-hash", os.Getenv("FLOTILLA_CA_HASH"), "fingerprint of an https server's certificate authority (env FLOTILLA_CA_HASH; saved by \"flotilla login\")")
 
 	cmd.AddGroup(
 		&cobra.Group{ID: "run", Title: "Running flotilla:"},
@@ -142,6 +187,9 @@ func Execute() {
 		var ae *client.APIError
 		if errors.As(err, &ae) && ae.Code == http.StatusUnauthorized {
 			fmt.Fprintln(os.Stderr, "hint: run \"flotilla login\", run this on the computer where flotilla runs, or pass --token")
+		}
+		if strings.Contains(err.Error(), "certificate") {
+			fmt.Fprintln(os.Stderr, "hint: the server's HTTPS certificate could not be verified; run \"flotilla login\" or pass --ca-hash (shown in the dashboard under Settings → Computers)")
 		}
 		if errors.As(err, &ae) && ae.Code == http.StatusForbidden {
 			fmt.Fprintln(os.Stderr, "hint: your role does not allow this; \"flotilla auth whoami\" shows your roles")

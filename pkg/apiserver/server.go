@@ -23,6 +23,7 @@ import (
 	"net/http"
 	"runtime/debug"
 	"sort"
+	"sync"
 	"time"
 
 	"github.com/Orestmega/flotilla/internal/version"
@@ -64,12 +65,13 @@ type Options struct {
 
 // Server is the HTTP API of the control plane.
 type Server struct {
-	store    store.Store
-	recorder *events.Recorder
-	log      *slog.Logger
-	mux      *http.ServeMux
-	client   *http.Client // used to reach agents (logs)
-	opts     Options
+	store        store.Store
+	recorder     *events.Recorder
+	log          *slog.Logger
+	mux          *http.ServeMux
+	client       *http.Client // used to reach agents (logs)
+	agentClients sync.Map     // agent certificate fingerprint -> *http.Client
+	opts         Options
 }
 
 // New creates the API server.

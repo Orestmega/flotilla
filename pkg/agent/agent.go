@@ -6,6 +6,7 @@ package agent
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
@@ -15,12 +16,14 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/Orestmega/flotilla/internal/version"
 	"github.com/Orestmega/flotilla/pkg/api"
 	"github.com/Orestmega/flotilla/pkg/client"
+	"github.com/Orestmega/flotilla/pkg/pki"
 )
 
 // Config configures an agent.
@@ -40,6 +43,11 @@ type Config struct {
 	// Token returns the cluster token used to authenticate with the
 	// control plane. The agent API requires the same token.
 	Token func() string
+	// CAHash pins the control plane's certificate authority
+	// ("sha256:...") when Server is an https:// URL. Empty = trust the
+	// system's certificate authorities (for a server with its own
+	// publicly trusted certificate).
+	CAHash string
 }
 
 func (c *Config) setDefaults() {
@@ -80,6 +88,7 @@ type Agent struct {
 	ports  *portAllocator
 	logDir string
 	addr   string // actual agent API address
+	certFP string // fingerprint of the agent API certificate (HTTPS only)
 
 	mu       sync.Mutex
 	workers  map[string]*podWorker // by pod UID
@@ -103,9 +112,13 @@ func New(cfg Config, log *slog.Logger) (*Agent, error) {
 	if err := os.MkdirAll(logDir, 0o755); err != nil {
 		return nil, fmt.Errorf("create log dir: %w", err)
 	}
+	c := client.New(cfg.Server).WithToken(cfg.Token).WithUserAgent(AgentUserAgent + cfg.NodeName)
+	if cfg.CAHash != "" {
+		c.WithTLS(pki.PinnedCA(cfg.CAHash))
+	}
 	return &Agent{
 		cfg:        cfg,
-		client:     client.New(cfg.Server).WithToken(cfg.Token).WithUserAgent(AgentUserAgent + cfg.NodeName),
+		client:     c,
 		log:        log,
 		ports:      newPortAllocator(cfg.PortRangeStart, cfg.PortRangeEnd),
 		logDir:     logDir,
@@ -123,6 +136,19 @@ func (a *Agent) Run(ctx context.Context) error {
 		return fmt.Errorf("listen on %s: %w", a.cfg.ListenAddr, err)
 	}
 	a.addr = ln.Addr().String()
+	if a.secure() {
+		// The control plane is reached over HTTPS, so the agent API (logs,
+		// which carries the cluster token) is encrypted too. Its
+		// certificate is pinned by the fingerprint reported in the node status.
+		host, _, _ := net.SplitHostPort(a.addr)
+		cert, fp, err := pki.SelfSigned(pki.Hosts(a.cfg.HostIP, host))
+		if err != nil {
+			_ = ln.Close()
+			return fmt.Errorf("create agent certificate: %w", err)
+		}
+		a.certFP = fp
+		ln = tls.NewListener(ln, &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12})
+	}
 	srv := &http.Server{Handler: a.httpHandler(), ReadHeaderTimeout: 10 * time.Second}
 	go func() { _ = srv.Serve(ln) }()
 	defer srv.Close()
@@ -171,13 +197,14 @@ func kick(ch chan struct{}) {
 
 func (a *Agent) nodeStatus() api.NodeStatus {
 	return api.NodeStatus{
-		State:        api.NodeReady,
-		Address:      a.addr,
-		HostIP:       a.cfg.HostIP,
-		Capacity:     api.ResourceList{CPU: a.cfg.CPU, Memory: a.cfg.Memory},
-		AgentVersion: version.Version,
-		OS:           runtime.GOOS,
-		Arch:         runtime.GOARCH,
+		State:         api.NodeReady,
+		Address:       a.addr,
+		APICertSHA256: a.certFP,
+		HostIP:        a.cfg.HostIP,
+		Capacity:      api.ResourceList{CPU: a.cfg.CPU, Memory: a.cfg.Memory},
+		AgentVersion:  version.Version,
+		OS:            runtime.GOOS,
+		Arch:          runtime.GOARCH,
 	}
 }
 
@@ -415,6 +442,9 @@ func (a *Agent) finalize(name, uid string) {
 		a.log.Warn("finalize pod failed", "pod", name, "err", err)
 	}
 }
+
+// secure reports whether the agent talks to the control plane over HTTPS.
+func (a *Agent) secure() bool { return strings.HasPrefix(strings.ToLower(a.cfg.Server), "https://") }
 
 func (a *Agent) shutdown() {
 	a.log.Info("stopping all pods")

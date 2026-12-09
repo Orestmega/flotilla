@@ -15,6 +15,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/Orestmega/flotilla/pkg/auth"
+	"github.com/Orestmega/flotilla/pkg/pki"
 )
 
 // ---------------------------------------------------------------- saved logins
@@ -28,6 +29,7 @@ type cliConfig struct {
 type savedLogin struct {
 	Username string `json:"username"`
 	Token    string `json:"token"`
+	CAHash   string `json:"caHash,omitempty"` // pinned certificate authority of an https server
 }
 
 func cliConfigPath() string {
@@ -144,6 +146,9 @@ is saved on this computer, so later commands run with your role.`,
 					return err
 				}
 			}
+			if err := trustServer(cmd, opts); err != nil {
+				return err
+			}
 			host, _ := os.Hostname()
 			var resp struct {
 				Token    string `json:"token"`
@@ -154,7 +159,7 @@ is saved on this computer, so later commands run with your role.`,
 				return err
 			}
 			cfg := loadCLIConfig()
-			cfg.Servers[serverKey(opts.server)] = savedLogin{Username: resp.Username, Token: resp.Token}
+			cfg.Servers[serverKey(opts.server)] = savedLogin{Username: resp.Username, Token: resp.Token, CAHash: opts.caHash()}
 			if err := cfg.save(); err != nil {
 				return err
 			}
@@ -165,6 +170,31 @@ is saved on this computer, so later commands run with your role.`,
 	cmd.Flags().StringVarP(&username, "username", "u", "", "your user name")
 	cmd.Flags().StringVar(&password, "password", "", "your password (asked for when not given)")
 	return cmd
+}
+
+// trustServer asks, the first time, whether to trust an https server that
+// uses its own certificate authority (like SSH asks about a new host key).
+func trustServer(cmd *cobra.Command, opts *rootOptions) error {
+	if !strings.HasPrefix(strings.ToLower(opts.server), "https://") || opts.caHash() != "" {
+		return nil
+	}
+	ca, err := pki.FetchCA(cmd.Context(), opts.server)
+	if err != nil {
+		return nil // no own CA: the server must have a publicly trusted certificate
+	}
+	out := cmd.OutOrStdout()
+	fp := pki.Fingerprint(ca.Raw)
+	fmt.Fprintf(out, "The server's certificate authority is %q.\nFingerprint: %s\n", ca.Subject.CommonName, fp)
+	fmt.Fprintln(out, "Compare it with Settings → Computers in the dashboard (or the flotilla window on the server).")
+	answer, err := prompt(out, "Trust this server? [y/N]: ")
+	if err != nil {
+		return err
+	}
+	if a := strings.ToLower(answer); a != "y" && a != "yes" && a != "т" && a != "так" {
+		return errors.New("not trusted; nothing was sent to the server")
+	}
+	opts.ca = fp
+	return nil
 }
 
 func newLogoutCommand(opts *rootOptions) *cobra.Command {

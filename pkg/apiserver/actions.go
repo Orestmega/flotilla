@@ -203,7 +203,11 @@ func (s *Server) handlePodLog(w http.ResponseWriter, r *http.Request) {
 	if tail := r.URL.Query().Get("tail"); tail != "" {
 		q.Set("tail", tail)
 	}
-	target := fmt.Sprintf("http://%s/pods/%s/log?%s", node.Status.Address, url.PathEscape(name), q.Encode())
+	scheme, httpc := "http", s.client
+	if fp := node.Status.APICertSHA256; fp != "" {
+		scheme, httpc = "https", s.agentClient(fp)
+	}
+	target := fmt.Sprintf("%s://%s/pods/%s/log?%s", scheme, node.Status.Address, url.PathEscape(name), q.Encode())
 	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, target, nil)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "InternalError", err.Error())
@@ -212,7 +216,7 @@ func (s *Server) handlePodLog(w http.ResponseWriter, r *http.Request) {
 	if s.opts.AgentToken != nil {
 		req.Header.Set("Authorization", "Bearer "+s.opts.AgentToken())
 	}
-	resp, err := s.client.Do(req)
+	resp, err := httpc.Do(req)
 	if err != nil {
 		writeError(w, http.StatusBadGateway, "AgentUnreachable", err.Error())
 		return
