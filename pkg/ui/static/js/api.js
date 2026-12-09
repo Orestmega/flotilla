@@ -26,7 +26,13 @@ export async function api(method, path, body, opts = {}) {
       headers["Content-Type"] = "application/json";
     }
   }
-  const res = await fetch(path, { method, headers, body: payload, credentials: "same-origin" });
+  let res;
+  try {
+    res = await fetch(path, { method, headers, body: payload, credentials: "same-origin" });
+  } catch {
+    // The browser could not reach the server at all (flotilla was stopped).
+    throw new ApiError(t("common.serverUnreachable"), 0, "Unreachable", null);
+  }
   const type = res.headers.get("Content-Type") || "";
   const data = type.includes("json") ? await res.json().catch(() => null) : await res.text();
   if (!res.ok) {
