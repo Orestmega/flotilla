@@ -57,6 +57,26 @@ func TestRepeatedEventsAreFolded(t *testing.T) {
 	}
 }
 
+// An app that keeps crashing used to fill the list with its starts, because
+// each of them has another process id.
+func TestStartsOfAnInstanceAreFolded(t *testing.T) {
+	r := NewRecorder(10)
+	clock(r)
+	for pid := 1; pid <= 3; pid++ {
+		r.Eventf(api.KindPod, "web-1", api.EventNormal, "Started", "Started process (pid %d)", pid)
+		r.Eventf(api.KindPod, "web-1", api.EventWarning, "BackOff", "Process exited, restarting in %ds", pid)
+	}
+	r.Eventf(api.KindPod, "web-2", api.EventNormal, "Started", "Started process (pid 4)")
+
+	list := r.List("", "")
+	if len(list) != 5 { // the pause gets longer each time, so those are different news
+		t.Fatalf("got %d events, want 5: %+v", len(list), list)
+	}
+	if e := list[2]; e.Reason != "Started" || e.Count != 3 || e.Message != "Started process (pid 3)" {
+		t.Errorf("got %s ×%d %q, want one entry that names the newest process", e.Reason, e.Count, e.Message)
+	}
+}
+
 func TestEventsSurviveARestart(t *testing.T) {
 	dir := t.TempDir()
 	r := Open(dir, 100, quiet)

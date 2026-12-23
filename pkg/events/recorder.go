@@ -15,8 +15,8 @@ import (
 	"github.com/Orestmega/flotilla/pkg/api"
 )
 
-// Recorder stores the most recent events. Repeated identical events are
-// folded into one entry with an increasing count.
+// Recorder stores the most recent events. Repeated events are folded into
+// one entry with an increasing count.
 type Recorder struct {
 	mu       sync.Mutex
 	items    []*api.Event
@@ -82,12 +82,13 @@ func (r *Recorder) Add(ev api.Event) {
 		ev.Type = api.EventNormal
 	}
 
-	// Fold into a recent identical event.
+	// Fold into a recent event that said the same.
 	for i := len(r.items) - 1; i >= 0 && i >= len(r.items)-50; i-- {
 		e := r.items[i]
-		if e.InvolvedObject == ev.InvolvedObject && e.Reason == ev.Reason && e.Message == ev.Message && e.Type == ev.Type {
+		if isRepeat(e, &ev) {
 			e.Count++
 			e.LastTimestamp = now
+			e.Message = ev.Message
 			// move to the end so the list stays ordered by last timestamp
 			r.items = append(append(r.items[:i:i], r.items[i+1:]...), e)
 			fired = *e
@@ -106,6 +107,16 @@ func (r *Recorder) Add(ev api.Event) {
 	r.items = append(r.items, &ev)
 	fired = ev
 	r.trim()
+}
+
+// isRepeat reports whether b is the same news as a.
+func isRepeat(a, b *api.Event) bool {
+	if a.InvolvedObject != b.InvolvedObject || a.Reason != b.Reason || a.Type != b.Type {
+		return false
+	}
+	// Every start of an instance names another process. One entry for each
+	// would let an app that keeps crashing push all other events out.
+	return a.Message == b.Message || a.Reason == "Started"
 }
 
 // trim drops the oldest events beyond the capacity. Must hold r.mu.
