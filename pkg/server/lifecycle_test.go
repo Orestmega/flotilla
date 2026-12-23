@@ -67,6 +67,7 @@ func TestRunEndsWhenTheListenerDies(t *testing.T) {
 // Starting flotilla twice must not replace the certificates (and with them
 // the fingerprint every agent trusts) under the running one.
 func TestSecondInstanceLeavesTheCertificatesAlone(t *testing.T) {
+	t.Parallel() // the second instance waits two seconds for the first one
 	dir := t.TempDir()
 	first, err := store.OpenBolt(filepath.Join(dir, "state.db")) // the first one is just starting
 	if err != nil {

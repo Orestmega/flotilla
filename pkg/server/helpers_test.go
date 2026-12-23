@@ -70,6 +70,7 @@ func newForRun(t *testing.T, change func(*Config)) *ControlPlane {
 	if err != nil {
 		t.Fatal(err)
 	}
+	cp.auth.HashIterations = 1000 // slow hashes took a third of the time of these tests
 	return cp
 }
 

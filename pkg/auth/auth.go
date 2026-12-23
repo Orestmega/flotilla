@@ -18,6 +18,7 @@
 package auth
 
 import (
+	"cmp"
 	"context"
 	"crypto/hmac"
 	"crypto/pbkdf2"
@@ -54,8 +55,8 @@ const (
 	// becomes.
 	LegacyAdmin = "admin"
 
-	pbkdf2Iterations = 210_000
-	sessionLifetime  = 30 * 24 * time.Hour
+	defaultHashIterations = 210_000
+	sessionLifetime       = 30 * 24 * time.Hour
 )
 
 // Errors returned by the store.
@@ -207,6 +208,11 @@ func (r *inviteRecord) info() InviteInfo {
 
 // Store manages accounts, sessions and tokens.
 type Store struct {
+	// HashIterations is the work that one guess of a password costs, 0 = the
+	// safe default. Every hash remembers its own number, so a change locks
+	// nobody out. Only tests set it, because they create so many accounts.
+	HashIterations int
+
 	path     string
 	now      func() time.Time
 	migrated bool
@@ -430,7 +436,7 @@ func (s *Store) Setup(name, password string) (created bool, err error) {
 	if len(password) < MinPasswordLength {
 		return false, ErrPasswordTooShort
 	}
-	hash := hashPassword(password)
+	hash := s.hashPassword(password)
 	err = s.update(func(d *fileData) error {
 		if len(d.Users) == 0 {
 			if !ValidName(name) {
@@ -458,7 +464,7 @@ func (s *Store) Login(name, password string) error {
 	d := s.load()
 	u := d.Users[name]
 	if u == nil || u.PasswordHash == "" {
-		hashPassword(password) // spend the same time as a real check
+		s.hashPassword(password) // spend the same time as a real check
 		return ErrWrongPassword
 	}
 	if !verifyPassword(u.PasswordHash, password) {
@@ -505,7 +511,7 @@ func (s *Store) CreateUser(name, password string) error {
 	if len(password) < MinPasswordLength {
 		return ErrPasswordTooShort
 	}
-	hash := hashPassword(password)
+	hash := s.hashPassword(password)
 	return s.update(func(d *fileData) error {
 		if d.Users[name] != nil {
 			return ErrExists
@@ -530,7 +536,7 @@ func (s *Store) SetPassword(name, password string) error {
 	if len(password) < MinPasswordLength {
 		return ErrPasswordTooShort
 	}
-	hash := hashPassword(password)
+	hash := s.hashPassword(password)
 	return s.update(func(d *fileData) error {
 		u := d.Users[name]
 		if u == nil {
@@ -554,7 +560,7 @@ func (s *Store) ChangePassword(name, current, next string) error {
 	if len(next) < MinPasswordLength {
 		return ErrPasswordTooShort
 	}
-	hash := hashPassword(next)
+	hash := s.hashPassword(next)
 	return s.update(func(d *fileData) error {
 		u := d.Users[name]
 		if u == nil || u.PasswordHash != before {
@@ -831,7 +837,7 @@ func (s *Store) AcceptInvite(tok, name, password string) (InviteInfo, error) {
 	if _, ok := s.LookupInvite(tok); !ok {
 		return InviteInfo{}, ErrInviteInvalid // before the expensive part
 	}
-	hash := hashPassword(password)
+	hash := s.hashPassword(password)
 	var info InviteInfo
 	err := s.update(func(d *fileData) error {
 		r := findInvite(d.Invites, tok, s.now())
@@ -931,14 +937,15 @@ func sign(key, payload, passwordHash string) string {
 
 // hashPassword takes about a tenth of a second on purpose, to slow down
 // guessing. Do not call it while holding Store.mu, which every request needs.
-func hashPassword(password string) string {
+func (s *Store) hashPassword(password string) string {
+	iterations := cmp.Or(s.HashIterations, defaultHashIterations)
 	salt := make([]byte, 16)
 	_, _ = rand.Read(salt)
-	key, err := pbkdf2.Key(sha256.New, password, salt, pbkdf2Iterations, 32)
+	key, err := pbkdf2.Key(sha256.New, password, salt, iterations, 32)
 	if err != nil {
 		panic(err)
 	}
-	return fmt.Sprintf("pbkdf2-sha256$%d$%s$%s", pbkdf2Iterations,
+	return fmt.Sprintf("pbkdf2-sha256$%d$%s$%s", iterations,
 		base64.RawStdEncoding.EncodeToString(salt), base64.RawStdEncoding.EncodeToString(key))
 }
 

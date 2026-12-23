@@ -12,6 +12,10 @@ import (
 	"time"
 )
 
+// testIterations keeps the tests fast. TestPasswordsAreSlowToGuess checks
+// that real accounts get more.
+const testIterations = 1000
+
 func newStore(t *testing.T) (*Store, string) {
 	t.Helper()
 	dir := t.TempDir()
@@ -19,7 +23,35 @@ func newStore(t *testing.T) (*Store, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	s.HashIterations = testIterations
 	return s, dir
+}
+
+func TestPasswordsAreSlowToGuess(t *testing.T) {
+	cheap, dir := newStore(t)
+	if _, err := cheap.Setup("anna", "correct horse"); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CreateUser("bohdan", "password1"); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(filepath.Join(dir, FileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(string(b), "pbkdf2-sha256$210000$"); n != 1 {
+		t.Errorf("%d passwords have the full number of iterations, want the new one:\n%s", n, b)
+	}
+	// Accounts from before a change of the number keep working.
+	for name, password := range map[string]string{"anna": "correct horse", "bohdan": "password1"} {
+		if err := s.Login(name, password); err != nil {
+			t.Errorf("%s cannot sign in: %v", name, err)
+		}
+	}
 }
 
 func TestAccountLifecycle(t *testing.T) {
@@ -130,7 +162,8 @@ func TestUsersAndDisabling(t *testing.T) {
 
 func TestLegacyPasswordBecomesAdmin(t *testing.T) {
 	dir := t.TempDir()
-	old := fileData{PasswordHash: hashPassword("old password"), SessionKey: "k", ClusterToken: "flt_x"}
+	cheap := &Store{HashIterations: testIterations}
+	old := fileData{PasswordHash: cheap.hashPassword("old password"), SessionKey: "k", ClusterToken: "flt_x"}
 	b, _ := json.Marshal(old)
 	if err := os.WriteFile(filepath.Join(dir, FileName), b, 0o600); err != nil {
 		t.Fatal(err)

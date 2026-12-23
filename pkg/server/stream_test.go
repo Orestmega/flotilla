@@ -52,6 +52,7 @@ func bearer(token string) func(*http.Request) {
 // now: an open dashboard gets every change as it happens, and an open log
 // goes on for as long as the app runs.
 func TestStreamsEndWithTheAccess(t *testing.T) {
+	t.Parallel() // open streams look at the rights every two seconds
 	ctx := context.Background()
 	p := newPeople(t)
 	p.add("boss", api.RoleClusterAdmin, "")

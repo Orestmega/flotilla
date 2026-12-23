@@ -21,6 +21,7 @@ func loginBody(name, password string) string {
 // slip through before the first of them has failed.
 func TestParallelGuessesAreLimited(t *testing.T) {
 	s, _ := newStore(t)
+	s.HashIterations = 0 // the time of a real check is what this is about
 	_, _ = s.Setup("boss", "correct horse")
 	x := tester{t, NewHTTP(s, &fakeAccess{}).Handler()}
 	var checked atomic.Int32
