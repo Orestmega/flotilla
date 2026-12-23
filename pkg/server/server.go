@@ -272,7 +272,13 @@ func (cp *ControlPlane) info() map[string]any {
 func (cp *ControlPlane) Run(ctx context.Context) error {
 	defer cp.store.Close()
 	defer cp.audit.Close()
-	httpSrv := &http.Server{Handler: cp.Handler(), ReadHeaderTimeout: 10 * time.Second}
+	httpSrv := &http.Server{
+		Handler:           cp.Handler(),
+		ReadHeaderTimeout: 10 * time.Second,
+		// Only connections without a request in progress are idle, so open
+		// event and log streams are not cut off.
+		IdleTimeout: 2 * time.Minute,
+	}
 
 	var wg sync.WaitGroup
 	start := func(fn func(context.Context)) {

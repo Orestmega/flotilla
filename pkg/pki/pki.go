@@ -57,11 +57,19 @@ func Fingerprint(der []byte) string {
 func (b *Bundle) Fingerprint() string { return Fingerprint(b.CA.Raw) }
 
 // TLSConfig returns a server configuration using the bundle.
-func (b *Bundle) TLSConfig() *tls.Config {
+func (b *Bundle) TLSConfig() *tls.Config { return ServerConfig(b.Server) }
+
+// ServerConfig returns the configuration of an HTTPS server with the given
+// certificate.
+//
+// It offers HTTP/2, which net/http takes care of when a listener hands it a
+// *tls.Conn. Browsers need it: they open at most six HTTP/1.1 connections
+// per server, and every dashboard tab keeps one busy with live updates.
+func ServerConfig(cert tls.Certificate) *tls.Config {
 	return &tls.Config{
-		Certificates: []tls.Certificate{b.Server},
+		Certificates: []tls.Certificate{cert},
 		MinVersion:   tls.VersionTLS12,
-		NextProtos:   []string{"http/1.1"},
+		NextProtos:   []string{"h2", "http/1.1"},
 	}
 }
 

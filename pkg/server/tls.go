@@ -22,7 +22,7 @@ func setupTLS(cfg Config) (*tls.Config, *pki.Bundle, error) {
 		if err != nil {
 			return nil, nil, fmt.Errorf("load --tls-cert/--tls-key: %w", err)
 		}
-		return &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12, NextProtos: []string{"http/1.1"}}, nil, nil
+		return pki.ServerConfig(cert), nil, nil
 	}
 	hosts := pki.Hosts(LANAddresses()...)
 	if h, _, err := net.SplitHostPort(cfg.Listen); err == nil {

@@ -438,7 +438,8 @@ CI runs everything on Linux, macOS and Windows.
   (re-issued when addresses change; the CA stays). One port serves both
   protocols: the first byte of a connection tells a TLS handshake from plain
   HTTP, so `http://127.0.0.1:7070` keeps working on the computer itself while
-  the network must use `https://`. Agents and the CLI pin the CA's
+  the network must use `https://` (with HTTP/2, so any number of dashboard
+  tabs and logs share one connection). Agents and the CLI pin the CA's
   fingerprint (`--ca-hash`; `flotilla login` asks once, like SSH). Agents
   encrypt their own API too, and the control plane pins the certificate each
   agent reports. Bring your own certificate with `--tls-cert`/`--tls-key`.
