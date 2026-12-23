@@ -9,7 +9,7 @@ import { pageHeader, errorBox, tabs, urlTab, field, submitForm, tableSkeleton, a
 
 const VERBS = ["get", "list", "watch", "create", "update", "delete"];
 const roleLabel = (r) => t(`role.${r}`, {}, r);
-const whereLabel = (project) => (project ? t("access.inProject", { project }) : t("access.wholeCluster"));
+const whereLabel = (project) => (project ? t("access.inProject", { project }) : t("access.inCluster"));
 
 // Everything the page shows, loaded together and refreshed after changes.
 const NOTHING = { users: [], serviceaccounts: [], invites: [], roles: [], bindings: [] };
@@ -404,7 +404,7 @@ kind: Role
 metadata:
   name: deployer
 spec:
-  description: Restart and scale apps, nothing else
+  description: ${t("access.sampleDesc")}
   rules:
     - resources: [deployments, pods, pods/log]
       verbs: [get, list, watch, update]
@@ -415,7 +415,7 @@ metadata:
   name: ci-deployer
 spec:
   role: deployer
-  project: shop        # leave out for the whole cluster
+  project: shop        # ${t("access.sampleNote")}
   subjects:
     - kind: ServiceAccount
       name: github-actions`)));

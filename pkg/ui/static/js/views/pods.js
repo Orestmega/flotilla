@@ -5,7 +5,7 @@ import { icon } from "../icons.js";
 import { t } from "../i18n.js";
 import { state, pod, podOwner, podStatus, podProblem, podUsage, projOf, usageOf } from "../state.js";
 import {
-  pageHeader, breadcrumb, podStatusPill, podOwnerLink, eventsTable, logViewer, openLogs, metricsCard, usageText, totals, urlTab, noMatches, moreRows, notThere,
+  pageHeader, breadcrumb, podStatusPill, podOwnerLink, eventsTable, logViewer, openLogs, metricsCard, usageText, totals, urlTab, noMatches, moreRows, notThere, serverText,
 } from "./common.js";
 
 export function renderList(root) {
@@ -85,7 +85,7 @@ export function renderDetail(root, { name }) {
           [t("pods.node"), last.spec.nodeName ? h("a", { href: `#/nodes/${enc(last.spec.nodeName)}` }, last.spec.nodeName) : t("pods.waiting")],
           [t("pods.address"), ports.length ? ports.map(([k, port]) => h("div", { class: "mono" }, `${k}: ${s.hostIP}:${port}`)) : null],
           [t("pods.started"), s.startedAt ? `${dateTime(s.startedAt)} (${age(s.startedAt)})` : null],
-          s.message ? [t("pods.status"), h("span", { class: podProblem(last) ? "bad-text" : "" }, s.message)] : null,
+          s.message ? [t("pods.status"), serverText("span", podProblem(last) ? "bad-text" : "", s.message)] : null,
         ])),
         h("div", { class: "card" }, infoGrid([
           [t("metrics.usage"), p ? [usageText(podUsage(name)), lim ? h("span", { class: "faint small" }, ` · ${t("form.limit")} ${fmtMem(parseMem(lim))}`) : null] : null],

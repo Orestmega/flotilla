@@ -2,7 +2,8 @@
 import { h, mount, pill, age, button, busy, toast, modal, confirmDialog, dateTime, parseCPU, parseMem, fmtCPU, fmtMem, avatar, emptyState } from "../dom.js";
 import { icon, shipLoader } from "../icons.js";
 import { liveChart } from "../charts.js";
-import { t } from "../i18n.js";
+import { t, goDuration } from "../i18n.js";
+import { auditDetail, eventMessage, eventTitle, fold, translateServerText } from "../i18n-events.js";
 import { state, appStatus, dsStatus, podStatus, podOwner, ownerHref, serviceURL } from "../state.js";
 import { get, del, enc } from "../api.js";
 
@@ -56,7 +57,7 @@ export function podStatusPill(p) {
     : ["CrashLoopBackOff", "Failed", "Unschedulable", "StartError"].includes(s) ? "bad"
     : s === "Succeeded" ? "muted" : s === "Preparing" ? "info" : "warn";
   const label = s === "Running" && !p.status.ready ? t("status.pod.Starting") : t("status.pod." + s, {}, s);
-  return pill(label, cls, p.status.message || undefined);
+  return pill(label, cls, translateServerText(p.status.message) || undefined);
 }
 
 export function nodeStatusPill(n) {
@@ -112,25 +113,38 @@ export function tabs(items, active, onSelect) {
     h("div", { class: "tab-body" }, h("div", { class: "page", role: "tabpanel", "data-key": current[0] }, current[2]())));
 }
 
+/**
+ * serverText("td", "message", "Started process (pid 42)") shows a text of the
+ * server in the reader's language. The server's own words, which the CLI
+ * prints too, stay available in the tooltip.
+ */
+export function serverText(tag, cls, raw, shown = translateServerText(raw)) {
+  return h(tag, { class: cls, title: shown === raw ? null : raw }, shown);
+}
+
 export function eventsTable(events, { showObject = true, compact = false, limit = 200 } = {}) {
   if (!events.length) return h("div", { class: "empty small" }, t("events.none"));
   const list = events.slice(-limit).reverse();
-  if (compact) {
-    return h("div", { class: "event-list" }, list.map((e) => h("div", { class: `event-item ${e.type === "Warning" ? "warn" : ""}` },
-      icon(e.type === "Warning" ? "alert" : "dot", 14),
-      h("div", { class: "row" }, h("b", null, e.reason), e.count > 1 ? h("span", { class: "faint small" }, `×${e.count}`) : null, showObject ? h("span", { class: "small" }, objectLink(e.involvedObject.kind, e.involvedObject.name)) : null),
-      h("span", { class: "faint small nowrap", title: dateTime(e.lastTimestamp) }, age(e.lastTimestamp)),
-      h("div", { class: "ev-msg wrap" }, e.message))));
-  }
+  if (compact) return h("div", { class: "event-list" }, list.map((e) => eventItem(e, showObject)));
   return h("div", { class: "table-wrap" }, h("table", null,
     h("thead", null, h("tr", null, h("th", null, t("events.when")), h("th", null, t("events.type")), h("th", null, t("events.reason")),
       showObject ? h("th", null, t("events.object")) : null, h("th", null, t("events.message")))),
-    h("tbody", null, list.map((e) => h("tr", null,
+    h("tbody", null, list.map((e) => h("tr", { "data-key": e.metadata?.name },
       h("td", { class: "nowrap muted", title: dateTime(e.lastTimestamp) }, age(e.lastTimestamp)),
       h("td", null, e.type === "Warning" ? pill(t("events.warning"), "warn") : pill(t("events.normal"), "muted")),
-      h("td", { class: "nowrap" }, h("b", null, e.reason), e.count > 1 ? h("span", { class: "faint" }, ` ×${e.count}`) : null),
+      h("td", { class: "nowrap" }, serverText("b", null, e.reason, eventTitle(e)), e.count > 1 ? h("span", { class: "faint" }, ` ×${e.count}`) : null),
       showObject ? h("td", { class: "nowrap" }, objectLink(e.involvedObject.kind, e.involvedObject.name)) : null,
-      h("td", { class: "wrap message" }, e.message))))));
+      serverText("td", "wrap message", e.message, eventMessage(e)))))));
+}
+
+// One event of a compact list.
+function eventItem(e, showObject = true) {
+  const warning = e.type === "Warning";
+  return h("div", { class: `event-item ${warning ? "warn" : ""}`, "data-key": e.metadata?.name },
+    icon(warning ? "alert" : "dot", 14),
+    h("div", { class: "row" }, serverText("b", null, e.reason, eventTitle(e)), e.count > 1 ? h("span", { class: "faint small" }, `×${e.count}`) : null, showObject ? h("span", { class: "small" }, objectLink(e.involvedObject.kind, e.involvedObject.name)) : null),
+    h("span", { class: "faint small nowrap", title: dateTime(e.lastTimestamp) }, age(e.lastTimestamp)),
+    serverText("div", "ev-msg wrap", e.message, eventMessage(e)));
 }
 
 export function objectLink(kind, name) {
@@ -224,7 +238,8 @@ export function logViewer(podName) {
       if (!res.ok) {
         const body = await res.json().catch(() => ({}));
         status.textContent = "";
-        buffer = body.message || res.statusText;
+        // 404: the program has not started yet, so there is nothing to show
+        buffer = body.message ? translateServerText(body.message) : res.status === 404 ? "" : t("common.serverError", { code: res.status });
         render();
         return;
       }
@@ -240,7 +255,7 @@ export function logViewer(podName) {
       }
       status.textContent = t("logs.ended");
     } catch (e) {
-      if (e.name !== "AbortError") status.textContent = e.message;
+      if (e.name !== "AbortError") status.textContent = t("logs.lost");
     }
   }
   const followBox = h("label", { class: "check small" }, h("input", { type: "checkbox", checked: true, onchange: (e) => { follow = e.target.checked; } }), t("logs.follow"));
@@ -334,28 +349,36 @@ export async function askAndDelete({ title, message, path, said, to }) {
 /** Where a service can be opened, as a link in a new tab. */
 export const addressLink = (port) => h("a", { href: serviceURL(port), target: "_blank", rel: "noopener", class: "ext" }, `${location.hostname}:${port}`, icon("external", 12));
 
-/** Human description of common cron schedules. */
+/** Human description of common cron schedules; any other one is shown as it is. */
 export function describeSchedule(s) {
   s = (s || "").trim();
-  const shortcuts = { "@hourly": "cron.hourly", "@daily": "cron.daily", "@midnight": "cron.daily", "@weekly": "cron.weekly", "@monthly": "cron.monthly", "@yearly": "cron.yearly", "@annually": "cron.yearly" };
-  if (shortcuts[s]) return t(shortcuts[s]);
-  let m = s.match(/^@every\s+(\S+)$/);
-  if (m) return t("cron.every", { d: m[1] });
-  const f = s.split(/\s+/);
-  if (f.length !== 5) return s;
-  const [min, hour, dom, mon, dow] = f;
-  const pad = (n) => String(n).padStart(2, "0");
-  if (min === "*" && hour === "*" && dom === "*" && mon === "*" && dow === "*") return t("cron.everyMinute");
-  if ((m = min.match(/^\*\/(\d+)$/)) && hour === "*" && dom === "*" && mon === "*" && dow === "*") return t("cron.everyNMinutes", { n: m[1] });
-  if (/^\d+$/.test(min) && hour === "*" && dom === "*" && mon === "*" && dow === "*") return t("cron.hourlyAt", { m: pad(min) });
-  if ((m = hour.match(/^\*\/(\d+)$/)) && /^\d+$/.test(min) && dom === "*" && mon === "*" && dow === "*") return t("cron.everyNHours", { n: m[1] });
-  if (/^\d+$/.test(min) && /^\d+$/.test(hour) && dom === "*" && mon === "*") {
-    const time = `${pad(hour)}:${pad(min)}`;
-    if (dow === "*") return t("cron.dailyAt", { time });
-    if (dow === "1-5") return t("cron.weekdaysAt", { time });
-    if (/^\d$/.test(dow)) return t("cron.weeklyAt", { day: t("cron.day" + dow), time });
+  const shortcuts = {
+    "@hourly": "cron.hourly", "@daily": "cron.daily", "@midnight": "cron.daily", "@weekly": "cron.weekly", "@monthly": "cron.monthly",
+    "@yearly": "cron.yearly", "@annually": "cron.yearly", "@every 1m": "cron.everyMinute", "@every 1h": "cron.hourly",
+  };
+  if (Object.hasOwn(shortcuts, s)) return t(shortcuts[s]);
+  const every = s.match(/^@every\s+(\S+)$/);
+  if (every) return t("cron.every", { d: goDuration(every[1]) });
+
+  const fields = s.split(/\s+/);
+  if (fields.length !== 5) return s;
+  const [min, hour, dom, mon, dow] = fields;
+  const step = (v) => Number(/^\*\/(\d+)$/.exec(v)?.[1] || 0); // "*/5" → 5
+  const number = (v, from, to) => /^\d+$/.test(v) && Number(v) >= from && Number(v) <= to;
+  const anyDay = dom === "*" && mon === "*" && dow === "*";
+  if (anyDay && hour === "*") {
+    if (min === "*" || step(min) === 1) return t("cron.everyMinute");
+    if (step(min)) return t("cron.everyNMinutes", { n: step(min) });
+    if (number(min, 0, 59)) return Number(min) ? t("cron.hourlyAt", { n: Number(min) }) : t("cron.hourly");
   }
-  if (/^\d+$/.test(min) && /^\d+$/.test(hour) && /^\d+$/.test(dom) && mon === "*" && dow === "*") return t("cron.monthlyAt", { day: dom, time: `${pad(hour)}:${pad(min)}` });
+  if (!number(min, 0, 59) || mon !== "*") return s;
+  if (anyDay && step(hour)) return step(hour) === 1 ? t("cron.hourly") : t("cron.everyNHours", { n: step(hour) });
+  if (!number(hour, 0, 23)) return s;
+  const time = `${hour.padStart(2, "0")}:${min.padStart(2, "0")}`;
+  if (anyDay) return t("cron.dailyAt", { time });
+  if (dom === "*" && dow === "1-5") return t("cron.weekdaysAt", { time });
+  if (dom === "*" && number(dow, 0, 6)) return t("cron.weeklyAt", { day: t("cron.day" + Number(dow)), time });
+  if (dow === "*" && number(dom, 1, 31)) return t("cron.monthlyAt", { day: Number(dom), time });
   return s;
 }
 
@@ -371,6 +394,18 @@ export function auditAction(e) {
   if (e.action === "login" && e.code >= 400) return t("audit.action.loginFailed");
   return t(`audit.action.${e.action}`, {}, e.action);
 }
+
+/** Everything about an audit entry a person may search for: what is shown and what the server wrote. */
+export function auditSearchText(e) {
+  const result = !e.allowed ? t("audit.forbidden") : e.code >= 400 ? t("audit.failed") : "";
+  return fold([
+    e.userKind === "System" ? t("audit.system") : e.user, auditAction(e), t(`audit.res.${e.resource}`, {}, ""), e.name, e.project, auditDetail(e.detail), result,
+    e.action, e.resource, e.detail,
+  ].join(" "));
+}
+
+// One manifest can change several objects in the same moment.
+const auditKey = (e) => [e.time, e.user, e.action, e.resource, e.name].join(" ");
 
 /** The object of an audit entry, linked when it has a page. */
 export function auditObject(e) {
@@ -394,12 +429,12 @@ export function auditTable(entries) {
   if (!entries.length) return h("div", { class: "empty small" }, t("audit.none"));
   return h("div", { class: "table-wrap" }, h("table", null,
     h("thead", null, h("tr", null, ["events.when", "audit.who", "audit.what", "events.object", "audit.detail", ""].map((k) => h("th", null, k ? t(k) : "")))),
-    h("tbody", null, entries.map((e) => h("tr", { "data-key": e.time + e.user + e.action },
+    h("tbody", null, entries.map((e) => h("tr", { "data-key": auditKey(e) },
       h("td", { class: "nowrap muted", title: dateTime(e.time) }, age(e.time)),
       h("td", { class: "nowrap" }, auditWho(e)),
       h("td", { class: "nowrap" }, auditAction(e)),
       h("td", { class: "nowrap" }, auditObject(e), e.project ? h("span", { class: "tag", style: { marginLeft: "6px" } }, e.project) : null),
-      h("td", { class: "wrap message mono small" }, e.detail || ""),
+      serverText("td", "wrap message mono small", e.detail || "", auditDetail(e.detail)),
       h("td", { class: "right" }, !e.allowed ? pill(t("audit.forbidden"), "bad") : e.code >= 400 ? pill(t("audit.failed"), "warn") : null))))));
 }
 
@@ -414,17 +449,13 @@ export function activityList(events, entries, limit = 150) {
   ].sort((a, b) => new Date(b.at) - new Date(a.at)).slice(0, limit);
   if (!items.length) return h("div", { class: "empty small" }, t("events.none"));
   return h("div", { class: "event-list" }, items.map(({ event: e, audit: a }) => a
-    ? h("div", { class: `event-item person ${a.allowed ? "" : "warn"}` },
+    ? h("div", { class: `event-item person ${a.allowed ? "" : "warn"}`, "data-key": auditKey(a) },
       icon("user", 14),
-      h("div", { class: "row" }, h("b", null, a.userKind === "System" ? t("audit.system") : a.user), h("span", null, auditAction(a).toLowerCase()),
+      h("div", { class: "row" }, h("b", null, t("audit.by", { who: a.userKind === "System" ? t("audit.system") : a.user })), h("span", null, auditAction(a).toLowerCase()),
         !a.allowed ? pill(t("audit.forbidden"), "bad") : null),
       h("span", { class: "faint small nowrap", title: dateTime(a.time) }, age(a.time)),
-      a.detail ? h("div", { class: "ev-msg wrap mono" }, a.detail) : null)
-    : h("div", { class: `event-item ${e.type === "Warning" ? "warn" : ""}` },
-      icon(e.type === "Warning" ? "alert" : "dot", 14),
-      h("div", { class: "row" }, h("b", null, e.reason), e.count > 1 ? h("span", { class: "faint small" }, `×${e.count}`) : null, h("span", { class: "small" }, objectLink(e.involvedObject.kind, e.involvedObject.name))),
-      h("span", { class: "faint small nowrap", title: dateTime(e.lastTimestamp) }, age(e.lastTimestamp)),
-      h("div", { class: "ev-msg wrap" }, e.message))));
+      a.detail ? serverText("div", "ev-msg wrap mono", a.detail, auditDetail(a.detail)) : null)
+    : eventItem(e)));
 }
 
 /** totals("21 instances", usage): what a list adds up to, for the end of its toolbar. */

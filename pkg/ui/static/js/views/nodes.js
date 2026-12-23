@@ -4,7 +4,7 @@ import { h, patch, age, dateTime, meter, parseCPU, parseMem, fmtCPU, fmtMem, inf
 import { icon } from "../icons.js";
 import { t } from "../i18n.js";
 import { state, node, podUsage, machine } from "../state.js";
-import { pageHeader, breadcrumb, nodeStatusPill, podStatusPill, podOwnerLink, eventsTable, metricsCard, usageText, notThere } from "./common.js";
+import { pageHeader, breadcrumb, nodeStatusPill, podStatusPill, podOwnerLink, eventsTable, metricsCard, usageText, notThere, serverText } from "./common.js";
 
 function usage(n) {
   const pods = state.all.pods.filter((p) => p.spec.nodeName === n.metadata.name && !["Succeeded", "Failed"].includes(p.status.phase));
@@ -64,7 +64,7 @@ export function renderDetail(root, { name }) {
           meter(t("nodes.memReserved"), u.mem, capMem, fmtMem, "mem"),
           h("p", { class: "hint" }, t("nodes.reservedHint"))),
         h("div", { class: "card" }, infoGrid([
-          [t("nodes.state"), [nodeStatusPill(n), n.status.message ? h("div", { class: "faint small" }, n.status.message) : null]],
+          [t("nodes.state"), [nodeStatusPill(n), n.status.message ? serverText("div", "faint small", n.status.message) : null]],
           [t("nodes.lastHeartbeat"), `${age(n.status.lastHeartbeat)} (${dateTime(n.status.lastHeartbeat)})`],
           [t("nodes.ip"), n.status.hostIP],
           [t("nodes.system"), `${n.status.os}/${n.status.arch}`],

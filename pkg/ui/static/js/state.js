@@ -3,6 +3,7 @@
 // open dashboard costs next to nothing. Usage and events are not part of the
 // stream and are read every few seconds.
 import { get } from "./api.js";
+import { t } from "./i18n.js";
 import { LISTS, SEALED, applyEvent, isHeartbeat, backoff } from "./live.js";
 
 const RESOURCES = ["nodes", "pods", "deployments", "daemonsets", "replicasets", "services", "jobs", "cronjobs",
@@ -116,9 +117,9 @@ export function canSomewhere(verb, resource) {
 export function roleSummary() {
   const me = state.me;
   if (!me) return "";
-  if (me.superuser) return me.insecure ? "no login" : "system";
+  if (me.superuser) return me.insecure ? t("access.noLogin") : t("access.kind.System");
   if (!me.grants.length) return "—";
-  return me.grants.map((g) => (g.project ? `${g.role} · ${g.project}` : g.role)).join(", ");
+  return me.grants.map((g) => t("role." + g.role, {}, g.role) + (g.project ? ` · ${g.project}` : "")).join(", ");
 }
 
 // ------------------------------------------------------------ reading lists

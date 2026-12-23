@@ -20,7 +20,7 @@ export function renderList(root) {
   function draw() {
     if (!state.services.length) return patch(body, emptyState("globe", t("services.empty"), t("services.emptyHint"), h("a", { class: "btn primary", href: "#/services/new", can: ["create", "services"] }, icon("plus", 15), t("services.new"))));
     patch(body, h("div", { class: "table-wrap" }, h("table", null,
-      h("thead", null, h("tr", null, ["services.name", "services.address", "services.target", "services.backends", "ui.created"].map((k) => h("th", null, t(k))))),
+      h("thead", null, h("tr", null, ["services.name", "services.address", "services.target", "services.backends", "apps.created"].map((k) => h("th", null, t(k))))),
       h("tbody", null, state.services.map((s) => {
         const n = (s.status.endpoints || []).length;
         const href = `#/services/${enc(s.metadata.name)}`;
@@ -134,7 +134,7 @@ export function renderForm(root, { name }) {
         field(t("services.port"), portInput, t("services.portHint")),
         field(t("services.target"), appSelect),
         selectorField,
-        field(t("ui.instancePortLabel"), targetInput, t("services.instancePortHint"))),
+        field(t("services.instancePortField"), targetInput, t("services.instancePortHint"))),
       errors,
       h("div", { class: "form-actions" }, submit, h("a", { class: "btn", href: existing ? `#/services/${enc(name)}` : "#/services" }, t("common.cancel")))));
   syncSelector();

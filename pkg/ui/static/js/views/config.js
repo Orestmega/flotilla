@@ -30,7 +30,7 @@ export function renderList(root) {
     }
     if (!items.length) return patch(body, noMatches(() => { search.value = query = ""; draw(); }));
     return patch(body, h("div", { class: "table-wrap" }, h("table", null,
-      h("thead", null, h("tr", null, ["config.name", "config.type", "config.keys", "config.usedBy", "ui.created"].map((k) => h("th", null, t(k))))),
+      h("thead", null, h("tr", null, ["config.name", "config.type", "config.keys", "config.usedBy", "apps.created"].map((k) => h("th", null, t(k))))),
       h("tbody", null, items.map(({ o, kind }) => {
         const keys = Object.keys(o.data || {});
         const users = usedBy(kindOf(kind), o.metadata.name);

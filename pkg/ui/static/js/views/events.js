@@ -1,8 +1,9 @@
 // Event log: what happened in the cluster, and who changed what.
 import { h, mount, patch, allow, emptyState } from "../dom.js";
 import { t } from "../i18n.js";
+import { eventSearchText, fold } from "../i18n-events.js";
 import { state, watchAudit } from "../state.js";
-import { pageHeader, eventsTable, auditTable, tabs, urlTab, noMatches, tableSkeleton } from "./common.js";
+import { pageHeader, eventsTable, auditTable, auditSearchText, tabs, urlTab, noMatches, tableSkeleton } from "./common.js";
 
 const KINDS = ["Deployment", "DaemonSet", "Pod", "Job", "CronJob", "Service", "Node", "ReplicaSet"];
 
@@ -20,20 +21,23 @@ export function render(root) {
     el._keep = true;
     return { el, clear: () => { for (const c of controls) c.value = ""; draw(); } };
   };
-  const matches = (input, words) => words.toLowerCase().includes(input.value.trim().toLowerCase());
+  const found = (input, list, text) => {
+    const query = fold(input.value.trim());
+    return query ? list.filter((e) => text(e).includes(query)) : list;
+  };
   const eventSearch = search(), auditSearch = search();
   const type = choice(t("events.type"), t("events.allTypes"), [["Warning", t("events.onlyWarnings")]]);
   const kind = choice(t("events.object"), t("events.allObjects"), KINDS.map((k) => [k, t("kind." + k, {}, k)]));
   const eventTools = tools(eventSearch, type, kind), auditTools = tools(auditSearch);
 
   function systemTab() {
-    const list = state.events.filter((e) => (!type.value || e.type === type.value) && (!kind.value || e.involvedObject.kind === kind.value)
-      && matches(eventSearch, `${e.reason} ${e.message} ${e.involvedObject.name}`));
+    const list = found(eventSearch, state.events, eventSearchText)
+      .filter((e) => (!type.value || e.type === type.value) && (!kind.value || e.involvedObject.kind === kind.value));
     if (!state.events.length) return emptyState("activity", t("ui.noEvents"), t("ui.noEventsHint"));
     return [eventTools.el, list.length ? eventsTable(list) : noMatches(eventTools.clear)];
   }
   function auditTab() {
-    const list = state.audit.filter((e) => matches(auditSearch, `${e.user} ${e.action} ${e.resource} ${e.name} ${e.project} ${e.detail}`));
+    const list = found(auditSearch, state.audit, auditSearchText);
     const hint = h("p", { class: "hint", style: { margin: "0 0 12px" } }, t("audit.hint"));
     if (!state.auditLoaded) return [hint, auditTools.el, tableSkeleton(6)];
     if (!state.audit.length) return emptyState("users", t("ui.noActions"), t("audit.hint"));

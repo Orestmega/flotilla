@@ -382,7 +382,7 @@ async function boot() {
     status = await get("/api/auth/status");
   } catch (e) {
     hideBoot();
-    mount(root, h("div", { class: "auth" }, h("div", { class: "auth-card" }, shipLoader(t("common.serverUnreachable")), h("p", { class: "muted" }, e.message))));
+    mount(root, h("div", { class: "auth" }, h("div", { class: "auth-card" }, shipLoader(t("common.serverUnreachable")), h("p", { class: "muted" }, e.status ? e.message : t("common.retryHint")))));
     setTimeout(boot, 3000);
     return;
   }

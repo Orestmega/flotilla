@@ -4,7 +4,7 @@ import { h, mount, patch, busy, toast, confirmDialog, copyBox, infoGrid, iconBut
 import { icon } from "../icons.js";
 import { t, lang, languages } from "../i18n.js";
 import { state } from "../state.js";
-import { pageHeader, tabs, urlTab, askAndDelete, field, fieldGroup, segmented, submitForm } from "./common.js";
+import { pageHeader, tabs, urlTab, askAndDelete, field, fieldGroup, segmented, submitForm, serverText } from "./common.js";
 
 const EVENTS = ["crash", "nodeDown", "deploy", "job", "scale"];
 const CHANNEL_ICONS = { telegram: "send", discord: "bell", slack: "bell", webhook: "globe" };
@@ -83,7 +83,7 @@ function channelCard(c) {
       h("h3", null, icon(CHANNEL_ICONS[c.spec.type] || "bell", 15), name, h("span", { class: "tag" }, t(`notify.type.${c.spec.type}`, {}, c.spec.type))),
       c.spec.disabled ? pill(t("notify.off"), "muted") : c.status.lastError ? pill(t("notify.error"), "bad") : pill(t("notify.on"), "ok")),
     h("div", { class: "chips" }, (c.spec.events || []).map((e) => h("span", { class: "tag" }, t("notify.ev." + e)))),
-    c.status.lastError ? h("div", { class: "alert bad small" }, c.status.lastError) : null,
+    c.status.lastError ? serverText("div", "alert bad small", c.status.lastError) : null,
     h("div", { class: "faint small", style: { marginTop: "10px" } }, c.status.lastSent ? t("notify.lastSent", { age: age(c.status.lastSent) }) : t("notify.neverSent")),
     !allow("update", "notificationchannels", "") ? null : h("div", { class: "row", style: { marginTop: "12px" } },
       iconButton("send", t("notify.test"), (e) => busy(e.currentTarget, async () => {

@@ -47,7 +47,7 @@ export function renderList(root) {
           n < 0 ? h("span", { class: "pill bad" }, t("routes.noService")) : h("span", { class: `pill ${n ? "ok" : "warn"}`, title: t("ui.readyInstances", { n }) }, String(n)),
           p.stripPrefix ? h("span", { class: "tag" }, t("routes.strip")) : null);
       })),
-      h("div", { class: "faint small", style: { marginTop: "8px" } }, t("ui.created"), " ", age(ing.metadata.creationTimestamp))))));
+      h("div", { class: "faint small", style: { marginTop: "8px" } }, t("apps.created"), " ", age(ing.metadata.creationTimestamp))))));
   }
   draw();
   return { update: draw };

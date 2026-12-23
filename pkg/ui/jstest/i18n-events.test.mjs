@@ -165,6 +165,7 @@ test("the search finds an event by what is shown and by what the server wrote", 
 const texts = [
   // [what the server says, Ukrainian, English]
   // instances
+  ["process exited with code 0", "Процес успішно завершився", "The process finished successfully"],
   ["process exited with code 3", "Процес завершився з кодом 3", "The process exited with code 3"],
   ["back-off 40s restarting process (Exited, exit code 1)", "Процес завершився з кодом 1, пауза перед перезапуском — 40 с", "The process exited with code 1, waiting 40 s before the restart"],
   ["fetching source code from Git", "Завантаження коду з Git", "Downloading the code from Git"],

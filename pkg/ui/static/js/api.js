@@ -1,5 +1,6 @@
 // HTTP helpers for the flotilla API.
 import { t } from "./i18n.js";
+import { translateServerText } from "./i18n-events.js";
 
 export class ApiError extends Error {
   constructor(message, status, reason, body) {
@@ -39,8 +40,9 @@ export async function api(method, path, body, opts = {}) {
     if (res.status === 401 && !path.startsWith("/api/auth/")) {
       window.dispatchEvent(new CustomEvent("flotilla:unauthorized"));
     }
-    let msg = (data && data.message) || (typeof data === "string" && data) || res.statusText;
-    if (res.status === 403 && data?.reason === "Forbidden" && !msg.includes("X-Flotilla")) msg = t("access.forbidden");
+    // The message is shown to people; the server's own words stay in body.message.
+    const raw = data?.message || (typeof data === "string" && data.trim());
+    const msg = raw ? translateServerText(raw) : t("common.serverError", { code: res.status });
     throw new ApiError(msg, res.status, data && data.reason, data);
   }
   return data;

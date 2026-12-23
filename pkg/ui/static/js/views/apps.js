@@ -3,12 +3,13 @@ import { post, del, get, put, enc } from "../api.js";
 import { h, mount, patch, age, dateTime, busy, toast, confirmDialog, infoGrid, joinCommand, fmtKV, fmtCPU, fmtMem, pill, emptyState, avatar, iconButton, parseCPU, parseMem, allow } from "../dom.js";
 import { icon } from "../icons.js";
 import { t, fmtDuration } from "../i18n.js";
+import { changeNote } from "../i18n-events.js";
 import {
   state, deployment, daemonset, appPods, appReplicaSets, appServices, appStatus, revision, serviceURL, usageOf, autoscaler, podUsage, podStatus, projOf, watchAudit,
 } from "../state.js";
 import {
   pageHeader, breadcrumb, appStatusPill, podStatusPill, readyDots, tabs, urlTab, eventsTable, activityList, openLogs, metricsCard, usageText, totals, noMatches, notThere,
-  addressLink, askAndDelete,
+  addressLink, askAndDelete, serverText,
 } from "./common.js";
 
 // ------------------------------------------------------------ list
@@ -103,9 +104,9 @@ function resourcesText(r) {
 function settingsCard(spec, extra = []) {
   const probe = spec.readinessProbe || spec.livenessProbe;
   const health = !probe ? t("form.healthNone")
-    : probe.httpGet ? `HTTP GET ${probe.httpGet.path || "/"}` : probe.tcpSocket ? t("form.healthTcp") : `exec ${joinCommand(probe.exec.command)}`;
+    : probe.httpGet ? `HTTP GET ${probe.httpGet.path || "/"}` : probe.tcpSocket ? t("form.healthTcp") : t("form.healthExec", { cmd: joinCommand(probe.exec.command) });
   const g = spec.source?.git;
-  const vols = (spec.volumes || []).map((v) => `${v.name} (${v.persistent ? t("form.vol.persistent") : v.emptyDir ? t("form.vol.temp") : v.hostPath ? v.hostPath : v.configMap ? `config ${v.configMap}` : `secret ${v.secret}`})`);
+  const vols = (spec.volumes || []).map((v) => `${v.name} (${v.persistent ? t("form.vol.persistent") : v.emptyDir ? t("form.vol.temp") : v.hostPath ? v.hostPath : v.configMap ? t("form.volConfig", { name: v.configMap }) : t("form.volSecret", { name: v.secret })})`);
   const from = (spec.envFrom || []).map((e) => (e.configMapRef
     ? h("a", { class: "tag", href: `#/config/configmap/${enc(e.configMapRef.name)}` }, icon("file", 11), e.configMapRef.name)
     : h("a", { class: "tag", href: `#/config/secret/${enc(e.secretRef.name)}` }, icon("key", 11), e.secretRef.name)));
@@ -208,7 +209,7 @@ export function renderDetail(root, { name }) {
           return h("tr", null,
             h("td", { class: "nowrap" }, h("b", { class: "mono" }, `v${rev}`), rev === current ? [" ", pill(t("apps.current"), "ok")] : null),
             h("td", { class: "faint nowrap", title: dateTime(rs.metadata.creationTimestamp) }, age(rs.metadata.creationTimestamp)),
-            h("td", null, rs.metadata.annotations?.["flotilla.io/change-cause"] || h("span", { class: "faint" }, "—")),
+            h("td", null, changeNote(rs.metadata.annotations?.["flotilla.io/change-cause"]) || h("span", { class: "faint" }, "—")),
             h("td", { class: "mono small wrap" }, joinCommand([...(spec.command || []), ...(spec.args || [])]), spec.source?.git?.commit ? h("div", { class: "faint" }, icon("git", 11), " ", spec.source.git.commit.slice(0, 7)) : null),
             h("td", { class: "mono small wrap" }, (spec.env || []).filter((e) => !e.valueFrom).map((e) => `${e.name}=${e.value}`).join(" ")),
             h("td", { class: "right" }, rev === current ? null : iconButton("undo", t("apps.rollback"), (e) => rollback(e.currentTarget, d.metadata.name, rev), "small")));
@@ -258,7 +259,7 @@ function autoscalerCard(a) {
       [t("hpa.target"), target],
       [t("hpa.current"), h("b", null, current)],
       [t("hpa.lastScale"), s.lastScaleTime ? age(s.lastScaleTime) : "—"],
-      s.message ? [t("hpa.note"), h("span", { class: "warn-text" }, s.message)] : null,
+      s.message ? [t("hpa.note"), serverText("span", "warn-text", s.message)] : null,
     ]),
     h("p", { class: "hint", style: { marginTop: "12px" } }, t("hpa.hint")));
 }

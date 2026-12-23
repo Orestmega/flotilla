@@ -3,6 +3,7 @@ import { post, put, del, get, enc } from "../api.js";
 import { h, mount, iconButton, splitCommand, joinCommand, parseKV, fmtKV, toast } from "../dom.js";
 import { icon } from "../icons.js";
 import { t } from "../i18n.js";
+import { translateServerText } from "../i18n-events.js";
 import { deployment, daemonset, service, state, autoscaler, PROJECT_LABEL } from "../state.js";
 import { pageHeader, breadcrumb, errorBox, gone, field, fieldGroup, segmented, submitForm } from "./common.js";
 import { added } from "./config.js";
@@ -392,8 +393,7 @@ async function save(m, existing, svc, hpa) {
 
 // ------------------------------------------------------------ YAML mode
 
-const TEMPLATE = `# Describe your app here. Lines starting with # are comments.
-apiVersion: flotilla/v1
+const TEMPLATE = `apiVersion: flotilla/v1
 kind: Deployment
 metadata:
   name: my-app
@@ -431,7 +431,7 @@ function buildYaml(pane, existing, kind, svc, hpa) {
       }
     },
   });
-  area.value = existing ? t("common.loading") : TEMPLATE;
+  area.value = existing ? t("common.loading") : `${t("form.yamlComment")}\n${TEMPLATE}`;
   if (existing) {
     const resource = kind === "DaemonSet" ? "daemonsets" : "deployments";
     Promise.all([
@@ -455,7 +455,7 @@ function buildYaml(pane, existing, kind, svc, hpa) {
       } catch (err) {
         const results = err.body?.results;
         mount(result, results ? h("div", { class: "alert bad" }, h("ul", null, results.map((r) =>
-          h("li", null, `${r.kind} ${r.name}: `, r.error ? r.error : t("form.result." + r.action))))) : errorBox(err));
+          h("li", null, `${t("kind." + r.kind, {}, r.kind)} ${r.name}: `, r.error ? translateServerText(r.error) : t("form.result." + r.action))))) : errorBox(err));
       } finally {
         apply.disabled = false;
       }

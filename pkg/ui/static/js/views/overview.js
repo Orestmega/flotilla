@@ -4,7 +4,7 @@ import { h, patch, link, busy, meter, level, parseCPU, parseMem, fmtCPU, fmtMem,
 import { icon, shipLoader } from "../icons.js";
 import { t } from "../i18n.js";
 import { state, appStatus, dsStatus, appPods, appServices, serviceURL, usageOf, problems, machine, ownerHref } from "../state.js";
-import { pageHeader, appStatusPill, readyDots, eventsTable, nodeStatusPill, usageText, cpuChart, memChart, metricsNow } from "./common.js";
+import { pageHeader, appStatusPill, readyDots, eventsTable, nodeStatusPill, usageText, cpuChart, memChart, metricsNow, serverText } from "./common.js";
 
 const MOST_APPS = 8;
 const MOST_PROBLEMS = 6;
@@ -120,7 +120,7 @@ function attention() {
     return h("a", { class: "attention-row", "data-key": key, href }, icon(PROBLEM_ICONS[p.kind], 15),
       h("b", { class: "clip" }, p.app?.name || p.name, list.length > 1 ? h("span", { class: "faint" }, ` ×${list.length}`) : null),
       pill(label, p.kind === "Pod" && p.reason === "Unschedulable" ? "warn" : "bad"),
-      h("span", { class: "clip" }, p.detail || ""), icon("chevronRight", 14));
+      serverText("span", "clip", p.detail || ""), icon("chevronRight", 14));
   });
   return h("div", { class: "card attention" },
     h("div", { class: "attention-head" }, icon("alert", 15), t("overview.attention"), h("span", { class: "badge" }, groups.size)),

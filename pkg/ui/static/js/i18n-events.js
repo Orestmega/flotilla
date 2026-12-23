@@ -226,6 +226,7 @@ const reasons = [
 // Statuses are short and have no full stop; errors are sentences.
 const messages = [
   // instances
+  [/^process exited with code 0$/, "The process finished successfully", "Процес успішно завершився"],
   [/^process exited with code (?<code>-?\d+)$/, "The process exited with code {code}", "Процес завершився з кодом {code}"],
   [/^back-off (?<d>\S+) restarting process \((?<end>\w+), exit code (?<code>-?\d+)\)$/, "{end}, waiting {d} before the restart", "{end}, пауза перед перезапуском — {d}"],
   [/^fetching source code from Git$/, "Downloading the code from Git", "Завантаження коду з Git"],

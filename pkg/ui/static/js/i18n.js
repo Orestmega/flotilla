@@ -18,6 +18,8 @@ export const dict = {
     "common.reconnecting": "reconnecting…",
     "common.notFound": "Page not found",
     "common.serverUnreachable": "Cannot reach flotilla. Is it still running?",
+    "common.serverError": "The server answered with an error (code {code}).",
+    "common.retryHint": "Start flotilla and this page opens by itself.",
     "common.loading": "Loading…",
     "common.search": "Search…",
     "common.all": "All",
@@ -61,7 +63,7 @@ export const dict = {
 
     "kind.Deployment": "App", "kind.Pod": "Instance", "kind.Service": "Service", "kind.Node": "Computer", "kind.ReplicaSet": "Version",
 
-    "logs.connecting": "connecting…", "logs.streaming": "live", "logs.ended": "stream ended",
+    "logs.connecting": "connecting…", "logs.streaming": "live", "logs.ended": "stream ended", "logs.lost": "connection lost",
     "logs.follow": "Follow", "logs.wrap": "Wrap lines", "logs.download": "Download", "logs.reload": "Reload", "logs.title": "Logs: {name}",
 
     "overview.title": "Overview",
@@ -120,7 +122,7 @@ export const dict = {
     "pods.restarting": "Restarting instance…",
 
     "form.healthNone": "No health check", "form.healthTcp": "Port accepts connections", "form.healthHttp": "Web page answers (HTTP)",
-    "form.healthKeep": "Custom (keep current)",
+    "form.healthKeep": "Custom (keep current)", "form.healthExec": "command {cmd}",
     "form.command": "Command", "form.workingDir": "Working folder", "form.ports": "Ports", "form.health": "Health check",
     "form.restartPolicy": "When the program stops",
     "form.restart.Always": "Always start it again", "form.restart.OnFailure": "Start again only if it failed", "form.restart.Never": "Do not start it again",
@@ -166,6 +168,7 @@ export const dict = {
     "form.applied": "Applied",
     "form.result.created": "created", "form.result.configured": "updated", "form.result.unchanged": "unchanged", "form.result.failed": "failed",
     "form.apply": "Apply",
+    "form.yamlComment": "# Describe your app here. Lines starting with # are comments.",
     "form.yamlHint": "For experienced users: describe apps and services in YAML (the same format as \"flotilla apply\"). Several objects can be separated with ---.",
 
     "nodes.none": "No computers are connected.",
@@ -188,7 +191,7 @@ export const dict = {
     "services.name": "Name", "services.address": "Address", "services.target": "App", "services.backends": "Ready instances",
     "services.notFound": "This service does not exist.",
     "services.detailSubtitle": "Visitors of this address are shared between the ready instances below.",
-    "services.instancePort": "instance port", "services.selector": "Selector",
+    "services.instancePort": "instance port", "services.instancePortField": "Instance port", "services.selector": "Selector",
     "services.backendsTitle": "Ready instances ({n})",
     "services.backendsHint": "Only instances that pass their health check receive visitors.",
     "services.noBackends": "No instance is ready, so visitors get no answer. Check the app's instances and events.",
@@ -237,6 +240,8 @@ export const dict = {
     "common.reconnecting": "перепідключення…",
     "common.notFound": "Сторінку не знайдено",
     "common.serverUnreachable": "Немає зв'язку з flotilla. Вона ще працює?",
+    "common.serverError": "Сервер відповів помилкою (код {code}).",
+    "common.retryHint": "Запустіть flotilla — і сторінка відкриється сама.",
     "common.loading": "Завантаження…",
     "common.search": "Пошук…",
     "common.all": "Усі",
@@ -280,7 +285,7 @@ export const dict = {
 
     "kind.Deployment": "Застосунок", "kind.Pod": "Екземпляр", "kind.Service": "Сервіс", "kind.Node": "Комп'ютер", "kind.ReplicaSet": "Версія",
 
-    "logs.connecting": "підключення…", "logs.streaming": "наживо", "logs.ended": "потік завершено",
+    "logs.connecting": "підключення…", "logs.streaming": "наживо", "logs.ended": "потік завершено", "logs.lost": "зв'язок втрачено",
     "logs.follow": "Слідкувати", "logs.wrap": "Переносити рядки", "logs.download": "Завантажити", "logs.reload": "Оновити", "logs.title": "Логи: {name}",
 
     "overview.title": "Огляд",
@@ -339,7 +344,7 @@ export const dict = {
     "pods.restarting": "Перезапуск екземпляра…",
 
     "form.healthNone": "Без перевірки", "form.healthTcp": "Порт приймає з'єднання", "form.healthHttp": "Вебсторінка відповідає (HTTP)",
-    "form.healthKeep": "Власна (залишити поточну)",
+    "form.healthKeep": "Власна (залишити поточну)", "form.healthExec": "команда {cmd}",
     "form.command": "Команда", "form.workingDir": "Робоча тека", "form.ports": "Порти", "form.health": "Перевірка здоров'я",
     "form.restartPolicy": "Коли програма зупиняється",
     "form.restart.Always": "Завжди запускати знову", "form.restart.OnFailure": "Запускати знову лише після збою", "form.restart.Never": "Не запускати знову",
@@ -385,6 +390,7 @@ export const dict = {
     "form.applied": "Застосовано",
     "form.result.created": "створено", "form.result.configured": "оновлено", "form.result.unchanged": "без змін", "form.result.failed": "помилка",
     "form.apply": "Застосувати",
+    "form.yamlComment": "# Опишіть тут свій застосунок. Рядки, що починаються з #, — коментарі.",
     "form.yamlHint": "Для досвідчених: опишіть застосунки й сервіси у YAML (той самий формат, що й «flotilla apply»). Кілька об'єктів розділяйте рядком ---.",
 
     "nodes.none": "Жоден комп'ютер не підключено.",
@@ -407,7 +413,7 @@ export const dict = {
     "services.name": "Назва", "services.address": "Адреса", "services.target": "Застосунок", "services.backends": "Готові екземпляри",
     "services.notFound": "Такого сервісу немає.",
     "services.detailSubtitle": "Відвідувачі цієї адреси розподіляються між готовими екземплярами нижче.",
-    "services.instancePort": "порт екземпляра", "services.selector": "Селектор",
+    "services.instancePort": "порт екземпляра", "services.instancePortField": "Порт екземпляра", "services.selector": "Селектор",
     "services.backendsTitle": "Готові екземпляри ({n})",
     "services.backendsHint": "Відвідувачів отримують лише екземпляри, що пройшли перевірку здоров'я.",
     "services.noBackends": "Жоден екземпляр не готовий, тож відвідувачі не отримають відповіді. Перевірте екземпляри та події застосунку.",

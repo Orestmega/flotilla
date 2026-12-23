@@ -6,6 +6,7 @@ import { t, fmtDuration } from "../i18n.js";
 import { state, job, cronjob, appPods, PROJECT_LABEL, projOf } from "../state.js";
 import {
   pageHeader, breadcrumb, tabs, urlTab, eventsTable, jobStatusPill, podStatusPill, logViewer, errorBox, describeSchedule, openLogs, notThere, gone, askAndDelete, field, submitForm,
+  serverText,
 } from "./common.js";
 
 const NAME_RE = /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/;
@@ -136,7 +137,7 @@ export function renderCronJob(root, { name }) {
         h("div", null, h("span", { class: "label" }, t("jobs.nextRun")), h("b", { title: c.spec.suspend ? undefined : dateTime(c.status.nextScheduleTime) || undefined }, c.spec.suspend ? "—" : until(c.status.nextScheduleTime))),
         h("div", null, h("span", { class: "label" }, t("jobs.lastRun")), h("b", { title: dateTime(last) || undefined }, last ? age(last) : t("jobs.never"))),
         h("div", null, h("span", { class: "label" }, t("jobs.lastSuccess")), h("b", { title: dateTime(c.status.lastSuccessfulTime) || undefined }, c.status.lastSuccessfulTime ? age(c.status.lastSuccessfulTime) : "—"))),
-      c.status.message ? h("div", { class: "alert warn" }, c.status.message) : null,
+      c.status.message ? serverText("div", "alert warn", c.status.message) : null,
       h("div", { class: "card" },
         h("div", { class: "card-head" }, h("h3", null, icon("play", 15), t("jobs.history"))),
         runs.length ? h("table", null, h("tbody", null, runs.map((j) => h("tr", { "data-key": j.metadata.name },
@@ -182,7 +183,7 @@ export function renderJob(root, { name }) {
     const owner = cronOwner(j);
     patch(root,
       breadcrumb(h("a", { href: "#/jobs?runs" }, t("nav.jobs")), owner ? h("a", { href: `#/cronjobs/${enc(owner.name)}` }, owner.name) : null, name),
-      pageHeader([h("h1", null, name), jobStatusPill(j)], j.status.message || null,
+      pageHeader([h("h1", null, name), jobStatusPill(j)], j.status.message ? serverText("span", null, j.status.message) : null,
         allow("create", "jobs", projOf(j)) && iconButton("refresh", t("jobs.rerun"), (e) => busy(e.currentTarget, async () => {
           const res = await post(`/api/v1/jobs/${enc(name)}/rerun`);
           toast(t("jobs.startedToast", { name: res.metadata.name }));
