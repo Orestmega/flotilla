@@ -4,7 +4,7 @@ import { h, mount, patch, age, toast, infoGrid, fmtKV, parseKV, pill, emptyState
 import { icon } from "../icons.js";
 import { t } from "../i18n.js";
 import { state, service, servicePods, serviceURL, podApp, PROJECT_LABEL, projOf } from "../state.js";
-import { pageHeader, breadcrumb, eventsTable, errorBox, podStatusPill, notThere, addressLink, askAndDelete, field, submitForm } from "./common.js";
+import { pageHeader, breadcrumb, eventsTable, errorBox, podStatusPill, notThere, gone, addressLink, askAndDelete, field, submitForm } from "./common.js";
 
 function targetApps(s) {
   return [...new Set(servicePods(s).map(podApp).filter(Boolean))];
@@ -40,7 +40,7 @@ export function renderDetail(root, { name }) {
   const opened = performance.now();
   function draw() {
     const s = service(name);
-    if (!s) return patch(root, breadcrumb(h("a", { href: "#/services" }, t("nav.services")), name), notThere("globe", t("services.notFound"), opened, draw));
+    if (!s) return patch(root, breadcrumb(h("a", { href: "#/services" }, t("nav.services")), name), notThere("globe", t("services.notFound"), opened, draw, "#/services"));
     const eps = s.status.endpoints || [];
     patch(root,
       breadcrumb(h("a", { href: "#/services" }, t("nav.services")), name),
@@ -78,7 +78,7 @@ export function renderDetail(root, { name }) {
 export function renderForm(root, { name }) {
   const existing = name ? service(name) : null;
   if (name && !existing) {
-    mount(root, emptyState("globe", t("services.notFound")));
+    mount(root, gone("globe", t("services.notFound"), "#/services"));
     return {};
   }
   const errors = h("div");

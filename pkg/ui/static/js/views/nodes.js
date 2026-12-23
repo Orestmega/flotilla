@@ -50,7 +50,7 @@ export function renderDetail(root, { name }) {
   });
   function draw() {
     const n = node(name);
-    if (!n) return patch(root, breadcrumb(h("a", { href: "#/nodes" }, t("nav.nodes")), name), notThere("server", t("nodes.notFound"), opened, draw));
+    if (!n) return patch(root, breadcrumb(h("a", { href: "#/nodes" }, t("nav.nodes")), name), notThere("server", t("nodes.notFound"), opened, draw, "#/nodes"));
     const u = usage(n);
     const capCPU = parseCPU(n.status.capacity.cpu), capMem = parseMem(n.status.capacity.memory);
     patch(root,

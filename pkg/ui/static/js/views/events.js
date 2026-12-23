@@ -1,5 +1,5 @@
 // Event log: what happened in the cluster, and who changed what.
-import { h, mount, patch, allow } from "../dom.js";
+import { h, mount, patch, allow, emptyState } from "../dom.js";
 import { t } from "../i18n.js";
 import { state, watchAudit } from "../state.js";
 import { pageHeader, eventsTable, auditTable, tabs, urlTab, noMatches, tableSkeleton } from "./common.js";
@@ -29,14 +29,15 @@ export function render(root) {
   function systemTab() {
     const list = state.events.filter((e) => (!type.value || e.type === type.value) && (!kind.value || e.involvedObject.kind === kind.value)
       && matches(eventSearch, `${e.reason} ${e.message} ${e.involvedObject.name}`));
-    return [eventTools.el, state.events.length && !list.length ? noMatches(eventTools.clear) : eventsTable(list)];
+    if (!state.events.length) return emptyState("activity", t("ui.noEvents"), t("ui.noEventsHint"));
+    return [eventTools.el, list.length ? eventsTable(list) : noMatches(eventTools.clear)];
   }
   function auditTab() {
     const list = state.audit.filter((e) => matches(auditSearch, `${e.user} ${e.action} ${e.resource} ${e.name} ${e.project} ${e.detail}`));
-    return [
-      h("p", { class: "hint", style: { margin: "0 0 12px" } }, t("audit.hint")), auditTools.el,
-      !state.auditLoaded ? tableSkeleton(6) : state.audit.length && !list.length ? noMatches(auditTools.clear) : auditTable(list),
-    ];
+    const hint = h("p", { class: "hint", style: { margin: "0 0 12px" } }, t("audit.hint"));
+    if (!state.auditLoaded) return [hint, auditTools.el, tableSkeleton(6)];
+    if (!state.audit.length) return emptyState("users", t("ui.noActions"), t("audit.hint"));
+    return [hint, auditTools.el, list.length ? auditTable(list) : noMatches(auditTools.clear)];
   }
   function draw() {
     const items = [["system", t("events.tabSystem"), systemTab, "activity"]];

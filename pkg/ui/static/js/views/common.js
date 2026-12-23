@@ -15,13 +15,19 @@ export function pageHeader(title, subtitle, ...actions) {
 /**
  * What a page shows when its object is not there. Right after creating
  * something it may still be on its way here, so wait a moment before saying
- * so. opened is performance.now() from when the page was opened.
+ * so. opened is performance.now() from when the page was opened, list is the
+ * page to go back to.
  */
-export function notThere(ico, text, opened, redraw) {
+export function notThere(ico, text, opened, redraw, list) {
   const wait = 1500 - (performance.now() - opened);
-  if (wait <= 0) return emptyState(ico, text);
+  if (wait <= 0) return gone(ico, text, list);
   setTimeout(redraw, wait + 20);
   return h("div", { class: "page-loader" }, shipLoader());
+}
+
+/** An object that does not exist (any more), with the way back to its list. */
+export function gone(ico, text, list) {
+  return emptyState(ico, text, "", h("a", { class: "btn", href: list }, t("ui.toList")));
 }
 
 /** The answer to a filter that nothing passes, with a way out. */

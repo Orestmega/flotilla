@@ -148,7 +148,7 @@ export function renderDetail(root, { name }) {
   function draw() {
     const d = deployment(name);
     if (!d) {
-      patch(root, breadcrumb(h("a", { href: "#/apps" }, t("nav.apps")), name), notThere("apps", t("apps.notFound"), opened, draw));
+      patch(root, breadcrumb(h("a", { href: "#/apps" }, t("nav.apps")), name), notThere("apps", t("apps.notFound"), opened, draw, "#/apps"));
       return;
     }
     const want = d.spec.replicas ?? 1;
@@ -354,7 +354,7 @@ export function renderDaemonSet(root, { name }) {
   function draw() {
     const d = daemonset(name);
     if (!d) {
-      patch(root, breadcrumb(h("a", { href: "#/apps" }, t("nav.apps")), name), notThere("apps", t("apps.notFound"), opened, draw));
+      patch(root, breadcrumb(h("a", { href: "#/apps" }, t("nav.apps")), name), notThere("apps", t("apps.notFound"), opened, draw, "#/apps"));
       return;
     }
     const s = d.status;

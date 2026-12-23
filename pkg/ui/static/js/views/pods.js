@@ -24,7 +24,7 @@ export function renderList(root) {
 
   function draw() {
     toolbar.classList.toggle("hidden", !state.pods.length);
-    if (!state.pods.length) return patch(body, emptyState("layers", t("pods.empty"), t("pods.emptyHint")));
+    if (!state.pods.length) return patch(body, emptyState("layers", t("pods.empty"), t("pods.emptyHint"), h("a", { class: "btn primary", href: "#/apps" }, t("ui.toApps"))));
     patch(nodeSelect, h("option", { value: "" }, t("pods.allNodes")),
       state.nodes.map((n) => h("option", { value: n.metadata.name, selected: n.metadata.name === nodeFilter }, n.metadata.name)));
     const pods = state.pods.filter((p) => {
@@ -68,7 +68,7 @@ export function renderDetail(root, { name }) {
 
   function draw() {
     const p = pod(name);
-    if (!p && !last) return patch(root, crumbs(), notThere("layers", t("pods.gone"), opened, draw));
+    if (!p && !last) return patch(root, crumbs(), notThere("layers", t("pods.gone"), opened, draw, "#/pods"));
     last = p || last;
     const s = last.status;
     const lim = last.spec.resources?.limits?.memory;

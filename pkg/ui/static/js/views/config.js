@@ -56,7 +56,7 @@ export function renderDetail(root, { kind, name }) {
   const draw = () => {
     const obj = find(kind, name);
     if (obj) editor(root, kind, obj);
-    else mount(root, breadcrumb(h("a", { href: "#/config" }, t("nav.config")), name), notThere("key", t("config.notFound"), opened, draw));
+    else mount(root, breadcrumb(h("a", { href: "#/config" }, t("nav.config")), name), notThere("key", t("config.notFound"), opened, draw, "#/config"));
     return Boolean(obj);
   };
   let shown = draw();

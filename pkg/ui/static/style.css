@@ -311,7 +311,7 @@ a.card:hover { text-decoration: none; border-color: var(--border-2); background:
 .empty + .card { margin-top: 16px; }
 .empty h3 { color: var(--text); margin-bottom: 4px; justify-content: center; }
 .empty > .ship-loader { margin-bottom: 14px; }
-.empty > h3 + .btn { margin-top: 12px; }
+.empty > h3 + :is(.btn, .row) { margin-top: 12px; }
 
 /* ---------------------------------------------------------------- tables */
 .table-wrap { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); overflow-x: auto; box-shadow: var(--edge); }

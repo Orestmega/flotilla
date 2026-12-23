@@ -1,10 +1,10 @@
 // Create / edit an app (deployment or daemon set) with a form or YAML.
 import { post, put, del, get, enc } from "../api.js";
-import { h, mount, iconButton, emptyState, splitCommand, joinCommand, parseKV, fmtKV, toast } from "../dom.js";
+import { h, mount, iconButton, splitCommand, joinCommand, parseKV, fmtKV, toast } from "../dom.js";
 import { icon } from "../icons.js";
 import { t } from "../i18n.js";
 import { deployment, daemonset, service, state, autoscaler, PROJECT_LABEL } from "../state.js";
-import { pageHeader, breadcrumb, errorBox, field, fieldGroup, segmented, submitForm } from "./common.js";
+import { pageHeader, breadcrumb, errorBox, gone, field, fieldGroup, segmented, submitForm } from "./common.js";
 import { added } from "./config.js";
 
 const NAME_RE = /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/;
@@ -18,7 +18,7 @@ export function render(root, { name, kind = "Deployment" }) {
   const existing = editing ? (kind === "DaemonSet" ? daemonset(name) : deployment(name)) : null;
   const base = kind === "DaemonSet" ? "daemonsets" : "apps";
   if (editing && !existing) {
-    mount(root, breadcrumb(h("a", { href: "#/apps" }, t("nav.apps")), name), emptyState("apps", t("apps.notFound")));
+    mount(root, breadcrumb(h("a", { href: "#/apps" }, t("nav.apps")), name), gone("apps", t("apps.notFound"), "#/apps"));
     return {};
   }
   const svc = editing && kind === "Deployment" ? service(name) : null;

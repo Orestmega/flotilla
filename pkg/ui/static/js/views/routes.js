@@ -4,7 +4,7 @@ import { h, mount, patch, age, toast, emptyState, iconButton, allow } from "../d
 import { icon } from "../icons.js";
 import { t } from "../i18n.js";
 import { state, ingressURL, ingressLabel, PROJECT_LABEL, projOf } from "../state.js";
-import { pageHeader, breadcrumb, errorBox, askAndDelete, field, fieldGroup, submitForm } from "./common.js";
+import { pageHeader, breadcrumb, errorBox, gone, askAndDelete, field, fieldGroup, submitForm } from "./common.js";
 
 const NAME_RE = /^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$/;
 
@@ -56,7 +56,7 @@ export function renderList(root) {
 export function renderForm(root, { name }) {
   const existing = name ? state.all.ingresses.find((i) => i.metadata.name === name) : null;
   if (name && !existing) {
-    mount(root, breadcrumb(h("a", { href: "#/routes" }, t("nav.routes")), name), emptyState("route", t("ui.routeGone")));
+    mount(root, breadcrumb(h("a", { href: "#/routes" }, t("nav.routes")), name), gone("route", t("ui.routeGone"), "#/routes"));
     return {};
   }
   const rows = existing

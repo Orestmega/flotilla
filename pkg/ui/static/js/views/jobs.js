@@ -5,7 +5,7 @@ import { icon } from "../icons.js";
 import { t } from "../i18n.js";
 import { state, job, cronjob, appPods, PROJECT_LABEL, projOf } from "../state.js";
 import {
-  pageHeader, breadcrumb, tabs, urlTab, eventsTable, jobStatusPill, podStatusPill, logViewer, errorBox, describeSchedule, openLogs, notThere, askAndDelete, field, submitForm,
+  pageHeader, breadcrumb, tabs, urlTab, eventsTable, jobStatusPill, podStatusPill, logViewer, errorBox, describeSchedule, openLogs, notThere, gone, askAndDelete, field, submitForm,
 } from "./common.js";
 
 const NAME_RE = /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/;
@@ -112,7 +112,7 @@ export function renderCronJob(root, { name }) {
   const opened = performance.now();
   function draw() {
     const c = cronjob(name);
-    if (!c) return patch(root, breadcrumb(h("a", { href: "#/jobs" }, t("nav.jobs")), name), notThere("calendar", t("jobs.notFound"), opened, draw));
+    if (!c) return patch(root, breadcrumb(h("a", { href: "#/jobs" }, t("nav.jobs")), name), notThere("calendar", t("jobs.notFound"), opened, draw, "#/jobs"));
     const spec = c.spec.jobTemplate.spec.template.spec;
     const runs = runsOf(c), last = lastRun(c);
     patch(root,
@@ -168,7 +168,7 @@ export function renderJob(root, { name }) {
   logsBox._keep = true; // keeps the live log stream across re-renders
   function draw() {
     const j = job(name);
-    if (!j) return patch(root, breadcrumb(h("a", { href: "#/jobs?runs" }, t("nav.jobs")), name), notThere("play", t("jobs.notFound"), opened, draw));
+    if (!j) return patch(root, breadcrumb(h("a", { href: "#/jobs?runs" }, t("nav.jobs")), name), notThere("play", t("jobs.notFound"), opened, draw, "#/jobs?runs"));
     const pods = appPods(name, "Job").sort(newestFirst);
     const p = pods[0];
     if (p && p.metadata.name !== viewerPod) {
@@ -221,7 +221,7 @@ const SCHEDULES = [
 export function renderForm(root, { kind, name }) {
   const existing = name ? cronjob(name) : null;
   if (name && !existing) {
-    mount(root, breadcrumb(h("a", { href: "#/jobs" }, t("nav.jobs")), name), emptyState("calendar", t("jobs.notFound")));
+    mount(root, breadcrumb(h("a", { href: "#/jobs" }, t("nav.jobs")), name), gone("calendar", t("jobs.notFound"), "#/jobs"));
     return {};
   }
   const isCron = kind === "CronJob";
