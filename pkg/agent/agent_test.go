@@ -34,6 +34,8 @@ func TestMain(m *testing.M) {
 		fmt.Println("helper listening on", os.Getenv("PORT"))
 		_ = http.ListenAndServe("127.0.0.1:"+os.Getenv("PORT"), nil)
 		os.Exit(2)
+	case mode == "env":
+		fmt.Println(strings.Join(os.Environ(), "\n"))
 	default:
 		os.Exit(99)
 	}

@@ -190,7 +190,7 @@ func (w *podWorker) runOnce() (exitCode int, reason string, stopped bool) {
 	cmd, err := buildCommand(w.pod, w.env, prep)
 	if err == nil {
 		cmd.Stdout, cmd.Stderr = logf, logf
-		fmt.Fprintf(logf, "[flotilla] %s starting: %s\n", time.Now().Format(time.RFC3339), strings.Join(cmd.Args, " "))
+		fmt.Fprintf(logf, "[flotilla] %s starting: %s\n", time.Now().Format(time.RFC3339), shownCommand(&w.pod.Spec))
 		err = cmd.Start()
 	}
 	if err != nil {
@@ -315,6 +315,13 @@ func buildCommand(pod *api.Pod, env workerEnv, prep *preparation) (*exec.Cmd, er
 	}
 	setProcAttrs(cmd)
 	return cmd, nil
+}
+
+// shownCommand is the command for the log, as it was written: with $(NAME)
+// and not its value, which may come from a secret. Logs may be read by more
+// people than secrets.
+func shownCommand(spec *api.PodSpec) string {
+	return strings.Join(append(append([]string{}, spec.Command...), spec.Args...), " ")
 }
 
 func envName(s string) string {

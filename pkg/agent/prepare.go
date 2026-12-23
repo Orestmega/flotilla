@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/Orestmega/flotilla/internal/text"
 	"github.com/Orestmega/flotilla/pkg/api"
 )
 
@@ -212,7 +213,7 @@ func lockDir(dir string) func() {
 }
 
 func runLogged(ctx context.Context, logw io.Writer, dir string, name string, args ...string) error {
-	fmt.Fprintf(logw, "[flotilla] $ %s %s\n", name, strings.Join(args, " "))
+	fmt.Fprintf(logw, "[flotilla] $ %s %s\n", name, text.HideCredentials(strings.Join(args, " ")))
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Dir = dir
 	cmd.Stdout, cmd.Stderr = logw, logw
