@@ -1,5 +1,5 @@
 // Small DOM toolkit: element builder, formatting helpers, dialogs and toasts.
-import { t } from "./i18n.js";
+import { t, locale, decimal } from "./i18n.js";
 import { icon } from "./icons.js";
 import { closeAnimated, leave } from "./motion.js";
 import { append, hold, mount, on, settle } from "./morph.js";
@@ -57,6 +57,7 @@ export const link = (href, ...children) => h("a", { href }, ...children);
 export function age(ts) {
   if (!ts) return "";
   const s = Math.max(0, (Date.now() - new Date(ts).getTime()) / 1000);
+  if (s < 5) return t("time.now");
   if (s < 60) return t("time.s", { n: Math.floor(s) });
   if (s < 3600) return t("time.m", { n: Math.floor(s / 60) });
   if (s < 86400) return t("time.h", { n: Math.floor(s / 3600) });
@@ -64,7 +65,7 @@ export function age(ts) {
 }
 
 export function dateTime(ts) {
-  return ts ? new Date(ts).toLocaleString() : "";
+  return ts ? new Date(ts).toLocaleString(locale()) : "";
 }
 
 export function parseCPU(v) {
@@ -80,13 +81,13 @@ export function parseMem(v) {
   return m ? parseFloat(m[1]) * (memUnits[m[2]] || 1) : 0;
 }
 
-export const fmtCPU = (m) => (m % 1000 === 0 ? String(m / 1000) : (m / 1000).toFixed(2).replace(/0+$/, "").replace(/\.$/, ""));
+export const fmtCPU = (m) => decimal(m % 1000 === 0 ? String(m / 1000) : (m / 1000).toFixed(2).replace(/0+$/, "").replace(/\.$/, ""));
 
 export function fmtMem(b) {
   for (const [u, n] of [["GB", 2 ** 30], ["MB", 2 ** 20], ["KB", 2 ** 10]]) {
-    if (b >= n) return (b / n).toFixed(1).replace(/\.0$/, "") + " " + u;
+    if (b >= n) return decimal((b / n).toFixed(1).replace(/\.0$/, "")) + " " + t(`unit.${u}`);
   }
-  return Math.round(b) + " B";
+  return Math.round(b) + " " + t("unit.B");
 }
 
 /** Split a command line into arguments, honouring quotes. */

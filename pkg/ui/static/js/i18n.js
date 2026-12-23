@@ -24,8 +24,9 @@ export const dict = {
     "common.edit": "Edit",
     "common.delete": "Delete",
 
-    "time.s": "{n}s ago", "time.m": "{n} min ago", "time.h": "{n} h ago", "time.d": "{n} d ago",
+    "time.now": "just now", "time.s": "{n} s ago", "time.m": "{n} min ago", "time.h": "{n} h ago", "time.d": "{n} {n|day|days} ago",
     "dur.s": "{n} s", "dur.m": "{n} min", "dur.h": "{n} h", "dur.d": "{n} {n|day|days}",
+    "unit.GB": "GB", "unit.MB": "MB", "unit.KB": "KB", "unit.B": "B",
 
     "nav.overview": "Overview", "nav.apps": "Apps", "nav.pods": "Instances", "nav.services": "Services",
     "nav.nodes": "Computers", "nav.events": "Events", "nav.settings": "Settings", "nav.logout": "Log out",
@@ -242,8 +243,9 @@ export const dict = {
     "common.edit": "Редагувати",
     "common.delete": "Видалити",
 
-    "time.s": "{n} с тому", "time.m": "{n} хв тому", "time.h": "{n} год тому", "time.d": "{n} дн тому",
+    "time.now": "щойно", "time.s": "{n} с тому", "time.m": "{n} хв тому", "time.h": "{n} год тому", "time.d": "{n} {n|день|дні|днів} тому",
     "dur.s": "{n} с", "dur.m": "{n} хв", "dur.h": "{n} год", "dur.d": "{n} {n|день|дні|днів}",
+    "unit.GB": "ГБ", "unit.MB": "МБ", "unit.KB": "КБ", "unit.B": "Б",
 
     "nav.overview": "Огляд", "nav.apps": "Застосунки", "nav.pods": "Екземпляри", "nav.services": "Сервіси",
     "nav.nodes": "Комп'ютери", "nav.events": "Події", "nav.settings": "Налаштування", "nav.logout": "Вийти",
@@ -496,6 +498,15 @@ function plural(value, forms, code) {
   if (code === "en") return rule === "one" ? forms[0] : forms[forms.length - 1];
   return forms[{ one: 0, few: 1, many: 2, other: 3 }[rule]] ?? forms[1] ?? forms[0];
 }
+
+/** For dates and times: they follow the language of the dashboard, not the one of the browser. */
+export function locale() {
+  if (current === "uk") return "uk-UA";
+  return navigator.language?.startsWith("en") ? navigator.language : "en-GB";
+}
+
+/** decimal("1.5") → "1,5" in Ukrainian. */
+export const decimal = (number) => (current === "uk" ? String(number).replace(".", ",") : String(number));
 
 const UNITS = [["d", 86400], ["h", 3600], ["m", 60], ["s", 1]];
 

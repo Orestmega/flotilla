@@ -6,6 +6,7 @@
 // stretch together.
 import { niceScale, timeTicks, splitGaps, smoothLine, glide, nearest } from "./chartmath.js";
 import { beat } from "./motion.js";
+import { locale } from "./i18n.js";
 
 const NS = "http://www.w3.org/2000/svg";
 const W = 600; // drawing units; the browser stretches them to the real width
@@ -45,7 +46,7 @@ function syncTicks(box, known, values, make, position) {
   }
 }
 
-const clock = (t, seconds) => new Date(t * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: seconds ? "2-digit" : undefined });
+const clock = (t, seconds) => new Date(t * 1000).toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit", second: seconds ? "2-digit" : undefined });
 
 /**
  * liveChart({ tone, label, format, units, floor, height, words }) creates a chart.

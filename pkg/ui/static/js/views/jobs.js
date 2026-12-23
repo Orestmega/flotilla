@@ -2,7 +2,7 @@
 import { post, put, get, enc } from "../api.js";
 import { h, mount, patch, age, dateTime, busy, toast, infoGrid, joinCommand, splitCommand, emptyState, iconButton, pill, allow } from "../dom.js";
 import { icon } from "../icons.js";
-import { t } from "../i18n.js";
+import { t, fmtDuration } from "../i18n.js";
 import { state, job, cronjob, appPods, PROJECT_LABEL, projOf } from "../state.js";
 import {
   pageHeader, breadcrumb, tabs, urlTab, eventsTable, jobStatusPill, podStatusPill, logViewer, errorBox, describeSchedule, openLogs, notThere, gone, askAndDelete, field, submitForm,
@@ -14,8 +14,7 @@ function duration(j) {
   const s = j.status.startTime;
   if (!s) return "—";
   const end = j.status.completionTime ? new Date(j.status.completionTime) : new Date();
-  const secs = Math.max(0, Math.round((end - new Date(s)) / 1000));
-  return secs < 60 ? `${secs}s` : secs < 3600 ? `${Math.floor(secs / 60)}m ${secs % 60}s` : `${Math.floor(secs / 3600)}h ${Math.floor((secs % 3600) / 60)}m`;
+  return fmtDuration((end - new Date(s)) / 1000);
 }
 
 function until(ts) {
@@ -23,9 +22,12 @@ function until(ts) {
   const s = Math.round((new Date(ts) - Date.now()) / 1000);
   if (s <= 0) return t("jobs.now");
   if (s < 60) return t("jobs.inS", { n: s });
-  if (s < 3600) return t("jobs.inM", { n: Math.round(s / 60) });
-  if (s < 86400) return t("jobs.inH", { n: Math.round(s / 3600) });
-  return t("jobs.inD", { n: Math.round(s / 86400) });
+  // each unit is rounded before it is compared, or 59.6 minutes would be "60 min"
+  const minutes = Math.round(s / 60);
+  if (minutes < 60) return t("jobs.inM", { n: minutes });
+  const hours = Math.round(minutes / 60);
+  if (hours < 24) return t("jobs.inH", { n: hours });
+  return t("jobs.inD", { n: Math.round(hours / 24) });
 }
 
 const newestFirst = (a, b) => new Date(b.metadata.creationTimestamp) - new Date(a.metadata.creationTimestamp);

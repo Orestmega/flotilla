@@ -115,7 +115,7 @@ test("every plural lists the right number of forms", () => {
 
 test("a word after a number always has plural forms", () => {
   // units (5 с, 5 хв, 5 год; s, min, h) do not change
-  const units = { uk: /^(с|хв|год|дн)$/, en: /^(s|min|h|d|of)$/ };
+  const units = { uk: /^(с|хв|год)$/, en: /^(s|min|h|of)$/ };
   for (const code of ["en", "uk"]) {
     for (const [key, text] of Object.entries(dict[code])) {
       for (const [, word] of text.matchAll(/\{n\} (\p{L}+)/gu)) assert.match(word, units[code], `${code} ${key}: "${text}"`);

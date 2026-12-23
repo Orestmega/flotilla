@@ -2,7 +2,7 @@
 import { post, del, get, put, enc } from "../api.js";
 import { h, mount, patch, age, dateTime, busy, toast, confirmDialog, infoGrid, joinCommand, fmtKV, fmtCPU, fmtMem, pill, emptyState, avatar, iconButton, parseCPU, parseMem, allow } from "../dom.js";
 import { icon } from "../icons.js";
-import { t } from "../i18n.js";
+import { t, fmtDuration } from "../i18n.js";
 import {
   state, deployment, daemonset, appPods, appReplicaSets, appServices, appStatus, revision, serviceURL, usageOf, autoscaler, podUsage, podStatus, projOf, watchAudit,
 } from "../state.js";
@@ -274,7 +274,7 @@ function gitCard(d, g) {
       [t("git.repo"), h("a", { href: g.url.startsWith("http") ? g.url : null, target: "_blank", rel: "noopener" }, g.url)],
       [t("git.branch"), g.branch || "—"],
       [t("git.commit"), g.commit ? h("code", null, g.commit.slice(0, 7)) : h("span", { class: "faint" }, t("git.resolving"))],
-      [t("git.auto"), g.pollIntervalSeconds ? t("git.every", { n: g.pollIntervalSeconds }) : t("git.manual")],
+      [t("git.auto"), g.pollIntervalSeconds ? t("git.every", { d: fmtDuration(g.pollIntervalSeconds) }) : t("git.manual")],
       g.build ? [t("git.build"), h("code", null, g.build)] : null,
     ]));
 }
