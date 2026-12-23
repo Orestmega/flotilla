@@ -5,6 +5,7 @@ package proxy
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"net"
@@ -19,7 +20,10 @@ import (
 	"github.com/Orestmega/flotilla/pkg/store"
 )
 
-const dialTimeout = 2 * time.Second
+const (
+	dialTimeout = 2 * time.Second
+	acceptRetry = 200 * time.Millisecond
+)
 
 // Proxy load-balances service ports.
 type Proxy struct {
@@ -31,7 +35,7 @@ type Proxy struct {
 
 	mu        sync.Mutex
 	listeners map[string]*listener // key: service/portKey
-	failed    map[string]int       // ports that could not be bound (to avoid log spam)
+	failed    map[string]int       // ports that are taken; this is reported only once
 }
 
 type listener struct {
@@ -99,17 +103,17 @@ func (p *Proxy) Sync(context.Context) {
 	for key, w := range wanted {
 		l := p.listeners[key]
 		if l == nil {
-			if p.failed[key] == w.port {
-				continue
-			}
 			addr := net.JoinHostPort(p.BindAddress, strconv.Itoa(w.port))
 			ln, err := net.Listen("tcp", addr)
-			if err != nil {
-				p.failed[key] = w.port
-				p.Log.Error("cannot listen on service port", "service", key, "addr", addr, "err", err)
-				p.Recorder.Eventf(api.KindService, w.svc, api.EventWarning, "PortUnavailable", "Cannot listen on %s: %v", addr, err)
+			if err != nil { // tried again with every sync: the other program may end
+				if p.failed[key] != w.port {
+					p.failed[key] = w.port
+					p.Log.Error("cannot listen on service port", "service", key, "addr", addr, "err", err)
+					p.Recorder.Eventf(api.KindService, w.svc, api.EventWarning, "PortUnavailable", "Cannot listen on %s: %v", addr, err)
+				}
 				continue
 			}
+			delete(p.failed, key)
 			l = &listener{ln: ln, port: w.port, log: p.Log.With("service", key)}
 			p.listeners[key] = l
 			go l.serve()
@@ -133,8 +137,13 @@ func (p *Proxy) Addr(service, portKey string) string {
 func (l *listener) serve() {
 	for {
 		conn, err := l.ln.Accept()
-		if err != nil {
-			return // listener closed
+		if errors.Is(err, net.ErrClosed) {
+			return
+		}
+		if err != nil { // too many open files, for example; this passes
+			l.log.Warn("cannot accept connections, trying again", "err", err)
+			time.Sleep(acceptRetry)
+			continue
 		}
 		go l.handle(conn)
 	}
