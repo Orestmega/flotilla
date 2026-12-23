@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Orestmega/flotilla/internal/proctree"
 	"github.com/Orestmega/flotilla/pkg/api"
 )
 
@@ -188,11 +189,12 @@ func (w *podWorker) runOnce() (exitCode int, reason string, stopped bool) {
 		}
 	}
 
-	cmd, err := buildCommand(w.pod, w.env, prep)
+	cmd, vars, err := buildCommand(w.pod, w.env, prep)
+	var tree *proctree.Tree
 	if err == nil {
 		cmd.Stdout, cmd.Stderr = logf, logf
 		fmt.Fprintf(logf, "[flotilla] %s starting: %s\n", time.Now().Format(time.RFC3339), shownCommand(&w.pod.Spec))
-		err = cmd.Start()
+		tree, err = proctree.Start(cmd)
 	}
 	if err != nil {
 		fmt.Fprintf(logf, "[flotilla] failed to start process: %v\n", err)
@@ -211,6 +213,8 @@ func (w *podWorker) runOnce() (exitCode int, reason string, stopped bool) {
 	})
 	w.env.event(api.EventNormal, "Started", fmt.Sprintf("Started process (pid %d)", cmd.Process.Pid))
 
+	defer tree.Close() // what the app has started ends with it
+
 	exited := make(chan struct{})
 	var waitErr error
 	go func() {
@@ -221,7 +225,7 @@ func (w *podWorker) runOnce() (exitCode int, reason string, stopped bool) {
 	probeCtx, cancelProbes := context.WithCancel(context.Background())
 	defer cancelProbes()
 	unhealthy := make(chan string, 1)
-	w.startProbes(probeCtx, unhealthy)
+	w.startProbes(probeCtx, &runningApp{ports: w.env.ports, vars: vars, env: cmd.Env, dir: cmd.Dir}, unhealthy)
 
 	select { // drop a stale OOM signal from the previous run
 	case <-w.oomCh:
@@ -234,17 +238,17 @@ func (w *podWorker) runOnce() (exitCode int, reason string, stopped bool) {
 		reason = "OOMKilled"
 		fmt.Fprintf(logf, "[flotilla] %s, killing process\n", msg)
 		w.env.event(api.EventWarning, "OOMKilled", "Out of memory: "+msg+"; restarting")
-		terminate(cmd.Process, w.gracePeriod(), exited)
+		tree.Stop(w.gracePeriod())
 		<-exited
 	case msg := <-unhealthy:
 		reason = "LivenessProbeFailed"
 		fmt.Fprintf(logf, "[flotilla] liveness probe failed (%s), killing process\n", msg)
 		w.env.event(api.EventWarning, "Unhealthy", "Liveness probe failed: "+msg+"; restarting")
-		terminate(cmd.Process, w.gracePeriod(), exited)
+		tree.Stop(w.gracePeriod())
 		<-exited
 	case <-w.stopCh:
 		cancelProbes()
-		terminate(cmd.Process, w.gracePeriod(), exited)
+		tree.Stop(w.gracePeriod())
 		<-exited
 		fmt.Fprintf(logf, "[flotilla] %s process stopped\n", time.Now().Format(time.RFC3339))
 		w.env.event(api.EventNormal, "Killing", "Stopped process")
@@ -271,7 +275,8 @@ func exitCodeOf(err error) int {
 }
 
 // buildCommand prepares the exec.Cmd for a pod, including its environment.
-func buildCommand(pod *api.Pod, env workerEnv, prep *preparation) (*exec.Cmd, error) {
+// It also returns the variables that $(NAME) stands for.
+func buildCommand(pod *api.Pod, env workerEnv, prep *preparation) (*exec.Cmd, map[string]string, error) {
 	vars := map[string]string{
 		"FLOTILLA_POD_NAME":  pod.Metadata.Name,
 		"FLOTILLA_POD_UID":   pod.Metadata.UID,
@@ -301,21 +306,17 @@ func buildCommand(pod *api.Pod, env workerEnv, prep *preparation) (*exec.Cmd, er
 		}
 	}
 
-	argv := append(append([]string{}, pod.Spec.Command...), pod.Spec.Args...)
-	for i := range argv {
-		argv[i] = expandVars(argv[i], vars)
-	}
+	argv := expandAll(append(append([]string{}, pod.Spec.Command...), pod.Spec.Args...), vars)
 	cmd := exec.Command(argv[0], argv[1:]...)
 	if cmd.Err != nil {
-		return nil, cmd.Err
+		return nil, nil, cmd.Err
 	}
 	cmd.Dir = workDir
 	cmd.Env = inheritedEnv()
 	for k, v := range vars {
 		cmd.Env = append(cmd.Env, k+"="+v)
 	}
-	setProcAttrs(cmd)
-	return cmd, nil
+	return cmd, vars, nil
 }
 
 // inheritedEnv is what programs get from the agent's own environment:
@@ -337,6 +338,14 @@ func shownCommand(spec *api.PodSpec) string {
 
 func envName(s string) string {
 	return strings.ToUpper(strings.ReplaceAll(s, "-", "_"))
+}
+
+func expandAll(args []string, vars map[string]string) []string {
+	out := make([]string, len(args))
+	for i, a := range args {
+		out[i] = expandVars(a, vars)
+	}
+	return out
 }
 
 // expandVars replaces $(NAME) with the value of NAME, Kubernetes style.

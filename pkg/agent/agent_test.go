@@ -4,8 +4,10 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -17,8 +19,16 @@ import (
 
 // The test binary doubles as the workload: when FLOTILLA_TEST_HELPER is set
 // it behaves like a small program instead of running tests.
+// An argument "as:<mode>" wins over the variable, for health checks, which
+// get the environment of the app.
 func TestMain(m *testing.M) {
-	switch mode := os.Getenv("FLOTILLA_TEST_HELPER"); {
+	mode := os.Getenv("FLOTILLA_TEST_HELPER")
+	if mode != "" && len(os.Args) > 1 {
+		if as, ok := strings.CutPrefix(os.Args[1], "as:"); ok {
+			mode = as
+		}
+	}
+	switch {
 	case mode == "":
 		os.Exit(m.Run())
 	case strings.HasPrefix(mode, "exit:"):
@@ -34,6 +44,28 @@ func TestMain(m *testing.M) {
 		fmt.Println("helper listening on", os.Getenv("PORT"))
 		_ = http.ListenAndServe("127.0.0.1:"+os.Getenv("PORT"), nil)
 		os.Exit(2)
+	case mode == "ask": // a health check: asks the app on the port in the last argument
+		port := os.Args[len(os.Args)-1]
+		c, err := net.Dial("tcp", "127.0.0.1:"+port)
+		if err != nil || port != os.Getenv("PORT") {
+			fmt.Println("cannot reach the app:", err, os.Args)
+			os.Exit(1)
+		}
+		_ = c.Close()
+	case mode == "sleep":
+		time.Sleep(20 * time.Second) // ends by itself if a test fails
+	case mode == "family", mode == "orphan": // the real program is a child, like with "npm start"
+		child := exec.Command(os.Args[0], "as:sleep")
+		child.Stdout, child.Stderr = os.Stdout, os.Stderr
+		if err := child.Start(); err != nil {
+			fmt.Println(err)
+			os.Exit(9)
+		}
+		fmt.Printf("child=%d\n", child.Process.Pid)
+		if mode == "orphan" {
+			os.Exit(1)
+		}
+		_ = child.Wait()
 	case mode == "env":
 		fmt.Println(strings.Join(os.Environ(), "\n"))
 	default:

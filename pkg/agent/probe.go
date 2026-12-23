@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"net"
@@ -9,6 +10,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/Orestmega/flotilla/internal/proctree"
 	"github.com/Orestmega/flotilla/internal/text"
 	"github.com/Orestmega/flotilla/pkg/api"
 )
@@ -18,11 +20,21 @@ var probeClient = &http.Client{
 	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 }
 
+// runningApp is what probes know about the app's process. Commands of exec
+// probes get the same directory, environment and $(NAME) as the app itself:
+// without PORT they could not even ask it.
+type runningApp struct {
+	ports map[string]int
+	vars  map[string]string
+	env   []string
+	dir   string
+}
+
 // startProbes runs the liveness and readiness probes of the current process.
 // A liveness failure is reported on unhealthy.
-func (w *podWorker) startProbes(ctx context.Context, unhealthy chan<- string) {
+func (w *podWorker) startProbes(ctx context.Context, app *runningApp, unhealthy chan<- string) {
 	if p := w.pod.Spec.ReadinessProbe; p != nil {
-		go w.probeLoop(ctx, p, func(ok bool, msg string) {
+		go probeLoop(ctx, p, app, func(ok bool, msg string) {
 			w.mu.Lock()
 			changed := w.status.Ready != ok
 			w.status.Ready = ok
@@ -36,7 +48,7 @@ func (w *podWorker) startProbes(ctx context.Context, unhealthy chan<- string) {
 		})
 	}
 	if p := w.pod.Spec.LivenessProbe; p != nil {
-		go w.probeLoop(ctx, p, func(ok bool, msg string) {
+		go probeLoop(ctx, p, app, func(ok bool, msg string) {
 			if !ok {
 				select {
 				case unhealthy <- msg:
@@ -49,7 +61,7 @@ func (w *podWorker) startProbes(ctx context.Context, unhealthy chan<- string) {
 
 // probeLoop runs a probe periodically and calls report when the result
 // crosses the success or failure threshold.
-func (w *podWorker) probeLoop(ctx context.Context, p *api.Probe, report func(ok bool, msg string)) {
+func probeLoop(ctx context.Context, p *api.Probe, app *runningApp, report func(ok bool, msg string)) {
 	select {
 	case <-ctx.Done():
 		return
@@ -59,7 +71,7 @@ func (w *podWorker) probeLoop(ctx context.Context, p *api.Probe, report func(ok 
 	defer ticker.Stop()
 	successes, failures := 0, 0
 	for {
-		err := runProbe(ctx, p, w.env.ports, w.pod.Spec.WorkingDir)
+		err := runProbe(ctx, p, app)
 		if ctx.Err() != nil {
 			return
 		}
@@ -83,12 +95,12 @@ func (w *podWorker) probeLoop(ctx context.Context, p *api.Probe, report func(ok 
 }
 
 // runProbe executes a probe once.
-func runProbe(ctx context.Context, p *api.Probe, ports map[string]int, dir string) error {
+func runProbe(ctx context.Context, p *api.Probe, app *runningApp) error {
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(p.TimeoutSeconds)*time.Second)
 	defer cancel()
 	switch {
 	case p.HTTPGet != nil:
-		port, err := resolvePort(p.HTTPGet.Port, ports)
+		port, err := resolvePort(p.HTTPGet.Port, app.ports)
 		if err != nil {
 			return err
 		}
@@ -108,7 +120,7 @@ func runProbe(ctx context.Context, p *api.Probe, ports map[string]int, dir strin
 		}
 		return nil
 	case p.TCPSocket != nil:
-		port, err := resolvePort(p.TCPSocket.Port, ports)
+		port, err := resolvePort(p.TCPSocket.Port, app.ports)
 		if err != nil {
 			return err
 		}
@@ -119,10 +131,14 @@ func runProbe(ctx context.Context, p *api.Probe, ports map[string]int, dir strin
 		}
 		return conn.Close()
 	case p.Exec != nil:
-		cmd := exec.CommandContext(ctx, p.Exec.Command[0], p.Exec.Command[1:]...)
-		cmd.Dir, cmd.Env = dir, inheritedEnv()
-		if out, err := cmd.CombinedOutput(); err != nil {
-			return fmt.Errorf("exec %v: %v: %s", p.Exec.Command, err, text.Shorten(string(out), 200))
+		argv := expandAll(p.Exec.Command, app.vars)
+		cmd := exec.Command(argv[0], argv[1:]...)
+		cmd.Dir, cmd.Env = app.dir, app.env
+		var out bytes.Buffer
+		cmd.Stdout, cmd.Stderr = &out, &out
+		if err := proctree.Run(ctx, cmd); err != nil {
+			// The command as it was written: values may come from a secret.
+			return fmt.Errorf("exec %v: %w: %s", p.Exec.Command, err, text.Shorten(out.String(), 200))
 		}
 		return nil
 	}

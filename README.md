@@ -382,6 +382,7 @@ internal/
   demoapp/           built-in demo web app (`flotilla demo-app`)
   sysinfo/           memory detection for Windows, macOS, Linux
   atomicfile/        crash-safe file replacement
+  proctree/          ends an app together with every process it has started
 examples/            example manifests
 test/e2e/            full in-process cluster test with real processes
 ```

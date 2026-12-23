@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/Orestmega/flotilla/internal/proctree"
 	"github.com/Orestmega/flotilla/internal/text"
 	"github.com/Orestmega/flotilla/pkg/api"
 )
@@ -214,11 +215,11 @@ func lockDir(dir string) func() {
 
 func runLogged(ctx context.Context, logw io.Writer, dir string, name string, args ...string) error {
 	fmt.Fprintf(logw, "[flotilla] $ %s %s\n", name, text.HideCredentials(strings.Join(args, " ")))
-	cmd := exec.CommandContext(ctx, name, args...)
+	cmd := exec.Command(name, args...)
 	cmd.Dir = dir
 	cmd.Stdout, cmd.Stderr = logw, logw
 	cmd.Env = append(inheritedEnv(), "GIT_TERMINAL_PROMPT=0")
-	if err := cmd.Run(); err != nil {
+	if err := proctree.Run(ctx, cmd); err != nil {
 		if _, lookErr := exec.LookPath(name); lookErr != nil {
 			return fmt.Errorf("%s is not installed on computer %s", name, hostnameOr("this computer"))
 		}
