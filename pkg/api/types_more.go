@@ -267,6 +267,9 @@ type Secret struct {
 	TypeMeta `json:",inline"`
 	Metadata ObjectMeta        `json:"metadata"`
 	Data     map[string]string `json:"data,omitempty"`
+	// Unreadable names the keys whose values cannot be decrypted, because
+	// the key file was replaced. Lists show them empty; it is never stored.
+	Unreadable []string `json:"unreadable,omitempty"`
 }
 
 func (*Secret) GetKind() string              { return KindSecret }

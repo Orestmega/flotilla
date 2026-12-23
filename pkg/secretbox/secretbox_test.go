@@ -12,11 +12,15 @@ func TestSealOpen(t *testing.T) {
 		t.Fatal(err)
 	}
 	sealed := b.Seal("hunter2")
-	if !IsSealed(sealed) || strings.Contains(sealed, "hunter2") {
+	if !strings.HasPrefix(sealed, "enc:v1:") || strings.Contains(sealed, "hunter2") {
 		t.Fatalf("value not encrypted: %q", sealed)
 	}
-	if b.Seal(sealed) != sealed {
-		t.Fatal("double encryption")
+	// Users may enter text that looks encrypted, even a copy of real one.
+	for _, text := range []string{"enc:v1:", "enc:v1:zzz", sealed} {
+		again := b.Seal(text)
+		if got, err := b.Open(again); again == text || err != nil || got != text {
+			t.Fatalf("%q became %q (%v)", text, got, err)
+		}
 	}
 	if b.Seal("hunter2") == sealed {
 		t.Fatal("nonce reuse: same ciphertext twice")
@@ -25,8 +29,11 @@ func TestSealOpen(t *testing.T) {
 	if err != nil || plain != "hunter2" {
 		t.Fatalf("open: %q %v", plain, err)
 	}
-	if v, _ := b.Open("not encrypted"); v != "not encrypted" {
-		t.Fatal("plain values must pass through")
+	// Version 0.1.0 did not encrypt such text, so it is in the database as it is.
+	for _, text := range []string{"not encrypted", "", "enc:v1:", "enc:v1:zzz", "enc:v1:not base64!", "enc:v1:dG9vIHNob3J0"} {
+		if v, err := b.Open(text); err != nil || v != text {
+			t.Fatalf("plain value %q became %q (%v)", text, v, err)
+		}
 	}
 
 	// The key is persisted and reused.

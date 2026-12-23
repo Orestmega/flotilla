@@ -100,9 +100,7 @@ func (s *Server) applyObject(access Checker, obj api.Object) (action, change str
 	if err := s.admit(access, obj); err != nil {
 		return "", "", err
 	}
-	if err := s.open(cur); err != nil {
-		return "", "", err
-	}
+	_ = s.open(cur)
 	obj.GetObjectMeta().ResourceVersion = 0 // last write wins
 	_, changed, err := s.updateObject(obj)
 	if !changed {

@@ -55,9 +55,10 @@ func New(key []byte) (*Box, error) {
 	return &Box{aead: aead}, nil
 }
 
-// Seal encrypts s. Empty and already encrypted values are returned unchanged.
+// Seal encrypts s, whatever it looks like. Only an empty value is returned
+// unchanged.
 func (b *Box) Seal(s string) string {
-	if b == nil || s == "" || strings.HasPrefix(s, prefix) {
+	if b == nil || s == "" {
 		return s
 	}
 	nonce := make([]byte, b.aead.NonceSize())
@@ -66,19 +67,17 @@ func (b *Box) Seal(s string) string {
 	return prefix + base64.RawStdEncoding.EncodeToString(out)
 }
 
-// Open decrypts s. Values that are not encrypted are returned unchanged.
+// Open decrypts a value from Seal. Other text is returned unchanged:
+// version 0.1.0 stored a value that began like an encrypted one as it was.
 func (b *Box) Open(s string) (string, error) {
-	if b == nil || !strings.HasPrefix(s, prefix) {
+	if b == nil {
 		return s, nil
 	}
-	raw, err := base64.RawStdEncoding.DecodeString(strings.TrimPrefix(s, prefix))
-	if err != nil {
-		return "", err
+	raw, ok := b.sealed(s)
+	if !ok {
+		return s, nil
 	}
 	n := b.aead.NonceSize()
-	if len(raw) < n {
-		return "", errors.New("ciphertext too short")
-	}
 	plain, err := b.aead.Open(nil, raw[:n], raw[n:], nil)
 	if err != nil {
 		return "", errors.New("cannot decrypt value (was the secret key replaced?)")
@@ -86,5 +85,12 @@ func (b *Box) Open(s string) (string, error) {
 	return string(plain), nil
 }
 
-// IsSealed reports whether s is an encrypted value.
-func IsSealed(s string) bool { return strings.HasPrefix(s, prefix) }
+// sealed returns the encrypted bytes of s, if it can come from Seal.
+func (b *Box) sealed(s string) (raw []byte, ok bool) {
+	text, ok := strings.CutPrefix(s, prefix)
+	if !ok {
+		return nil, false
+	}
+	raw, err := base64.RawStdEncoding.DecodeString(text)
+	return raw, err == nil && len(raw) > b.aead.NonceSize()+b.aead.Overhead()
+}

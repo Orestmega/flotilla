@@ -181,9 +181,11 @@ func (s *Server) handleList(w http.ResponseWriter, r *http.Request) {
 			writeStoreError(w, err)
 			return
 		}
+		// One lost value must not hide everything else.
 		if err := s.open(obj); err != nil {
-			writeStoreError(w, err)
-			return
+			if ch, ok := obj.(*api.NotificationChannel); ok {
+				ch.Status.LastError = err.Error()
+			}
 		}
 		if !sel.Matches(obj.GetObjectMeta().Labels) || !access.Allowed("list", ri.Plural, api.ProjectOf(obj.GetObjectMeta())) {
 			continue
@@ -310,7 +312,8 @@ func (s *Server) handleUpdate(w http.ResponseWriter, r *http.Request) {
 	if !s.authorizeObject(w, r, "update", ri.Plural, ri.Kind, name) || !s.authorize(w, r, "update", ri.Plural, api.ProjectOf(meta)) {
 		return
 	}
-	if cur := ri.New(); s.store.Get(ri.Kind, name, cur) == nil && s.open(cur) == nil {
+	if cur := ri.New(); s.store.Get(ri.Kind, name, cur) == nil {
+		_ = s.open(cur)
 		next := ri.New()
 		if b, err := json.Marshal(obj); err == nil && json.Unmarshal(b, next) == nil {
 			api.SetDefaults(next)
@@ -344,9 +347,7 @@ func (s *Server) updateObject(obj api.Object) (api.Object, bool, error) {
 		if err := s.store.Get(ri.Kind, meta.Name, cur); err != nil {
 			return nil, false, err
 		}
-		if err := s.open(cur); err != nil {
-			return nil, false, err
-		}
+		_ = s.open(cur) // a lost value can be entered again
 		cm := cur.GetObjectMeta()
 		if requestedRV != 0 && requestedRV != cm.ResourceVersion {
 			return nil, false, store.ErrConflict

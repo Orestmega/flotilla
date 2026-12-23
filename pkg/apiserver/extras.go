@@ -1,12 +1,14 @@
 package apiserver
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -28,33 +30,39 @@ func (s *Server) seal(obj api.Object) {
 		for k, v := range o.Data {
 			o.Data[k] = box.Seal(v)
 		}
+		o.Unreadable = nil
 	case *api.NotificationChannel:
 		o.Spec.URL = box.Seal(o.Spec.URL)
 		o.Spec.TelegramToken = box.Seal(o.Spec.TelegramToken)
 	}
 }
 
-// open decrypts the sensitive fields of obj in place.
+// open decrypts the sensitive fields of obj in place. Values that cannot be
+// decrypted become empty, and the error says why. Whoever only needs the
+// rest of the object can ignore it.
 func (s *Server) open(obj api.Object) error {
 	box := s.opts.Secrets
 	if box == nil {
 		return nil
 	}
-	var err error
 	switch o := obj.(type) {
 	case *api.Secret:
+		var lost error
 		for k, v := range o.Data {
-			if o.Data[k], err = box.Open(v); err != nil {
-				return err
+			plain, err := box.Open(v)
+			if err != nil {
+				lost = err
+				o.Unreadable = append(o.Unreadable, k)
 			}
+			o.Data[k] = plain
 		}
+		slices.Sort(o.Unreadable)
+		return lost
 	case *api.NotificationChannel:
-		if o.Spec.URL, err = box.Open(o.Spec.URL); err != nil {
-			return err
-		}
-		if o.Spec.TelegramToken, err = box.Open(o.Spec.TelegramToken); err != nil {
-			return err
-		}
+		var err1, err2 error
+		o.Spec.URL, err1 = box.Open(o.Spec.URL)
+		o.Spec.TelegramToken, err2 = box.Open(o.Spec.TelegramToken)
+		return cmp.Or(err1, err2)
 	}
 	return nil
 }
