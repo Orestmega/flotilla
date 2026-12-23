@@ -10,13 +10,17 @@ package audit
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 
+	"github.com/Orestmega/flotilla/internal/atomicfile"
 	"github.com/Orestmega/flotilla/internal/text"
 )
 
@@ -25,7 +29,7 @@ const (
 	FileName = "audit.log"
 
 	keepInMemory = 5000
-	maxFileSize  = 8 << 20 // trimmed to the newest entries beyond this
+	maxFileSize  = 8 << 20 // the older half is dropped beyond this
 )
 
 // Entry is one recorded action.
@@ -76,29 +80,40 @@ func (e *Entry) limit() {
 type Log struct {
 	path   string
 	mu     sync.Mutex
-	recent []Entry
+	recent []Entry // at least the newest keepInMemory entries
 	file   *os.File
 	size   int64
+	trimAt int64 // the size at which the file is trimmed
+	torn   bool  // the file does not end with a complete line
 }
 
 // Open loads the newest entries of dataDir/audit.log and opens it for appending.
 func Open(dataDir string) (*Log, error) {
-	l := &Log{path: filepath.Join(dataDir, FileName)}
+	l := &Log{path: filepath.Join(dataDir, FileName), trimAt: maxFileSize}
 	if f, err := os.Open(l.path); err == nil {
-		sc := bufio.NewScanner(f)
-		sc.Buffer(make([]byte, 64*1024), 1<<20)
-		for sc.Scan() {
-			var e Entry
-			if json.Unmarshal(sc.Bytes(), &e) == nil {
-				l.remember(e)
-			}
-		}
+		l.load(f)
 		_ = f.Close()
 	}
 	if err := l.reopen(); err != nil {
 		return nil, err
 	}
 	return l, nil
+}
+
+func (l *Log) load(file io.Reader) {
+	r := bufio.NewReaderSize(file, 64*1024)
+	for {
+		line, err := r.ReadBytes('\n')
+		var e Entry
+		if json.Unmarshal(line, &e) == nil {
+			e.limit()
+			l.remember(e)
+		}
+		if err != nil {
+			l.torn = len(line) > 0
+			return
+		}
+	}
 }
 
 func (l *Log) reopen() error {
@@ -117,8 +132,10 @@ func (l *Log) reopen() error {
 
 func (l *Log) remember(e Entry) {
 	l.recent = append(l.recent, e)
-	if len(l.recent) > keepInMemory {
-		l.recent = append(l.recent[:0:0], l.recent[len(l.recent)-keepInMemory:]...)
+	if len(l.recent) == 2*keepInMemory {
+		// Forget the older half once in a while. Forgetting one entry each
+		// time would copy all the others each time.
+		l.recent = slices.Clone(l.recent[keepInMemory:])
 	}
 }
 
@@ -141,40 +158,44 @@ func (l *Log) Record(e Entry) {
 	if l.file == nil {
 		return
 	}
-	n, _ := l.file.Write(append(b, '\n'))
+	b = append(b, '\n')
+	if l.torn {
+		// A crash or a full disk cut the last line. Without a line break
+		// this entry would become part of it.
+		b = append([]byte{'\n'}, b...)
+	}
+	n, err := l.file.Write(b)
+	l.torn = err != nil
 	l.size += int64(n)
-	if l.size > maxFileSize {
+	if l.size > l.trimAt {
 		l.trim()
 	}
 }
 
-// trim rewrites the file with the newest entries that fit in half the
-// size limit. Must hold l.mu.
+// trim drops the older half of the file. Must hold l.mu.
 func (l *Log) trim() {
-	_ = l.file.Close()
-	var lines [][]byte
-	size := 0
-	for i := len(l.recent) - 1; i >= 0; i-- {
-		b, _ := json.Marshal(l.recent[i])
-		if size+len(b)+1 > maxFileSize/2 {
-			break
-		}
-		size += len(b) + 1
-		lines = append(lines, b)
+	_ = l.file.Close() // Windows does not replace open files
+	l.file = nil
+	err := dropOlderHalf(l.path)
+	if l.reopen() != nil {
+		return
 	}
-	tmp := l.path + ".tmp"
-	if f, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600); err == nil {
-		w := bufio.NewWriter(f)
-		for i := len(lines) - 1; i >= 0; i-- {
-			_, _ = w.Write(append(lines[i], '\n'))
-		}
-		_ = w.Flush()
-		_ = f.Close()
-		_ = os.Rename(tmp, l.path)
+	l.trimAt = maxFileSize
+	if err != nil {
+		// Another program has the file open, for example. Go on with the
+		// long file and try again later, not at every entry.
+		l.trimAt = l.size + maxFileSize/8
 	}
-	if err := l.reopen(); err != nil {
-		l.file = nil
+}
+
+func dropOlderHalf(path string) error {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return err
 	}
+	b = b[max(len(b)-maxFileSize/2, 0):]
+	b = b[bytes.IndexByte(b, '\n')+1:] // begin with a complete line
+	return atomicfile.Write(path, b, 0o600)
 }
 
 // Close closes the file.
