@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/Orestmega/flotilla/pkg/api"
@@ -61,7 +60,7 @@ type HTTP struct {
 
 // NewHTTP creates the HTTP layer for a store.
 func NewHTTP(s *Store, access Access) *HTTP {
-	return &HTTP{Store: s, Access: access, limiter: limiter{entries: map[string]*limitEntry{}}}
+	return &HTTP{Store: s, Access: access, limiter: limiter{now: time.Now, entries: map[string]*limitEntry{}}}
 }
 
 // Handler serves /api/auth/*.
@@ -247,34 +246,38 @@ func (h *HTTP) setup(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
-// throttled answers 429 when an address failed too often.
-func (h *HTTP) throttled(w http.ResponseWriter, r *http.Request) bool {
-	if wait := h.limiter.blocked(clientIP(r)); wait > 0 {
+// attempt runs check, which compares a secret (the password of account, or
+// an invite link), unless the caller failed too often. It reports whether
+// the secret was right; if not, the request has been answered.
+func (h *HTTP) attempt(w http.ResponseWriter, r *http.Request, account string, check func() error) bool {
+	from := clientNetwork(r)
+	if wait := h.limiter.start(from, account); wait > 0 {
 		w.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())+1))
 		writeErr(w, http.StatusTooManyRequests, "TooManyAttempts", "too many failed attempts, try again later")
-		return true
+		return false
 	}
-	return false
+	err := check()
+	h.limiter.finish(from, account, err)
+	if err != nil {
+		h.storeError(w, err)
+	}
+	return err == nil
 }
 
+// inviteLinks is the "account" of attempts to use an invite link. It is not
+// a valid user name.
+const inviteLinks = "invite links"
+
 func (h *HTTP) login(w http.ResponseWriter, r *http.Request) {
-	if h.throttled(w, r) {
-		return
-	}
 	req, ok := decode[credentials](w, r)
 	if !ok {
 		return
 	}
 	name := strings.TrimSpace(strings.ToLower(req.Username))
 	noteActor(r, KindUser, name, "")
-	if err := h.Store.Login(name, req.Password); err != nil {
-		if !errors.Is(err, ErrDisabled) {
-			h.limiter.fail(clientIP(r))
-		}
-		h.storeError(w, err)
+	if !h.attempt(w, r, name, func() error { return h.Store.Login(name, req.Password) }) {
 		return
 	}
-	h.limiter.reset(clientIP(r))
 	h.setCookie(w, r, name)
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
@@ -287,24 +290,19 @@ func (h *HTTP) logout(w http.ResponseWriter, _ *http.Request) {
 // createUserToken trades a user name and password for a personal API token
 // ("flotilla login").
 func (h *HTTP) createUserToken(w http.ResponseWriter, r *http.Request) {
-	if h.throttled(w, r) {
-		return
-	}
 	req, ok := decode[credentials](w, r)
 	if !ok {
 		return
 	}
 	name := strings.TrimSpace(strings.ToLower(req.Username))
 	noteActor(r, KindUser, name, "")
-	tok, err := h.Store.CreateUserToken(name, req.Password, req.Label)
-	if err != nil {
-		if errors.Is(err, ErrWrongPassword) {
-			h.limiter.fail(clientIP(r))
-		}
-		h.storeError(w, err)
+	var tok string
+	if !h.attempt(w, r, name, func() (err error) {
+		tok, err = h.Store.CreateUserToken(name, req.Password, req.Label)
+		return err
+	}) {
 		return
 	}
-	h.limiter.reset(clientIP(r))
 	writeJSON(w, http.StatusCreated, map[string]string{"token": tok, "username": name})
 }
 
@@ -322,41 +320,41 @@ func (h *HTTP) revokeCurrentToken(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *HTTP) lookupInvite(w http.ResponseWriter, r *http.Request) {
-	if h.throttled(w, r) {
-		return
-	}
-	info, ok := h.Store.LookupInvite(r.URL.Query().Get("token"))
-	if !ok {
-		h.limiter.fail(clientIP(r))
-		h.storeError(w, ErrInviteInvalid)
+	var info InviteInfo
+	if !h.attempt(w, r, inviteLinks, func() error {
+		var ok bool
+		if info, ok = h.Store.LookupInvite(r.URL.Query().Get("token")); !ok {
+			return ErrInviteInvalid
+		}
+		return nil
+	}) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"role": info.Role, "project": info.Project, "expires": info.Expires, "minPasswordLength": MinPasswordLength})
 }
 
 func (h *HTTP) join(w http.ResponseWriter, r *http.Request) {
-	if h.throttled(w, r) {
-		return
-	}
 	req, ok := decode[credentials](w, r)
 	if !ok {
 		return
 	}
 	name := strings.TrimSpace(strings.ToLower(req.Username))
 	noteActor(r, KindUser, name, name)
-	info, err := h.Store.AcceptInvite(req.Token, name, req.Password)
-	if errors.Is(err, ErrInviteInvalid) {
-		h.limiter.fail(clientIP(r))
+	var info InviteInfo
+	if !h.attempt(w, r, inviteLinks, func() (err error) {
+		info, err = h.Store.AcceptInvite(req.Token, name, req.Password)
+		return err
+	}) {
+		return
 	}
-	if e := audit.From(r.Context()); e != nil && err == nil {
+	if e := audit.From(r.Context()); e != nil {
 		e.Project, e.Detail = info.Project, "role: "+info.Role
 	}
-	if err == nil && h.Access != nil {
-		err = h.Access.Bind(Identity{Kind: KindUser, Name: name}, info.Role, info.Project)
-	}
-	if err != nil {
-		h.storeError(w, err)
-		return
+	if h.Access != nil {
+		if err := h.Access.Bind(Identity{Kind: KindUser, Name: name}, info.Role, info.Project); err != nil {
+			h.storeError(w, err)
+			return
+		}
 	}
 	h.setCookie(w, r, name)
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
@@ -401,8 +399,7 @@ func (h *HTTP) changePassword(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if err := h.Store.ChangePassword(id.Name, req.Current, req.New); err != nil {
-		h.storeError(w, err)
+	if !h.attempt(w, r, id.Name, func() error { return h.Store.ChangePassword(id.Name, req.Current, req.New) }) {
 		return
 	}
 	h.setCookie(w, r, id.Name) // the old session is no longer valid
@@ -718,58 +715,6 @@ func roleDetail(role string) string {
 		return ""
 	}
 	return "role: " + role
-}
-
-// ---------------------------------------------------------------- brute-force protection
-
-type limitEntry struct {
-	failures int
-	until    time.Time
-}
-
-type limiter struct {
-	mu      sync.Mutex
-	entries map[string]*limitEntry
-}
-
-const freeAttempts = 5
-
-func (l *limiter) blocked(ip string) time.Duration {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if e := l.entries[ip]; e != nil {
-		return time.Until(e.until)
-	}
-	return 0
-}
-
-func (l *limiter) fail(ip string) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	e := l.entries[ip]
-	if e == nil {
-		e = &limitEntry{}
-		l.entries[ip] = e
-	}
-	e.failures++
-	if e.failures >= freeAttempts {
-		penalty := 30 * time.Second << min(e.failures-freeAttempts, 5) // 30s .. 16m
-		e.until = time.Now().Add(penalty)
-	}
-}
-
-func (l *limiter) reset(ip string) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	delete(l.entries, ip)
-}
-
-func clientIP(r *http.Request) string {
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		return r.RemoteAddr
-	}
-	return host
 }
 
 // ---------------------------------------------------------------- JSON helpers
