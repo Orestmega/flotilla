@@ -370,12 +370,11 @@ dl.info dd > code:only-child { display: inline-block; max-width: 100%; padding: 
 .meter { margin: 9px 0; }
 .meter-label { display: flex; justify-content: space-between; font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .meter-label b { color: var(--text); font-weight: 550; }
-.bar { --c: var(--accent); height: 6px; background: color-mix(in srgb, var(--c) 14%, var(--panel-2)); border-radius: 99px; overflow: hidden; margin-top: 5px; position: relative; }
+.bar { --c: var(--accent); display: block; height: 6px; background: color-mix(in srgb, var(--c) 14%, var(--panel-2)); border-radius: 99px; overflow: hidden; margin-top: 5px; container-type: inline-size; }
 .bar.mem { --c: var(--violet); }
-.bar.big { height: 8px; margin-top: 4px; }
-.bar > div { height: 100%; background: var(--c); border-radius: 99px; transition: width .7s cubic-bezier(.3, 0, .2, 1), background .3s; }
-.bar > div.high { background: var(--warn); }
-.bar > div.full { background: var(--bad); }
+.bar > i { display: block; height: 100%; background: var(--c); border-radius: 99px; transition: translate .7s cubic-bezier(.3, 0, .2, 1), background .3s; }
+.bar > i.high { background: var(--warn); }
+.bar > i.full { background: var(--bad); }
 .labels { margin-top: 10px; display: flex; flex-wrap: wrap; gap: 4px; }
 .label { font-size: 11px; font-family: var(--mono); background: var(--panel-2); border: 1px solid var(--border); border-radius: 5px; padding: 0 6px; color: var(--muted); }
 .usage { font-family: var(--mono); font-size: 12px; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
@@ -389,15 +388,16 @@ dl.info dd > code:only-child { display: inline-block; max-width: 100%; padding: 
 .chart-head .faint { font-size: 12px; }
 .chart-key { align-self: center; width: 12px; height: 2px; border-radius: 2px; background: var(--c); }
 .chart-y { position: relative; height: var(--h); }
-.chart-y span { position: absolute; right: 10px; transform: translateY(-50%); font-size: 11px; color: var(--faint); white-space: nowrap; font-variant-numeric: tabular-nums; transition: top var(--glide); animation: fade .4s; }
-.chart-plot { position: relative; height: var(--h); border-bottom: 1px solid var(--border-2); touch-action: pan-y; }
-.chart-plot > svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; clip-path: inset(-4px 0 0); }
+.chart-y span { position: absolute; right: 10px; top: -8px; line-height: 16px; font-size: 11px; color: var(--faint); white-space: nowrap; font-variant-numeric: tabular-nums; transition: transform var(--glide); animation: fade .4s; }
+.chart-plot { position: relative; height: var(--h); border-bottom: 1px solid var(--border-2); touch-action: pan-y; container-type: inline-size; }
+.chart-frame { position: absolute; inset: 0; clip-path: inset(-4px 0 0); }
+.chart-frame svg { display: block; width: 100%; height: 100%; overflow: visible; transform-origin: 0 0; }
 .chart-plot i { position: absolute; pointer-events: none; }
-.chart-grid i { left: 0; right: 0; height: 1px; background: var(--border); transition: top var(--glide); animation: fade .4s; }
+.chart-grid i { top: 0; left: 0; right: 0; height: 1px; background: var(--border); transition: transform var(--glide); animation: fade .4s; }
 .chart-line { fill: none; stroke: var(--c); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; }
 .chart-area { fill: var(--c); fill-opacity: .1; }
 .chart-end, .chart-mark { width: 8px; height: 8px; margin: -4px 0 0 -4px; border-radius: 50%; background: var(--c); box-shadow: 0 0 0 2px var(--panel); }
-.chart-end { transition: top var(--glide); opacity: 0; }
+.chart-end { top: 0; transition: transform var(--glide); opacity: 0; }
 .chart.live .chart-end { opacity: 1; }
 @keyframes fade { from { opacity: 0; } }
 .chart-cursor { top: 0; bottom: 0; width: 1px; background: var(--faint); }
@@ -408,8 +408,8 @@ dl.info dd > code:only-child { display: inline-block; max-width: 100%; padding: 
 .chart-tip.flip { transform: translateX(-100%); margin-left: -12px; }
 .chart-tip b { font-weight: 600; }
 .chart-tip span { color: var(--faint); }
-.chart-x { grid-column: 2; position: relative; height: 22px; }
-.chart-x span { position: absolute; top: 6px; transform: translateX(-50%); font-size: 11px; color: var(--faint); font-variant-numeric: tabular-nums; transition: left var(--glide), opacity .3s; animation: fade .4s; }
+.chart-x { grid-column: 2; position: relative; height: 22px; container-type: inline-size; }
+.chart-x span { position: absolute; top: 6px; left: -30px; width: 60px; text-align: center; font-size: 11px; color: var(--faint); font-variant-numeric: tabular-nums; transition: transform var(--glide), opacity .3s; animation: fade .4s; }
 .chart-x span.off { opacity: 0; }
 .chart-waiting { display: none; position: absolute; inset: 0; align-items: center; justify-content: center; text-align: center; color: var(--faint); font-size: 13px; }
 .chart.no-data .chart-waiting { display: flex; }
@@ -778,10 +778,9 @@ button.tag:hover { border-color: var(--border-2); color: var(--text); }
 .map-meters { display: flex; gap: 10px; margin-left: auto; }
 .map-meter { display: inline-flex; align-items: center; gap: 5px; font: 11px var(--mono); color: var(--muted); }
 .map-meter-label { color: var(--faint); }
-.map-meter-bar { width: 34px; height: 4px; border-radius: 2px; background: var(--border); overflow: hidden; }
-.map-meter-bar > span { display: block; height: 100%; background: var(--ok); transition: width .6s ease; }
-.map-meter.warn .map-meter-bar > span { background: var(--warn); }
-.map-meter.bad .map-meter-bar > span { background: var(--bad); }
+.map-meter .bar { --c: var(--ok); flex: none; width: 34px; height: 4px; margin: 0; background: var(--border); }
+.map-meter.warn .bar > i { background: var(--warn); }
+.map-meter.bad .bar > i { background: var(--bad); }
 .map-groups { display: flex; flex-direction: column; gap: 10px; padding: 12px; }
 .map-group-name { display: flex; align-items: center; gap: 6px; font-size: 12px; margin-bottom: 6px; }
 .map-group-name a { color: var(--muted); text-decoration: none; }
@@ -904,7 +903,6 @@ a.stat-card:hover .stat-label .icon { color: var(--accent-2); }
 a.card:hover { transform: translateY(-1px); }
 tbody tr td:first-child { transition: box-shadow .15s; }
 tbody tr.clickable:hover td:first-child { box-shadow: inset 2px 0 0 var(--accent); }
-.bar > div, .map-meter-bar > span { transform-origin: left center; }
 .progress span { transition: background .3s, border-color .3s, transform .2s; }
 .avatar { transition: transform .2s var(--ease-out); }
 tr:hover .avatar, .name-cell:hover .avatar { transform: rotate(-6deg) scale(1.05); }

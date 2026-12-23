@@ -71,12 +71,14 @@ export function liveChart({ tone, label, format, axis = format, units, floor = 0
   const yAxis = el("div", "chart-y");
   const plot = el("div", "chart-plot");
   const grid = el("div", "chart-grid");
+  const frame = el("div", "chart-frame"); // cuts off what glides out of the chart
   const picture = svg("svg", { viewBox: `0 0 ${W} ${height}`, preserveAspectRatio: "none", "aria-hidden": "true" });
   const curve = svg("g");
   const area = svg("path", { class: "chart-area" });
   const line = svg("path", { class: "chart-line" });
   curve.append(area, line);
   picture.append(curve);
+  frame.append(picture);
   const end = el("i", "chart-end");
   const cursor = el("i", "chart-cursor");
   const mark = el("i", "chart-mark");
@@ -84,7 +86,7 @@ export function liveChart({ tone, label, format, axis = format, units, floor = 0
   const tipValue = el("b"), tipTime = el("span");
   tip.append(tipValue, tipTime);
   const waiting = el("div", "chart-waiting", words.waiting);
-  plot.append(grid, picture, cursor, end, mark, tip, waiting);
+  plot.append(grid, frame, cursor, end, mark, tip, waiting);
   const xAxis = el("div", "chart-x");
   root.append(yAxis, plot, xAxis);
 
@@ -97,10 +99,11 @@ export function liveChart({ tone, label, format, axis = format, units, floor = 0
   let view = null; // what is on screen: {t0, t1, max, points}
   let at = -1; // the point under the cursor
   let pointer = null; // where the mouse is, 0..1 of the width
+  let gliding = null; // the running animation of the curve
   const gridLines = new Map(), yLabels = new Map(), xLabels = new Map();
 
-  const px = (t) => ((t - view.t0) / (view.t1 - view.t0)) * 100;
-  const py = (v) => (1 - Math.min(v, view.max) / view.max) * 100;
+  const px = (t) => ((t - view.t0) / (view.t1 - view.t0)) * 100; // % of the width
+  const py = (v) => (1 - Math.min(v, view.max) / view.max) * height; // pixels from the top
 
   function update(points, { now = 0, cap } = {}) {
     root.classList.toggle("no-data", points.length < 2);
@@ -118,26 +121,35 @@ export function liveChart({ tone, label, format, axis = format, units, floor = 0
     const before = view;
     view = { t0: Math.min(points[0][0], t1 - MIN_SPAN), t1, max: scale.max, points, cap };
 
-    const paths = splitGaps(points, GAP).map((run) => run.map(([t, v]) => [(px(t) / 100) * W, (py(v) / 100) * height]));
+    const paths = splitGaps(points, GAP).map((run) => run.map(([t, v]) => [(px(t) / 100) * W, py(v)]));
     const top = paths.map(smoothLine);
     line.setAttribute("d", top.join(""));
     area.setAttribute("d", top.map((d, i) => `${d}L${paths[i][paths[i].length - 1][0]},${height}L${paths[i][0][0]},${height}Z`).join(""));
     const move = before && glide(before, view, W, height);
+    gliding?.cancel();
     if (move && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
-      curve.getAnimations().forEach((a) => a.cancel());
-      curve.animate([{ transform: `matrix(${move.join(",")})` }, { transform: "matrix(1,0,0,1,0,0)" }], GLIDE);
+      const [sx, , , sy, tx, ty] = move;
+      // Nearly always the curve just moves on: then the finished picture is
+      // shifted, which costs almost nothing. When the scale changes, the curve
+      // is drawn anew for every frame, so that its line stays equally thick.
+      gliding = Math.max(Math.abs(sx - 1), Math.abs(sy - 1)) < 0.02
+        ? picture.animate({ transform: [`translate(${(tx / W) * 100}cqw, ${ty}px) scale(${sx}, ${sy})`, "translate(0cqw, 0px) scale(1, 1)"] }, GLIDE)
+        : curve.animate({ transform: [`matrix(${move.join(",")})`, "matrix(1,0,0,1,0,0)"] }, GLIDE);
     }
 
-    syncTicks(grid, gridLines, scale.ticks, () => el("i"), (e, v) => { e.style.top = `${py(v)}%`; });
-    syncTicks(yAxis, yLabels, scale.ticks, (v) => el("span", "", axis(v)), (e, v) => { e.style.top = `${py(v)}%`; });
+    // Transforms here as well: other ways to move things would have the whole
+    // page laid out for every frame, and this comes back every few seconds.
+    const down = (e, v) => { e.style.transform = `translateY(${Math.round(py(v))}px)`; };
+    syncTicks(grid, gridLines, scale.ticks, () => el("i"), down);
+    syncTicks(yAxis, yLabels, scale.ticks, (v) => el("span", "", axis(v)), down);
     syncTicks(xAxis, xLabels, timeTicks(view.t0, view.t1), (t) => el("span", "", clock(t)), (e, t) => {
-      e.style.left = `${px(t)}%`;
+      e.style.transform = `translateX(${px(t)}cqw)`;
       e.classList.toggle("off", px(t) < 4 || px(t) > 96);
     });
 
     const live = t1 - last[0] <= STALE;
     end.style.left = `${px(last[0])}%`;
-    end.style.top = `${py(last[1])}%`;
+    end.style.transform = `translateY(${py(last[1])}px)`;
     root.classList.toggle("live", live);
     if (live && before) beat(end, 250);
     headNow.textContent = live ? format(last[1]) : "—";
@@ -155,7 +167,7 @@ export function liveChart({ tone, label, format, axis = format, units, floor = 0
     const [t, v] = view.points[i];
     const x = px(t);
     for (const e of [cursor, mark, tip]) e.style.left = `${x}%`;
-    mark.style.top = `${py(v)}%`;
+    mark.style.top = `${py(v)}px`;
     tip.classList.toggle("flip", x > 60);
     tipValue.textContent = format(v);
     tipTime.textContent = clock(t, true);

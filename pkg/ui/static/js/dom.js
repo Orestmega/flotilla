@@ -132,12 +132,23 @@ export function pill(text, cls = "info", title) {
 /** level(percent): how worrying a share of something limited is. */
 export const level = (pct) => (pct > 95 ? "full" : pct > 80 ? "high" : "");
 
-/** meter("Memory", used, total, fmtMem, "mem"): a labelled bar; tone "mem" gives it the memory colour. */
+/** share(used, total) is a percentage between 0 and 100. */
+export const share = (used, total) => (total > 0 ? Math.min(100, (used / total) * 100) : 0);
+
+/**
+ * loadBar(percent, "mem"): a bar that is filled so far; tone "mem" gives it
+ * the memory colour. The filling is as wide as the bar and shifted to the
+ * left, because that can glide without laying the page out for every frame.
+ */
+export function loadBar(pct, tone = "") {
+  return h("span", { class: `bar ${tone}` }, h("i", { class: level(pct), style: { translate: `${pct - 100}cqw` } }));
+}
+
+/** meter("Memory", used, total, fmtMem, "mem"): a labelled bar. */
 export function meter(label, used, total, fmt, tone = "") {
-  const pct = total > 0 ? Math.min(100, (used / total) * 100) : 0;
   return h("div", { class: "meter" },
     h("div", { class: "meter-label" }, h("span", null, label), h("span", null, h("b", null, fmt(used)), ` / ${fmt(total)}`)),
-    h("div", { class: `bar ${tone}` }, h("div", { class: level(pct), style: { width: pct + "%" } })));
+    loadBar(share(used, total), tone));
 }
 
 export function empty(text, ...actions) {

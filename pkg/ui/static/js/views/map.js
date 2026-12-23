@@ -1,7 +1,7 @@
 // Cluster map: every computer with the instances running on it, grouped by
 // app, and live traffic lines from services (and their routes) to the
 // instances that serve them.
-import { h, mount, patch, fmtCPU, fmtMem, parseCPU, parseMem, emptyState, pill } from "../dom.js";
+import { h, mount, patch, fmtCPU, fmtMem, parseCPU, parseMem, emptyState, pill, loadBar } from "../dom.js";
 import { icon } from "../icons.js";
 import { t } from "../i18n.js";
 import { state, podOwner, podStatus, podUsage, ownerHref, machine, ingressLabel } from "../state.js";
@@ -113,7 +113,7 @@ export function render(root) {
 
   function meter(label, value, tip) {
     return h("span", { class: `map-meter ${level(value)}`, title: tip },
-      h("span", { class: "map-meter-label" }, label), h("span", { class: "map-meter-bar" }, h("span", { style: { width: value + "%" } })), `${value}%`);
+      h("span", { class: "map-meter-label" }, label), loadBar(value), `${value}%`);
   }
 
   function groups(pods, multi, homes) {

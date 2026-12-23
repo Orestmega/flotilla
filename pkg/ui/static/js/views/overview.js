@@ -1,6 +1,6 @@
 // Overview: health at a glance, live usage, things that need attention.
 import { post, enc } from "../api.js";
-import { h, patch, link, busy, meter, level, parseCPU, parseMem, fmtCPU, fmtMem, toast, avatar, allow, pill } from "../dom.js";
+import { h, patch, link, busy, meter, loadBar, share, parseCPU, parseMem, fmtCPU, fmtMem, toast, avatar, allow, pill } from "../dom.js";
 import { icon, shipLoader } from "../icons.js";
 import { t } from "../i18n.js";
 import { state, appStatus, dsStatus, appPods, appServices, serviceURL, usageOf, problems, machine, ownerHref } from "../state.js";
@@ -84,12 +84,8 @@ function stats() {
   const online = state.nodes.filter((n) => n.status.state === "Ready").length;
   const cap = capacity();
   const last = state.metrics.cluster?.at(-1);
-  const share = (used, total) => {
-    const pct = total ? Math.min(100, (used / total) * 100) : 0;
-    return [[Math.round(pct), h("small", null, "%")], pct];
-  };
-  const [cpu, cpuPct] = share(parseCPU(last?.cpu), cap.cpu), [mem, memPct] = share(parseMem(last?.memory), cap.mem);
-  const bar = (pct, tone) => h("div", { class: `bar ${tone}` }, h("div", { class: level(pct), style: { width: `${pct}%` } }));
+  const cpu = share(parseCPU(last?.cpu), cap.cpu), mem = share(parseMem(last?.memory), cap.mem);
+  const percent = (pct) => [Math.round(pct), h("small", null, "%")];
   return h("div", { class: "stats" },
     stat("apps", t("nav.apps"), "#/apps", [count(apps, "healthy"), h("small", null, ` / ${running}`)],
       notes([[count(apps, "degraded"), "ui.statDegraded", "warn-text"], [count(apps, "updating"), "ui.statUpdating"], [count(apps, "stopped"), "ui.statStopped"]],
@@ -98,8 +94,8 @@ function stats() {
     stat("server", t("nav.nodes"), "#/nodes", [online, h("small", null, ` / ${state.nodes.length}`)],
       notes([[state.nodes.length - online, "ui.statOffline", "bad-text"], [state.nodes.filter((n) => n.spec.unschedulable).length, "ui.statPaused"]], t("ui.statNodesWell")),
       strip(state.nodes.map((n) => (n.status.state !== "Ready" ? "bad" : n.spec.unschedulable ? "warn" : "")))),
-    stat("cpu", t("overview.cpuUsed"), "#/nodes", cpu, t("ui.statCPU", { used: fmtCPU(parseCPU(last?.cpu)), total: fmtCPU(cap.cpu) }), bar(cpuPct, "cpu")),
-    stat("memory", t("overview.memUsed"), "#/nodes", mem, t("ui.statMem", { used: fmtMem(parseMem(last?.memory)), total: fmtMem(cap.mem) }), bar(memPct, "mem")));
+    stat("cpu", t("overview.cpuUsed"), "#/nodes", percent(cpu), t("ui.statCPU", { used: fmtCPU(parseCPU(last?.cpu)), total: fmtCPU(cap.cpu) }), loadBar(cpu)),
+    stat("memory", t("overview.memUsed"), "#/nodes", percent(mem), t("ui.statMem", { used: fmtMem(parseMem(last?.memory)), total: fmtMem(cap.mem) }), loadBar(mem, "mem")));
 }
 
 const PROBLEM_ICONS = { Node: "server", Pod: "layers", Job: "clock", NotificationChannel: "bell" };

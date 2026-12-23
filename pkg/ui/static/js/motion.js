@@ -26,7 +26,8 @@ const seen = new WeakSet();
 function once(el, keyframes, options) {
   if (seen.has(el)) return;
   seen.add(el);
-  el.animate(keyframes, { fill: "backwards", easing: EASE, ...options });
+  const a = el.animate(keyframes, { fill: "backwards", easing: EASE, ...options });
+  a.onfinish = () => a.cancel(); // while it is attached, the graphics card may not take over later ones
 }
 
 function enter(scope, page) {
@@ -54,18 +55,17 @@ function enter(scope, page) {
       once(row, [{ opacity: 0, transform: "translateX(-6px)" }, { opacity: 1, transform: "none" }], { duration: 320, delay: 120 + i * 28 }));
   }
 
-  // meters and progress bars grow from the left
-  for (const bar of scope.querySelectorAll(".bar > div, .strip, .map-meter-bar > span")) {
-    once(bar, [{ transform: "scaleX(0)" }, { transform: "scaleX(1)" }], { duration: 700, delay: 200, fill: "backwards" });
-  }
+  // bars and strips fill from the left
+  for (const el of scope.querySelectorAll(".bar > i")) once(el, [{ translate: "-100cqw" }, {}], { duration: 700, delay: 200 });
+  for (const el of scope.querySelectorAll(".strip")) once(el, [{ transform: "scaleX(0)" }, { transform: "scaleX(1)" }], { duration: 700, delay: 200 });
   // readiness dots light up one by one
   scope.querySelectorAll(".progress").forEach((p) =>
     [...p.children].forEach((dot, i) =>
       once(dot, [{ transform: "scale(0)", opacity: 0 }, { transform: "scale(1)", opacity: 1 }], { duration: 260, delay: 260 + i * 45, easing: "cubic-bezier(.2, 1.6, .4, 1)" })));
 
   // charts draw from left to right
-  for (const svg of scope.querySelectorAll(".chart-plot > svg")) {
-    once(svg, [{ clipPath: "inset(0 100% 0 0)" }, { clipPath: "inset(0 0 0 0)" }], { duration: 900, delay: 150, easing: "cubic-bezier(.4, 0, .2, 1)" });
+  for (const frame of scope.querySelectorAll(".chart-frame")) {
+    once(frame, [{ clipPath: "inset(0 100% 0 0)" }, { clipPath: "inset(0 0 0 0)" }], { duration: 900, delay: 150, easing: "cubic-bezier(.4, 0, .2, 1)" });
   }
 
   // big numbers count up
