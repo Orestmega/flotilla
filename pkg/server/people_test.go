@@ -103,3 +103,27 @@ func (p *people) token(name string) string {
 	p.must(err)
 	return tok
 }
+
+// Somebody types "--project Shop" and corrects it a moment later. The first
+// attempt must not leave an account without a role behind.
+func TestMalformedProjectCreatesNothing(t *testing.T) {
+	p := newPeople(t)
+	type m = map[string]string
+	for path, body := range map[string]m{
+		"/api/auth/users":           {"username": "olena", "password": testPassword, "role": "edit"},
+		"/api/auth/serviceaccounts": {"name": "ci", "role": "edit"},
+		"/api/auth/invites":         {"role": "edit"},
+	} {
+		body["project"] = "My Shop"
+		if code := p.code(p.post(p.system, path, body, nil)); code != http.StatusUnprocessableEntity {
+			t.Errorf("%s: got %d, want 422", path, code)
+		}
+		body["project"] = "my-shop"
+		if err := p.post(p.system, path, body, nil); err != nil {
+			t.Errorf("%s: second attempt: %v", path, err)
+		}
+	}
+	if n := p.invites(); n != 1 {
+		t.Errorf("%d invites, want 1", n)
+	}
+}

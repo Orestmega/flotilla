@@ -77,6 +77,14 @@ func Validate(obj Object) error {
 	return v.err()
 }
 
+// CheckName reports what is wrong with the name of an object. field says
+// where the name comes from.
+func CheckName(field, name string) error {
+	v := &validator{}
+	validateName(v, field, name)
+	return v.err()
+}
+
 func validateName(v *validator, field, name string) {
 	switch {
 	case name == "":

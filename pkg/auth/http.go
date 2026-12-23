@@ -142,6 +142,13 @@ func (h *HTTP) mayGive(w http.ResponseWriter, r *http.Request, role, project str
 		writeErr(w, http.StatusUnprocessableEntity, "Invalid", "unknown role "+strconv.Quote(role))
 		return false
 	}
+	if project != "" {
+		// Bind would notice as well, but only after the account was created.
+		if err := api.CheckName("project", project); err != nil {
+			h.storeError(w, err)
+			return false
+		}
+	}
 	if me, _ := IdentityFrom(r.Context()); !h.Access.MayGive(me, role, project) {
 		writeErr(w, http.StatusForbidden, "Forbidden", "the role "+strconv.Quote(role)+" allows more than you may do yourself, so you cannot give it to others")
 		return false
