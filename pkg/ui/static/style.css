@@ -582,12 +582,13 @@ html:has(.code-editor) { scroll-padding-top: 64px; } /* the caret must not hide 
 .code-frame .code-view { flex: 1; min-height: 0; max-height: none; margin: 0; border: 0; border-radius: 0; }
 .code-editor .code-body { min-height: 100%; }
 .code-editor textarea { width: 100%; height: 100%; padding: 12px 24px 12px 6px; border: 0; border-radius: 0; background: none; box-shadow: none; color: transparent; caret-color: var(--text); resize: none; white-space: pre; }
+.code-editor textarea:focus { box-shadow: none; } /* the frame shows it */
 .code-editor textarea::placeholder { color: var(--faint); }
 .code-editor textarea::selection { background: color-mix(in srgb, var(--accent) 32%, transparent); color: transparent; }
 .code-line.current { background: color-mix(in srgb, var(--text) 4%, transparent); }
 .code-numbers .current { color: var(--text); }
 .code-line.bad, .code-numbers .bad { background: var(--bad-bg); }
-.code-numbers .bad { color: var(--bad); }
+.code-numbers .bad { color: var(--bad-fg); }
 .code-foot { display: flex; align-items: center; gap: 12px; margin-top: 8px; }
 .code-foot .btn { margin-left: auto; }
 .code-keys { display: flex; flex-wrap: wrap; gap: 4px 18px; color: var(--faint); font-size: 12px; }

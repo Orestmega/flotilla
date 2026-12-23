@@ -6,7 +6,7 @@
 // undo stay those of the browser, and this module only adds what a textarea
 // lacks. Both layers are as large as their text and scroll together inside one
 // box: two boxes that scroll would have to follow each other, always a bit late.
-import { h, patch, copyText, iconButton } from "./dom.js";
+import { h, patch, copyButton } from "./dom.js";
 import { t } from "./i18n.js";
 import { translateServerText } from "./i18n-events.js";
 import { icon } from "./icons.js";
@@ -80,7 +80,7 @@ export function yamlEditor({ onApply }) {
     h("div", { class: "code-foot" },
       h("div", { class: "code-keys", id: "code-keys" },
         keys(["Ctrl", "S"], "code.keys.apply"), keys(["Tab"], "code.keys.indent"), keys(["Ctrl", "/"], "code.keys.comment"), leaveKeys),
-      iconButton("copy", t("common.copy"), () => copyText(area.value), "small ghost")));
+      copyButton(() => area.value, "small ghost")));
 
   async function load(text) {
     area.readOnly = true;

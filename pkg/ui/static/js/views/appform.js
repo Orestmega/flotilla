@@ -1,6 +1,6 @@
 // Create / edit an app (deployment or daemon set) with a form or YAML.
 import { post, put, del, get, enc } from "../api.js";
-import { h, mount, iconButton, splitCommand, joinCommand, parseKV, fmtKV, toast } from "../dom.js";
+import { h, mount, iconButton, splitCommand, joinCommand, parseKV, fmtKV, busy, toast } from "../dom.js";
 import { icon } from "../icons.js";
 import { t } from "../i18n.js";
 import { deployment, daemonset, service, state, autoscaler, PROJECT_LABEL } from "../state.js";
@@ -422,9 +422,8 @@ spec:
 function buildYaml(pane, existing, kind, svc, hpa) {
   const editor = yamlEditor({ onApply: () => apply.click() });
   const apply = h("button", {
-    class: "btn primary", disabled: true,
-    onclick: async () => {
-      apply.disabled = true;
+    class: "btn primary", type: "button", disabled: true,
+    onclick: () => busy(apply, async () => {
       try {
         const res = await post("/api/v1/apply", editor.value(), { contentType: "application/yaml" });
         const first = res.results.find((r) => r.kind === "Deployment" || r.kind === "DaemonSet");
@@ -432,10 +431,8 @@ function buildYaml(pane, existing, kind, svc, hpa) {
         location.hash = first ? `#/${first.kind === "DaemonSet" ? "daemonsets" : "apps"}/${enc(first.name)}` : "#/apps";
       } catch (err) {
         editor.fail(err);
-      } finally {
-        apply.disabled = false;
       }
-    },
+    }),
   }, icon("check", 15), t("form.apply"));
 
   let text = `${t("form.yamlComment")}\n${TEMPLATE}`;
