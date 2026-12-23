@@ -184,6 +184,7 @@ const texts = [
     "Неправильний розклад: потрібно 5 частин через пробіл, а не 3", "The schedule is not valid: it needs 5 parts separated by spaces, not 3"],
   ["invalid schedule: end of range (99) above maximum (59): 99", "Неправильний розклад: 99 — забагато, найбільше значення 59", "The schedule is not valid: 99 is too large, the most is 59"],
   ['invalid schedule: failed to parse int from x: strconv.Atoi: parsing "x": invalid syntax', "Неправильний розклад: «x» — не число", 'The schedule is not valid: "x" is not a number'],
+  ["invalid schedule: there is no such date", "Неправильний розклад: такої дати не буває", "The schedule is not valid: there is no such date"],
   ["invalid schedule: unrecognized descriptor: @sometimes", "Неправильний розклад: скорочення @sometimes не існує", "The schedule is not valid: there is no shortcut @sometimes"],
   // notifications
   ['telegram answered 401: {"ok":false,"error_code":401,"description":"Unauthorized"}', "Telegram не приймає токен бота. Перевірте його.", "Telegram does not accept the bot token. Check it."],

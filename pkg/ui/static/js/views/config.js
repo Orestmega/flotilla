@@ -38,7 +38,8 @@ export function renderList(root) {
         return h("tr", { class: "clickable", "data-key": `${kind}/${o.metadata.name}`, onclick: (e) => { if (!e.target.closest("a")) location.hash = href; } },
           h("td", null, h("div", { class: "name-cell" }, icon(kind === "secret" ? "key" : "file", 16), h("a", { href, class: "strong" }, o.metadata.name))),
           h("td", null, kind === "secret" ? h("span", { class: "tag accent" }, icon("shield", 11), t("config.secret")) : h("span", { class: "tag" }, t("config.configmap"))),
-          h("td", { class: "mono small" }, keys.slice(0, 4).join(", ") + (keys.length > 4 ? ` +${keys.length - 4}` : "") || "—"),
+          h("td", { class: "mono small" }, keys.slice(0, 4).join(", ") + (keys.length > 4 ? ` +${keys.length - 4}` : "") || "—",
+            o.unreadable?.length ? h("span", { class: "warn-text", title: lost(o) }, " ", icon("alert", 13)) : null),
           h("td", null, users.length ? h("div", { class: "chips" }, users.map((u) => h("span", { class: "tag" }, u.name))) : h("span", { class: "faint" }, "—")),
           h("td", { class: "faint nowrap" }, age(o.metadata.creationTimestamp)));
       })))));
@@ -46,6 +47,9 @@ export function renderList(root) {
   draw();
   return { update: draw };
 }
+
+/** Says which values of a secret cannot be read any more. */
+const lost = (secret) => t("ui.unreadable", { keys: secret.unreadable.join(", ") });
 
 function find(kind, name) {
   return (kind === "secret" ? state.all.secrets : state.all.configmaps).find((o) => o.metadata.name === name);
@@ -129,6 +133,7 @@ function editor(root, initialKind, existing) {
       h("section", { class: "card" },
         !existing ? fieldGroup(t("config.type"), segmented([["secret", t("config.secret"), "key"], ["configmap", t("config.configmap"), "file"]], () => kind, (v) => { kind = v; drawRows(); })) : null,
         !existing ? field(t("config.name"), h("input", { class: "mono", required: true, autofocus: true, placeholder: "my-app-secrets", oninput: (e) => { name = e.target.value; } }), t("form.nameHint")) : null,
+        existing?.unreadable?.length ? h("div", { class: "alert warn row" }, icon("alert", 15), h("span", null, lost(existing))) : null,
         fieldGroup(t("config.values"), rowsEl)),
       existing ? h("section", { class: "card" }, h("h3", null, icon("apps", 15), t("config.usedBy")),
         users.length ? h("div", { class: "row" }, users.map((u) => objectLink(u.kind, u.name))) : h("p", { class: "muted" }, t("config.unused")),

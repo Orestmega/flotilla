@@ -214,6 +214,7 @@ const reasons = [
   [/^failed to parse duration /, "the interval after @every is not valid", "неправильний інтервал після @every"],
   [/^provided bad location (?<value>[^\s:]+)/, "there is no time zone {value}", "часового поясу {value} не існує"],
   [/^(?:empty spec string|required)$/, "it is empty", "його не вказано"],
+  [/^there is no such date$/, "there is no such date", "такої дати не буває"], // 30 February
   // YAML
   [/^json: unknown field "(?<field>[^"]*)"$/, "there is no field \"{field}\"", "поля «{field}» не існує"],
   [/\byaml: line (?<line>\d+): (?<text>.*)$/, "mistake in line {line}: {text}", "помилка в рядку {line}: {text}"],

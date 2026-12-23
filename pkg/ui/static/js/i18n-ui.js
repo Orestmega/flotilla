@@ -48,6 +48,7 @@ export const ui = {
     "ui.showPassword": "Show the password",
     "ui.hidePassword": "Hide the password",
     "ui.capsLock": "Caps Lock is on",
+    "ui.unreadable": "flotilla cannot decrypt these values any more, because the file with its key was replaced: {keys}. Enter them again and save.",
   },
   uk: {
     "ui.pages": "Сторінки",
@@ -97,5 +98,6 @@ export const ui = {
     "ui.showPassword": "Показати пароль",
     "ui.hidePassword": "Сховати пароль",
     "ui.capsLock": "Увімкнено Caps Lock",
+    "ui.unreadable": "flotilla вже не може розшифрувати ці значення, бо файл із її ключем замінено: {keys}. Введіть їх знову й збережіть.",
   },
 };
