@@ -62,6 +62,10 @@ func TestStreamsEndWithTheAccess(t *testing.T) {
 			time.Sleep(20 * time.Millisecond)
 		}
 	})
+	p.must(p.system.Create(ctx, "deployments", &api.Deployment{
+		Metadata: api.ObjectMeta{Name: "web"},
+		Spec:     api.DeploymentSpec{Replicas: new(int), Template: api.PodTemplate{Spec: api.PodSpec{Command: []string{"x"}}}},
+	}, nil))
 
 	account := func(name string) string {
 		p.add(name, api.RoleView, "")
@@ -91,14 +95,16 @@ func TestStreamsEndWithTheAccess(t *testing.T) {
 	}
 	stays := bearer(account("stays"))
 	demoted := bearer(account("demoted"))
-	const watch, log = "/api/v1/watch", "/api/v1/pods/app/log?follow=true"
+	const watch, log, logs = "/api/v1/watch", "/api/v1/pods/app/log?follow=true", "/api/v1/deployments/web/log?follow=true"
 	streams := map[string]<-chan struct{}{}
 	for name, c := range cases {
 		streams[name+": events"] = p.open(watch, c.credentials)
 		streams[name+": log"] = p.open(log, c.credentials)
+		streams[name+": logs of an app"] = p.open(logs, c.credentials)
 	}
 	streams["role taken away: log"] = p.open(log, demoted)
-	others := map[string]<-chan struct{}{"events": p.open(watch, stays), "log": p.open(log, stays)}
+	streams["role taken away: logs of an app"] = p.open(logs, demoted)
+	others := map[string]<-chan struct{}{"events": p.open(watch, stays), "log": p.open(log, stays), "logs of an app": p.open(logs, stays)}
 
 	for name, c := range cases {
 		if err := c.remove(); err != nil {

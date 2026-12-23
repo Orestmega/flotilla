@@ -7,6 +7,8 @@
 //	DELETE /api/v1/{resource}/{name}         delete (pods: graceful unless ?force=true)
 //	PUT    /api/v1/{resource}/{name}/status  replace status (agents, heartbeats)
 //	GET    /api/v1/pods/{name}/log           stream logs (?follow=true&tail=N)
+//	GET    /api/v1/deployments|daemonsets|jobs/{name}/log
+//	                                         logs of all instances as one stream (also ?format=json)
 //	POST   /api/v1/deployments/{name}/scale|rollback|restart
 //	GET    /api/v1/events                    list events (?kind=&name=)
 //	POST   /api/v1/events                    record an event
@@ -111,6 +113,9 @@ func New(s store.Store, rec *events.Recorder, log *slog.Logger, opts Options) *S
 	m.HandleFunc("DELETE /api/v1/{resource}/{name}", srv.handleDelete)
 	m.HandleFunc("PUT /api/v1/{resource}/{name}/status", srv.handleUpdateStatus)
 	m.HandleFunc("GET /api/v1/pods/{name}/log", srv.handlePodLog)
+	m.HandleFunc("GET /api/v1/deployments/{name}/log", srv.workloadLog(api.KindDeployment))
+	m.HandleFunc("GET /api/v1/daemonsets/{name}/log", srv.workloadLog(api.KindDaemonSet))
+	m.HandleFunc("GET /api/v1/jobs/{name}/log", srv.workloadLog(api.KindJob))
 	m.HandleFunc("POST /api/v1/deployments/{name}/scale", srv.handleScale)
 	m.HandleFunc("POST /api/v1/deployments/{name}/rollback", srv.handleRollback)
 	m.HandleFunc("POST /api/v1/deployments/{name}/restart", srv.handleRestart)
@@ -586,6 +591,9 @@ func (r *statusRecorder) Flush() {
 		f.Flush()
 	}
 }
+
+// Unwrap lets http.ResponseController reach the connection (write deadlines).
+func (r *statusRecorder) Unwrap() http.ResponseWriter { return r.ResponseWriter }
 
 func writeJSON(w http.ResponseWriter, code int, v any) {
 	w.Header().Set("Content-Type", "application/json")

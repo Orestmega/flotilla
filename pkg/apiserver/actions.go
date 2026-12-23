@@ -2,6 +2,7 @@ package apiserver
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -203,34 +204,18 @@ func (s *Server) handlePodLog(w http.ResponseWriter, r *http.Request) {
 	if tail := r.URL.Query().Get("tail"); tail != "" {
 		q.Set("tail", tail)
 	}
-	scheme, httpc := "http", s.client
-	if fp := node.Status.APICertSHA256; fp != "" {
-		scheme, httpc = "https", s.agentClient(fp)
-	}
-	target := fmt.Sprintf("%s://%s/pods/%s/log?%s", scheme, node.Status.Address, url.PathEscape(name), q.Encode())
 	ctx, cancel := s.whileAllowed(r, "get", "pods/log", api.ProjectOf(&pod.Metadata))
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "InternalError", err.Error())
+	resp, err := s.agentLog(ctx, node, name, q)
+	if refused := (oldTokenError{}); errors.As(err, &refused) {
+		writeError(w, http.StatusBadGateway, "AgentRefused", err.Error())
 		return
 	}
-	if s.opts.AgentToken != nil {
-		req.Header.Set("Authorization", "Bearer "+s.opts.AgentToken())
-	}
-	resp, err := httpc.Do(req)
 	if err != nil {
 		writeError(w, http.StatusBadGateway, "AgentUnreachable", err.Error())
 		return
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode == http.StatusUnauthorized {
-		// The agent does not know the cluster token. Passed on as it is, this
-		// would tell the caller that their own session is over.
-		writeError(w, http.StatusBadGateway, "AgentRefused",
-			fmt.Sprintf("the agent on computer %s has an old cluster token; restart it with the current one", node.Metadata.Name))
-		return
-	}
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	w.Header().Set("X-Accel-Buffering", "no")
 	w.WriteHeader(resp.StatusCode)

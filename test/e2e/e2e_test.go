@@ -235,6 +235,8 @@ func TestClusterEndToEnd(t *testing.T) {
 	if !strings.Contains(string(logs), "listening on") {
 		t.Errorf("unexpected logs: %q", logs)
 	}
+	// The merged log goes along with everything that happens from here on.
+	merged := followApp(t, ctx, cl, "app")
 
 	// Rolling update to v2 keeps the service available.
 	var cur api.Deployment
@@ -338,5 +340,9 @@ func TestClusterEndToEnd(t *testing.T) {
 			}
 		}
 		return ready == replicas, fmt.Sprintf("%d ready", ready)
+	})
+	eventually(t, 15*time.Second, "the merged log to have it all", func() (bool, string) {
+		_ = cl.List(ctx, "pods", client.ListOptions{LabelSelector: "app=app"}, &pods)
+		return merged.complete(ctx, cl, pods.Items, victim)
 	})
 }

@@ -100,6 +100,13 @@ func TestAgentOverHTTPS(t *testing.T) {
 		rc.Close()
 		return strings.Contains(string(b), "listening on"), string(b)
 	})
+	heard := false
+	if err := cl.WorkloadLogs(ctx, "deployments", "web", false, -1, func(e api.LogEntry) error {
+		heard = heard || (e.Pod == pod && e.Line != nil && strings.Contains(*e.Line, "listening on"))
+		return nil
+	}); err != nil || !heard {
+		t.Fatalf("merged log through the agent's HTTPS API: %v, line found: %v", err, heard)
+	}
 
 	// A client with another CA's fingerprint must refuse to talk.
 	other, _ := pki.LoadOrCreate(t.TempDir(), pki.Hosts())
