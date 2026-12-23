@@ -128,7 +128,7 @@ func TestInTimeOrder(t *testing.T) {
 			past = append(past, entry)
 		}
 		var out []string
-		for _, e := range inTimeOrder(past) {
+		for _, e := range inTimeOrder(past, []string{"a", "b", "silent"}) {
 			if e.Line == nil {
 				out = append(out, e.Pod)
 			} else {
@@ -138,6 +138,10 @@ func TestInTimeOrder(t *testing.T) {
 		return out
 	}
 	for name, tc := range map[string]struct{ in, want []string }{
+		"without times, no matter who answers first": {
+			[]string{"b", "b b1", "a", "a a1", "b b2"},
+			[]string{"a", "a a1", "b", "b b1", "b b2"},
+		},
 		"by time, with stack traces and events": {
 			[]string{"a", "b", "a 10:00:01 boom", "a   at main.js", "b 10:00:00 one", "b 10:00:02 two", "a 10:00:03 end"},
 			[]string{"b", "b 10:00:00 one", "a", "a 10:00:01 boom", "a   at main.js", "b 10:00:02 two", "a 10:00:03 end"},

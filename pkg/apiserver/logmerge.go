@@ -68,6 +68,7 @@ type logMerger struct {
 
 	out     chan api.LogEntry
 	sources map[string]*logSource // by pod UID, only used by sync
+	started []string              // the names of all instances so far, the oldest first
 	joined  bool                  // the instances that existed at the start are known
 	wg      sync.WaitGroup
 }
@@ -180,6 +181,7 @@ func (m *logMerger) start(ctx context.Context, p *api.Pod) *logSource {
 		src.tail = -1 // it appeared while we were following: all its lines are new
 	}
 	m.sources[p.Metadata.UID] = src
+	m.started = append(m.started, p.Metadata.Name)
 	m.wg.Go(func() { src.run(ctx) })
 	return src
 }

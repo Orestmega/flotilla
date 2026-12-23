@@ -2,6 +2,7 @@ package apiserver
 
 import (
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -16,19 +17,27 @@ import (
 //
 // This is best effort. The lines of one instance always keep their order, and
 // lines without a time (stack traces) stay with the line before them. If the
-// instances print no comparable times, their blocks stay whole.
-func inTimeOrder(past []api.LogEntry) []api.LogEntry {
+// instances print no comparable times, their blocks stay whole. Where the times
+// do not decide, the order of pods does, and not who was the first to answer.
+func inTimeOrder(past []api.LogEntry, pods []string) []api.LogEntry {
 	var streams []*logStream
 	byPod := map[string]*logStream{}
-	for _, e := range past {
-		st := byPod[e.Pod]
+	stream := func(pod string) *logStream {
+		st := byPod[pod]
 		if st == nil {
 			st = &logStream{}
-			byPod[e.Pod] = st
+			byPod[pod] = st
 			streams = append(streams, st)
 		}
-		st.add(e)
+		return st
 	}
+	for _, pod := range pods {
+		stream(pod)
+	}
+	for _, e := range past {
+		stream(e.Pod).add(e)
+	}
+	streams = slices.DeleteFunc(streams, func(st *logStream) bool { return len(st.entries) == 0 })
 	if len(streams) < 2 {
 		return past
 	}

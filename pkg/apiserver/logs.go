@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"time"
 
@@ -122,7 +123,7 @@ func (s *Server) workloadLog(kind string) http.HandlerFunc {
 			out: make(chan api.LogEntry, logQueue), sources: map[string]*logSource{},
 		}
 		m.sync(ctx)
-		instances := len(m.sources)
+		instances := slices.Clone(m.started)
 		go m.run(ctx)
 		defer func() {
 			cancel()
@@ -130,7 +131,7 @@ func (s *Server) workloadLog(kind string) http.HandlerFunc {
 			}
 		}()
 
-		for _, e := range inTimeOrder(m.history(ctx, instances)) {
+		for _, e := range inTimeOrder(m.history(ctx, len(instances)), instances) {
 			if out.add(e); out.buf.Len() > 64<<10 && out.flush() != nil {
 				return
 			}
