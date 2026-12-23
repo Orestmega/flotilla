@@ -476,10 +476,14 @@ func (s *Store) Users() []UserInfo {
 	return out
 }
 
-// UserExists reports whether an account exists.
-func (s *Store) UserExists(name string) bool {
+// Exists reports whether there is a user or service account with this name,
+// turned off or not.
+func (s *Store) Exists(id Identity) bool {
 	d := s.load()
-	return d.Users[name] != nil
+	if id.Kind == KindServiceAccount {
+		return d.ServiceAccounts[id.Name] != nil
+	}
+	return d.Users[id.Name] != nil
 }
 
 // CreateUser adds an account.

@@ -534,7 +534,7 @@ func (h *HTTP) updateUser(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if !h.Store.UserExists(name) {
+	if !h.Store.Exists(Identity{Kind: KindUser, Name: name}) {
 		h.storeError(w, ErrNotFound)
 		return
 	}
@@ -584,17 +584,27 @@ func (h *HTTP) deleteUser(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusConflict, "LastAdmin", "this is the last cluster admin; give someone else the cluster-admin role first")
 		return
 	}
-	if err := h.Store.DeleteUser(name); err != nil {
+	if err := h.deleteAccount(Identity{Kind: KindUser, Name: name}, h.Store.DeleteUser); err != nil {
 		h.storeError(w, err)
 		return
 	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+// deleteAccount removes the roles of an account, then the account itself. In
+// this order it can be repeated if one of the steps fails. The other way
+// round, the roles would stay behind and wait for the next account with
+// that name.
+func (h *HTTP) deleteAccount(id Identity, remove func(name string) error) error {
+	if !h.Store.Exists(id) {
+		return ErrNotFound
+	}
 	if h.Access != nil {
-		if err := h.Access.Forget(Identity{Kind: KindUser, Name: name}); err != nil {
-			h.storeError(w, err)
-			return
+		if err := h.Access.Forget(id); err != nil {
+			return err
 		}
 	}
-	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	return remove(id.Name)
 }
 
 // ---------------------------------------------------------------- service accounts
@@ -649,16 +659,10 @@ func (h *HTTP) rotateServiceAccount(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *HTTP) deleteServiceAccount(w http.ResponseWriter, r *http.Request) {
-	name := r.PathValue("name")
-	if err := h.Store.DeleteServiceAccount(name); err != nil {
+	id := Identity{Kind: KindServiceAccount, Name: r.PathValue("name")}
+	if err := h.deleteAccount(id, h.Store.DeleteServiceAccount); err != nil {
 		h.storeError(w, err)
 		return
-	}
-	if h.Access != nil {
-		if err := h.Access.Forget(Identity{Kind: KindServiceAccount, Name: name}); err != nil {
-			h.storeError(w, err)
-			return
-		}
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }

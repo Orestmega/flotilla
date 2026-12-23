@@ -242,8 +242,9 @@ func TestInvites(t *testing.T) {
 
 // fakeAccess grants users the roles in its map ("*" = everything).
 type fakeAccess struct {
-	roles map[string]string // user -> role
-	bound []string
+	roles     map[string]string // user -> role
+	bound     []string
+	forgetErr error
 }
 
 func (f *fakeAccess) Allowed(id Identity, verb, resource, _ string) bool {
@@ -275,7 +276,12 @@ func (f *fakeAccess) Bind(s Identity, role, project string) error {
 	f.bound = append(f.bound, s.Name+"="+role+"@"+project)
 	return nil
 }
-func (f *fakeAccess) Forget(s Identity) error { delete(f.roles, s.Name); return nil }
+func (f *fakeAccess) Forget(s Identity) error {
+	if f.forgetErr == nil {
+		delete(f.roles, s.Name)
+	}
+	return f.forgetErr
+}
 func (f *fakeAccess) RoleExists(n string) bool {
 	return n == "view" || n == "edit" || n == "cluster-admin"
 }
@@ -400,7 +406,7 @@ func TestUserManagementNeedsPermission(t *testing.T) {
 	if rec := x.do("PUT", "/api/auth/users/new", `{"disabled":true}`, asUser(s, "boss")); rec.Code != http.StatusOK {
 		t.Fatalf("disable: %d", rec.Code)
 	}
-	if rec := x.do("DELETE", "/api/auth/users/new", "", asUser(s, "boss")); rec.Code != http.StatusOK || s.UserExists("new") {
+	if rec := x.do("DELETE", "/api/auth/users/new", "", asUser(s, "boss")); rec.Code != http.StatusOK || s.Exists(Identity{KindUser, "new"}) {
 		t.Fatalf("delete: %d", rec.Code)
 	}
 	if _, ok := access.roles["new"]; ok {
