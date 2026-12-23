@@ -35,6 +35,16 @@ jobs:
       - name: Build
         run: go build -o bin/ ./cmd/flotilla
 
+  dashboard:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Test the dashboard's JavaScript
+        run: node --test "pkg/ui/jstest/*.test.mjs"
+
   lint:
     runs-on: ubuntu-latest
     steps:

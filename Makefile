@@ -3,7 +3,7 @@ COMMIT  ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo unknown)
 LDFLAGS := -s -w -X github.com/Orestmega/flotilla/internal/version.Version=$(VERSION) \
                  -X github.com/Orestmega/flotilla/internal/version.Commit=$(COMMIT)
 
-.PHONY: all build run snapshot test test-short race cover lint fmt cluster-up cluster-down clean
+.PHONY: all build run snapshot test test-short test-ui race cover lint fmt cluster-up cluster-down clean
 
 all: lint test build
 
@@ -26,6 +26,10 @@ test:
 ## test-short: run unit tests only
 test-short:
 	go test -short ./...
+
+## test-ui: run the tests of the dashboard's JavaScript (needs Node.js 22 or newer)
+test-ui:
+	node --test "pkg/ui/jstest/*.test.mjs"
 
 ## race: run tests with the race detector
 race:
