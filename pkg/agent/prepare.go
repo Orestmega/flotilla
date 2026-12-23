@@ -10,8 +10,10 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/Orestmega/flotilla/internal/proctree"
 	"github.com/Orestmega/flotilla/internal/text"
@@ -213,12 +215,17 @@ func lockDir(dir string) func() {
 	return mu.Unlock
 }
 
+// gitPatience is how long git waits for a server that sends nothing. A large
+// repository may take longer, as long as it is coming in.
+var gitPatience = time.Minute
+
 func runLogged(ctx context.Context, logw io.Writer, dir string, name string, args ...string) error {
 	fmt.Fprintf(logw, "[flotilla] $ %s %s\n", name, text.HideCredentials(strings.Join(args, " ")))
 	cmd := exec.Command(name, args...)
 	cmd.Dir = dir
 	cmd.Stdout, cmd.Stderr = logw, logw
-	cmd.Env = append(inheritedEnv(), "GIT_TERMINAL_PROMPT=0")
+	seconds := strconv.Itoa(int(gitPatience.Seconds()))
+	cmd.Env = append(inheritedEnv(), "GIT_TERMINAL_PROMPT=0", "GIT_HTTP_LOW_SPEED_LIMIT=1", "GIT_HTTP_LOW_SPEED_TIME="+seconds)
 	if err := proctree.Run(ctx, cmd); err != nil {
 		if _, lookErr := exec.LookPath(name); lookErr != nil {
 			return fmt.Errorf("%s is not installed on computer %s", name, hostnameOr("this computer"))

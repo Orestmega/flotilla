@@ -1,15 +1,20 @@
 package controller
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/url"
+	"os"
 	"os/exec"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/Orestmega/flotilla/internal/proctree"
+	"github.com/Orestmega/flotilla/internal/text"
 	"github.com/Orestmega/flotilla/pkg/api"
 	"github.com/Orestmega/flotilla/pkg/events"
 	"github.com/Orestmega/flotilla/pkg/store"
@@ -19,26 +24,41 @@ import (
 type GitResolver func(ctx context.Context, url, branch string) (string, error)
 
 // LsRemote resolves a branch with `git ls-remote`.
-func LsRemote(ctx context.Context, url, branch string) (string, error) {
+func LsRemote(ctx context.Context, repo, branch string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	ref := "HEAD"
 	if branch != "" {
 		ref = "refs/heads/" + branch
 	}
-	out, err := exec.CommandContext(ctx, "git", "ls-remote", "--", url, ref).Output()
-	if err != nil {
+	var out, problem bytes.Buffer
+	cmd := exec.Command("git", "ls-remote", "--", repo, ref)
+	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0") // nobody is there to answer
+	cmd.Stdout, cmd.Stderr = &out, &problem
+	if err := proctree.Run(ctx, cmd); err != nil {
 		var ee *exec.ExitError
-		if errors.As(err, &ee) {
-			return "", fmt.Errorf("git ls-remote failed: %s", strings.TrimSpace(string(ee.Stderr)))
+		switch {
+		case errors.Is(err, context.DeadlineExceeded):
+			return "", errors.New("git ls-remote failed: the connection timed out")
+		case errors.As(err, &ee):
+			return "", fmt.Errorf("git ls-remote failed: %s", strings.TrimSpace(problem.String()))
 		}
 		return "", fmt.Errorf("cannot run git (is it installed?): %w", err)
 	}
-	fields := strings.Fields(string(out))
+	fields := strings.Fields(out.String())
 	if len(fields) == 0 {
-		return "", fmt.Errorf("branch %q not found in %s", branch, url)
+		return "", fmt.Errorf("branch %q not found in %s", branch, text.HideCredentials(repo))
 	}
 	return fields[0], nil
+}
+
+// gitServer returns the part of a repository's address that names the server.
+func gitServer(repo string) string {
+	if u, err := url.Parse(repo); err == nil && u.Host != "" {
+		return u.Hostname()
+	}
+	host, _, _ := strings.Cut(repo, ":") // git@example.com:me/app.git
+	return host[strings.Index(host, "@")+1:]
 }
 
 // GitController pins deployments built from Git to a commit and, if
@@ -49,43 +69,71 @@ type GitController struct {
 	Log      *slog.Logger
 	Resolve  GitResolver
 
+	checks sync.WaitGroup // one for every server that is being asked
+
 	mu       sync.Mutex
 	lastPoll map[string]time.Time
 	lastErr  map[string]string
+	asking   map[string]bool // by server
 }
 
 // Run starts the reconcile loop.
 func (c *GitController) Run(ctx context.Context) {
-	RunLoop(ctx, c.Store, []string{api.KindDeployment}, 10*time.Second, c.ReconcileAll)
+	RunLoop(ctx, c.Store, []string{api.KindDeployment}, 10*time.Second, c.startChecks)
+	c.checks.Wait()
 }
 
-// ReconcileAll checks every Git-backed deployment.
+// ReconcileAll checks every Git-backed deployment and waits for the results.
 func (c *GitController) ReconcileAll(ctx context.Context) {
+	c.startChecks(ctx)
+	c.checks.Wait()
+}
+
+// startChecks asks for the newest commits of all deployments whose turn it
+// is. Different servers are asked at the same time, so that one that does
+// not answer cannot hold up the apps from the others.
+func (c *GitController) startChecks(ctx context.Context) {
 	deps, err := store.List[api.Deployment](c.Store)
 	if err != nil {
 		return
 	}
 	c.mu.Lock()
+	defer c.mu.Unlock()
 	if c.lastPoll == nil {
-		c.lastPoll, c.lastErr = map[string]time.Time{}, map[string]string{}
+		c.lastPoll, c.lastErr, c.asking = map[string]time.Time{}, map[string]string{}, map[string]bool{}
 	}
-	c.mu.Unlock()
+	due := map[string][]string{}
 	for _, d := range deps {
-		g := gitSource(&d.Spec.Template.Spec)
-		if g == nil || ctx.Err() != nil {
+		name, g := d.Metadata.Name, gitSource(&d.Spec.Template.Spec)
+		if g == nil || c.asking[gitServer(g.URL)] {
 			continue
 		}
-		c.mu.Lock()
-		due := g.Commit == "" || (g.PollIntervalSeconds > 0 && time.Since(c.lastPoll[d.Metadata.Name]) >= time.Duration(g.PollIntervalSeconds)*time.Second)
-		if due {
-			c.lastPoll[d.Metadata.Name] = time.Now()
+		if g.Commit == "" || (g.PollIntervalSeconds > 0 && time.Since(c.lastPoll[name]) >= time.Duration(g.PollIntervalSeconds)*time.Second) {
+			due[gitServer(g.URL)] = append(due[gitServer(g.URL)], name)
 		}
-		c.mu.Unlock()
-		if due {
-			if _, err := c.Pull(ctx, d.Metadata.Name, "automatic"); err != nil {
-				c.reportErr(d.Metadata.Name, err)
+	}
+	for server, names := range due {
+		c.asking[server] = true
+		c.checks.Go(func() {
+			for _, name := range names {
+				c.check(ctx, name)
 			}
-		}
+			c.mu.Lock()
+			delete(c.asking, server)
+			c.mu.Unlock()
+		})
+	}
+}
+
+func (c *GitController) check(ctx context.Context, name string) {
+	if ctx.Err() != nil {
+		return
+	}
+	c.mu.Lock()
+	c.lastPoll[name] = time.Now()
+	c.mu.Unlock()
+	if _, err := c.Pull(ctx, name, "automatic"); err != nil && ctx.Err() == nil {
+		c.reportErr(name, err)
 	}
 }
 

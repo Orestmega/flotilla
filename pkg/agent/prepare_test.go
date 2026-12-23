@@ -4,12 +4,14 @@ import (
 	"context"
 	"io"
 	"log/slog"
+	"net"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"testing"
+	"time"
 
 	"github.com/Orestmega/flotilla/pkg/api"
 	"github.com/Orestmega/flotilla/pkg/apiserver"
@@ -138,5 +140,35 @@ func TestPrepareGitSource(t *testing.T) {
 	// A second start reuses the checkout.
 	if prep2, err := a.prepare(context.Background(), pod, io.Discard, func(string, string) {}); err != nil || prep2.workDir != prep.workDir {
 		t.Fatalf("second prepare: %v", err)
+	}
+}
+
+// An app waited forever for its code if the Git server accepted the
+// connection and then said nothing.
+func TestSilentGitServerIsAnError(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git is not installed")
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			time.AfterFunc(20*time.Second, func() { _ = c.Close() }) // so that a failing test ends
+		}
+	}()
+	defer func(d time.Duration) { gitPatience = d }(gitPatience)
+	gitPatience = time.Second
+	a, _ := testAgent(t)
+	start := time.Now()
+	_, err = a.checkout(t.Context(), &api.GitSource{URL: "http://" + ln.Addr().String() + "/app.git"}, io.Discard)
+	if took := time.Since(start); err == nil || took > 12*time.Second {
+		t.Errorf("after %s: %v; want an error soon", took, err)
 	}
 }
