@@ -142,29 +142,47 @@ func (s *Store) SumNodes(names []string) []api.MetricPoint {
 	return s.sum(s.nodes, names)
 }
 
+// sum adds series up, one step (Interval) at a time. In every step a series
+// counts once, with its latest value: a report that comes a little early or
+// late must neither count twice nor leave a dip in the chart.
 func (s *Store) sum(m map[string]*series, names []string) []api.MetricPoint {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	step := int64(Interval.Seconds())
-	buckets := map[int64]*api.MetricPoint{}
+	var newest int64
+	for _, n := range names {
+		if sr := m[n]; sr != nil && len(sr.points) > 0 {
+			newest = max(newest, sr.points[len(sr.points)-1].Time/step)
+		}
+	}
+	total := map[int64]*api.MetricPoint{}
 	for _, n := range names {
 		sr := m[n]
 		if sr == nil {
 			continue
 		}
-		for _, p := range sr.points {
-			b := p.Time / step * step
-			acc := buckets[b]
-			if acc == nil {
-				acc = &api.MetricPoint{Time: b}
-				buckets[b] = acc
+		for i, p := range sr.points {
+			from := p.Time / step
+			until := min(from+2, newest+1) // the last report: the next one may still be on its way
+			if i+1 < len(sr.points) {
+				until = sr.points[i+1].Time / step
+				if (until-from)*step > int64(fresh.Seconds()) {
+					until = from + 1 // it was away in between
+				}
 			}
-			acc.CPU += p.CPU
-			acc.Memory += p.Memory
+			for b := from; b < until; b++ {
+				acc := total[b]
+				if acc == nil {
+					acc = &api.MetricPoint{Time: b * step}
+					total[b] = acc
+				}
+				acc.CPU += p.CPU
+				acc.Memory += p.Memory
+			}
 		}
 	}
-	out := make([]api.MetricPoint, 0, len(buckets))
-	for _, p := range buckets {
+	out := make([]api.MetricPoint, 0, len(total))
+	for _, p := range total {
 		out = append(out, *p)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Time < out[j].Time })
