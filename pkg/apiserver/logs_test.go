@@ -96,6 +96,9 @@ func (a *fakeAgent) serveLog(w http.ResponseWriter, r *http.Request) {
 			offset += len(l)
 		}
 	}
+	if r.URL.Query().Get("follow") == "true" {
+		w.(http.Flusher).Flush() // like the real one: the answer does not wait for the first line
+	}
 	for {
 		data, _, grown := a.state(pod, offset)
 		offset += len(data)
@@ -530,6 +533,31 @@ func TestWorkloadLogSurvivesLostAgentConnection(t *testing.T) {
 	f.expect("web-a: six", "web-a: seven") // nothing twice, nothing missing, nothing torn
 	a.write("web-a", "eight\n")
 	f.expect("web-a: eight")
+}
+
+// An app that has not printed anything yet must not look like a server that
+// does not answer.
+func TestPodLogAnswersBeforeTheFirstLine(t *testing.T) {
+	c := newLogCluster(t, nil)
+	a := newFakeAgent(t, false)
+	c.node("n1", a)
+	c.pod("web-a", c.app("web", ""), "n1")
+	a.write("web-a", "")
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.server.URL+"/api/v1/pods/web-a/log?follow=true", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("no answer while the log is empty: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Errorf("got %s", resp.Status)
+	}
 }
 
 func TestWorkloadLogPermissions(t *testing.T) {

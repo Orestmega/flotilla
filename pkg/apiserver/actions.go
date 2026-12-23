@@ -220,6 +220,9 @@ func (s *Server) handlePodLog(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Accel-Buffering", "no")
 	w.WriteHeader(resp.StatusCode)
 	flusher, _ := w.(http.Flusher)
+	if flusher != nil { // without this, a client would wait for the first line to know that it is connected
+		flusher.Flush()
+	}
 	buf := make([]byte, 32*1024)
 	for {
 		n, err := resp.Body.Read(buf)
