@@ -575,6 +575,23 @@ details.card > :last-child:not(summary) { margin-bottom: 20px; }
 .tok-punct, .tok-marker { color: var(--muted); }
 .tok-comment { color: color-mix(in srgb, var(--muted) 60%, var(--faint)); }
 
+.diff .code-body { display: block; margin: 0; padding: 10px 0; font: inherit; }
+.diff .code-line { padding-left: 0; }
+.diff .code-line::before { content: " "; display: inline-block; width: 34px; text-align: center; font-weight: 700; }
+.diff span.code-line { color: var(--muted); }
+.diff ins, .diff del { color: var(--text); text-decoration: none; }
+.diff ins { background: var(--ok-bg); }
+.diff del { background: var(--bad-bg); }
+.diff ins.code-line::before { content: "+"; color: var(--ok-fg); }
+.diff del.code-line::before { content: "−"; color: var(--bad-fg); }
+.diff mark { border-radius: 3px; background: color-mix(in srgb, var(--ok) 32%, transparent); color: inherit; }
+.diff del mark { background: color-mix(in srgb, var(--bad) 32%, transparent); }
+.code-fold { display: flex; align-items: center; width: 100%; margin: 4px 0; padding: 3px 0; border: 0; background: var(--panel-2); color: var(--faint); font: 12px/18px var(--font); cursor: pointer; user-select: none; }
+.code-fold:hover { background: var(--hover); color: var(--text); }
+.code-fold .icon { width: 34px; }
+.code-fold:first-child { margin-top: -10px; }
+.code-fold:last-child { margin-bottom: -10px; }
+
 /* The textarea lies exactly over the coloured text: same font, same paddings. */
 html:has(.code-editor) { scroll-padding-top: 64px; } /* the caret must not hide behind the top bar */
 .code-editor { margin: 12px 0; }
@@ -600,6 +617,46 @@ html:has(.code-editor) { scroll-padding-top: 64px; } /* the caret must not hide 
 .code-problem button { justify-self: start; align-self: start; padding: 0; border: 0; background: none; color: inherit; font: inherit; font-weight: 600; font-variant-numeric: tabular-nums; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
 .code-problem > .icon { justify-self: start; height: 20px; }
 .code-problem .said { margin-top: 2px; color: var(--muted); font: 12px/1.5 var(--mono); word-break: break-word; }
+
+/* The versions of an app hang on a line that connects their dots. */
+.versions { margin: 18px 0 0; padding: 0; list-style: none; }
+.versions > li { position: relative; padding: 0 0 22px 28px; }
+.versions > li::before { content: ""; position: absolute; left: 3px; top: 7px; width: 10px; height: 10px; border: 2px solid var(--faint); border-radius: 50%; background: var(--panel); }
+.versions > [aria-current]::before { border-color: var(--ok); background: var(--ok); }
+.versions > li::after { content: ""; position: absolute; left: 7.5px; top: 24px; bottom: -4px; width: 1px; background: var(--border-2); }
+.versions > li:last-child { padding-bottom: 4px; }
+.versions > li:last-child::after { display: none; }
+.version-head { display: flex; align-items: flex-start; gap: 12px; }
+.version-title { flex: 1; min-width: 0; padding: 3px 0; line-height: 22px; overflow-wrap: anywhere; }
+.version-title > * { margin-right: 6px; }
+.version-title .pill, .version-title .tag { line-height: 18px; }
+.version-title .tag { vertical-align: -1.5px; } /* its icon comes first and would set the baseline */
+.version-note { font-weight: 500; }
+.version-age { color: var(--faint); font-size: 12px; white-space: nowrap; }
+.version-body p { margin: 2px 0 6px 18px; }
+.changes { display: grid; grid-template-columns: max-content fit-content(45%) 1fr; gap: 4px 0; margin: 2px 0 8px; padding: 0; list-style: none; font-size: 13px; outline: none; }
+.changes li { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: baseline; }
+.change { line-height: 20px; overflow-wrap: anywhere; }
+.change .mono { line-height: 1; } /* every line stays as high as the others */
+.change > * + * { padding-right: 16px; }
+.change > :nth-child(2):last-child { grid-column: 2 / -1; } /* a name without a value */
+.changes .disclosure { grid-column: 1 / -1; justify-self: start; }
+.change-sign { width: 18px; color: var(--faint); }
+.change-sign .icon { position: relative; top: 2px; }
+.change.add .change-sign { color: var(--ok-fg); }
+.change.remove .change-sign { color: var(--bad-fg); }
+.change del { color: var(--muted); text-decoration: none; }
+.change ins { text-decoration: none; }
+.change .faint { padding: 0 2px; }
+.disclosure { display: inline-flex; align-items: center; gap: 5px; padding: 2px 0; border: 0; background: none; color: var(--muted); font: inherit; font-size: 12.5px; cursor: pointer; }
+.disclosure:hover { color: var(--text); }
+.disclosure .icon { transition: transform .22s var(--ease-out); }
+.disclosure[aria-expanded="true"] .icon { transform: rotate(90deg); }
+.disclosure + .code-view { margin-top: 8px; animation: fade-in .2s; }
+.modal-box:has(.rollback) { width: min(640px, 100%); }
+.rollback .code-view { max-height: 320px; }
+.rollback p { margin: 0 0 8px; }
+.rollback .hint { margin: 12px 0 0; }
 
 /* ---------------------------------------------------------------- templates */
 .templates { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 12px; margin-bottom: 20px; }

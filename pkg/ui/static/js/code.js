@@ -1,5 +1,5 @@
-// Code on screen: YAML with colours and line numbers, to read (codeView) and to
-// edit (yamlEditor).
+// Code on screen: YAML with colours and line numbers to read (codeView), two
+// versions of it in one text to compare (diffView), and an editor (yamlEditor).
 //
 // The editor is a plain textarea with transparent text, and under it lies the
 // same text in colours. So typing, selecting, input methods, the clipboard and
@@ -13,6 +13,7 @@ import { icon } from "./icons.js";
 import { START, sameState, tokenizeLine, tokenize, check } from "./yaml.js";
 import { indent, outdent, backspace, toggleComment, newline, replacement } from "./textedit.js";
 import { explain } from "./yamlerrors.js";
+import { diffLines, fold } from "./diff.js";
 
 // A line ends with a line break, so that copied lines stay lines.
 const codeLine = (tokens) => h("span", { class: "code-line" },
@@ -30,6 +31,27 @@ export function codeView(text) {
     h("div", { class: "code-body" },
       h("div", { class: "code-numbers", "aria-hidden": "true" }, lines.map((_, i) => h("span", null, i + 1))),
       h("pre", null, lines.map(codeLine))));
+}
+
+/**
+ * diffView(before, after) — both texts in one: removed and added lines, with
+ * the words marked that differ. What stays the same is folded up until it is
+ * clicked, or shown from the start with { all: true }.
+ */
+export function diffView(before, after, { all = false } = {}) {
+  const line = ({ op, text, parts }) => h({ add: "ins", del: "del" }[op] || "span", { class: "code-line" },
+    parts ? parts.map((p) => (p.changed ? h("mark", null, p.text) : p.text)) : text, "\n");
+  const folded = (rows) => h("button", {
+    class: "code-fold", type: "button",
+    onclick: (e) => {
+      e.currentTarget.closest(".code-view").focus({ preventScroll: true }); // the button is about to go
+      e.currentTarget.replaceWith(...rows.map(line));
+    },
+  }, icon("chevronDown", 13), t("code.unchanged", { n: rows.length }));
+  const rows = diffLines(before, after);
+  const groups = all ? [{ rows }] : fold(rows);
+  return h("div", { class: "code-view diff", tabindex: "0", role: "region", "aria-label": "YAML", translate: "no", "data-sig": before + "\n---\n" + after },
+    h("pre", { class: "code-body" }, groups.map((g) => (g.hidden ? folded(g.rows) : g.rows.map(line)))));
 }
 
 // ------------------------------------------------------------ editor

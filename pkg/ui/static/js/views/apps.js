@@ -3,14 +3,14 @@ import { post, del, get, put, enc } from "../api.js";
 import { h, mount, patch, age, dateTime, busy, toast, confirmDialog, copyButton, infoGrid, joinCommand, fmtKV, fmtCPU, fmtMem, pill, emptyState, avatar, iconButton, parseCPU, parseMem, allow } from "../dom.js";
 import { icon } from "../icons.js";
 import { t, fmtDuration } from "../i18n.js";
-import { changeNote } from "../i18n-events.js";
 import {
-  state, deployment, daemonset, appPods, appReplicaSets, appServices, appStatus, revision, serviceURL, usageOf, autoscaler, podUsage, podStatus, projOf, watchAudit,
+  state, deployment, daemonset, appPods, appReplicaSets, appServices, appStatus, serviceURL, usageOf, autoscaler, podUsage, podStatus, projOf, watchAudit,
 } from "../state.js";
 import {
   pageHeader, breadcrumb, appStatusPill, podStatusPill, readyDots, tabs, urlTab, eventsTable, activityList, openLogs, logsTab, metricsCard, usageText, totals, noMatches, notThere,
   addressLink, askAndDelete, serverText,
 } from "./common.js";
+import { historyTab } from "./history.js";
 import { codeView } from "../code.js";
 
 // ------------------------------------------------------------ list
@@ -199,26 +199,6 @@ export function renderDetail(root, { name }) {
       ]), hpa || g ? h("div", { class: "stack" }, hpa ? autoscalerCard(hpa) : null, g ? gitCard(d, g) : null, env) : env));
   }
 
-  function historyTab(d) {
-    const rss = appReplicaSets(d);
-    const current = d.status.revision;
-    return h("div", { class: "card flush" },
-      h("p", { class: "muted", style: { padding: "16px 20px 0", margin: 0 } }, t("apps.historyHint")),
-      h("table", null,
-        h("thead", null, h("tr", null, ["apps.version", "apps.when", "apps.changeNote", "form.command", "form.env", ""].map((k) => h("th", null, k ? t(k) : "")))),
-        h("tbody", null, rss.map((rs) => {
-          const spec = rs.spec.template.spec;
-          const rev = revision(rs);
-          return h("tr", null,
-            h("td", { class: "nowrap" }, h("b", { class: "mono" }, `v${rev}`), rev === current ? [" ", pill(t("apps.current"), "ok")] : null),
-            h("td", { class: "faint nowrap", title: dateTime(rs.metadata.creationTimestamp) }, age(rs.metadata.creationTimestamp)),
-            h("td", null, changeNote(rs.metadata.annotations?.["flotilla.io/change-cause"]) || h("span", { class: "faint" }, "—")),
-            h("td", { class: "mono small wrap" }, joinCommand([...(spec.command || []), ...(spec.args || [])]), spec.source?.git?.commit ? h("div", { class: "faint" }, icon("git", 11), " ", spec.source.git.commit.slice(0, 7)) : null),
-            h("td", { class: "mono small wrap" }, (spec.env || []).filter((e) => !e.valueFrom).map((e) => `${e.name}=${e.value}`).join(" ")),
-            h("td", { class: "right" }, rev === current ? null : iconButton("undo", t("apps.rollback"), (e) => rollback(e.currentTarget, d.metadata.name, rev), "small")));
-        }))));
-  }
-
   function eventsTab(d) {
     const names = new Set([d.metadata.name, ...appPods(d.metadata.name).map((p) => p.metadata.name), ...appReplicaSets(d).map((r) => r.metadata.name)]);
     const evs = state.events.filter((e) => names.has(e.involvedObject.name) || e.involvedObject.name.startsWith(d.metadata.name + "-"));
@@ -320,15 +300,6 @@ async function restart(btn, name) {
   await busy(btn, async () => {
     await post(`/api/v1/deployments/${enc(name)}/restart`);
     toast(t("apps.restarting"));
-  });
-}
-
-async function rollback(btn, name, rev) {
-  const ok = await confirmDialog({ title: t("apps.rollback"), message: t("apps.rollbackConfirm", { name, rev }), confirmLabel: t("apps.rollback") });
-  if (!ok) return;
-  await busy(btn, async () => {
-    await post(`/api/v1/deployments/${enc(name)}/rollback`, { toRevision: rev });
-    toast(t("apps.rollingBack", { rev }));
   });
 }
 
