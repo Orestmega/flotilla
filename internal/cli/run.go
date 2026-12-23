@@ -47,7 +47,7 @@ service proxy. Computers join it with "flotilla agent".`,
 			}
 			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
-			log.Info("flotilla control plane started", "version", version.Version, "dashboard", "http://"+cp.Addr(), "data", cfg.DataDir)
+			log.Info("flotilla control plane started", append(addresses(cp), "version", version.Version, "data", cfg.DataDir)...)
 			if !cp.PasswordConfigured() {
 				log.Info("open the dashboard on this computer to create the first account", "url", cp.LocalURL())
 			}
@@ -68,6 +68,21 @@ service proxy. Computers join it with "flotilla agent".`,
 	f.StringVar(&logLevel, "log-level", "info", "log level: debug, info, warn, error")
 	_ = f.MarkHidden("insecure-no-auth")
 	return cmd
+}
+
+// addresses says where the control plane can be reached, and what "flotilla
+// login" on another computer asks to compare.
+func addresses(cp *server.ControlPlane) []any {
+	out := []any{"dashboard", cp.LocalURL()}
+	if host, _, _ := net.SplitHostPort(cp.Addr()); !isLocalURL("http://" + net.JoinHostPort(host, "0")) {
+		for _, ip := range server.LANAddresses() {
+			out = append(out, "network", cp.NetworkURL(ip))
+		}
+	}
+	if fp := cp.CAFingerprint(); fp != "" {
+		out = append(out, "ca-hash", fp)
+	}
+	return out
 }
 
 func newAgentCommand() *cobra.Command {
