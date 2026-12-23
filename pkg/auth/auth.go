@@ -55,7 +55,7 @@ const (
 	// becomes.
 	LegacyAdmin = "admin"
 
-	defaultHashIterations = 210_000
+	defaultHashIterations = 600_000 // what OWASP recommends for PBKDF2 with SHA-256
 	sessionLifetime       = 30 * 24 * time.Hour
 )
 
@@ -461,13 +461,19 @@ func (s *Store) Setup(name, password string) (created bool, err error) {
 
 // Login checks a user's password and records the login.
 func (s *Store) Login(name, password string) error {
-	d := s.load()
-	u := d.Users[name]
-	if u == nil || u.PasswordHash == "" {
-		s.hashPassword(password) // spend the same time as a real check
-		return ErrWrongPassword
+	u := s.load().Users[name]
+	if u == nil {
+		u = &userRecord{} // checked like the others, see below
 	}
-	if !verifyPassword(u.PasswordHash, password) {
+	ok := verifyPassword(u.PasswordHash, password)
+	// Nobody should learn from the time of an answer whether an account
+	// exists. Without one there was nothing to compute, and only little for
+	// an account from the time when hashes had fewer iterations.
+	done, _, _ := parseHash(u.PasswordHash)
+	if rest := s.iterations() - done; rest > 0 {
+		_, _ = pbkdf2.Key(sha256.New, password, make([]byte, saltSize), rest, sha256.Size)
+	}
+	if !ok {
 		return ErrWrongPassword
 	}
 	if u.Disabled {
@@ -935,13 +941,18 @@ func sign(key, payload, passwordHash string) string {
 
 // ---------------------------------------------------------------- helpers
 
-// hashPassword takes about a tenth of a second on purpose, to slow down
+const saltSize = 16
+
+// iterations is the work that goes into the hash of a new password.
+func (s *Store) iterations() int { return cmp.Or(s.HashIterations, defaultHashIterations) }
+
+// hashPassword takes a noticeable part of a second on purpose, to slow down
 // guessing. Do not call it while holding Store.mu, which every request needs.
 func (s *Store) hashPassword(password string) string {
-	iterations := cmp.Or(s.HashIterations, defaultHashIterations)
-	salt := make([]byte, 16)
+	iterations := s.iterations()
+	salt := make([]byte, saltSize)
 	_, _ = rand.Read(salt)
-	key, err := pbkdf2.Key(sha256.New, password, salt, iterations, 32)
+	key, err := pbkdf2.Key(sha256.New, password, salt, iterations, sha256.Size)
 	if err != nil {
 		panic(err)
 	}
@@ -949,21 +960,28 @@ func (s *Store) hashPassword(password string) string {
 		base64.RawStdEncoding.EncodeToString(salt), base64.RawStdEncoding.EncodeToString(key))
 }
 
-func verifyPassword(encoded, password string) bool {
+// parseHash takes apart what hashPassword has made. For anything else the
+// number of iterations is 0.
+func parseHash(encoded string) (iterations int, salt, key []byte) {
 	parts := strings.Split(encoded, "$")
 	if len(parts) != 4 || parts[0] != "pbkdf2-sha256" {
-		return false
+		return 0, nil, nil
 	}
-	iter, err := strconv.Atoi(parts[1])
-	if err != nil || iter < 1 {
-		return false
-	}
+	iterations, err := strconv.Atoi(parts[1])
 	salt, err1 := base64.RawStdEncoding.DecodeString(parts[2])
-	want, err2 := base64.RawStdEncoding.DecodeString(parts[3])
-	if err1 != nil || err2 != nil {
+	key, err2 := base64.RawStdEncoding.DecodeString(parts[3])
+	if err != nil || iterations < 1 || err1 != nil || err2 != nil {
+		return 0, nil, nil
+	}
+	return iterations, salt, key
+}
+
+func verifyPassword(encoded, password string) bool {
+	iterations, salt, want := parseHash(encoded)
+	if iterations == 0 {
 		return false
 	}
-	got, err := pbkdf2.Key(sha256.New, password, salt, iter, len(want))
+	got, err := pbkdf2.Key(sha256.New, password, salt, iterations, len(want))
 	return err == nil && subtle.ConstantTimeCompare(got, want) == 1
 }
 

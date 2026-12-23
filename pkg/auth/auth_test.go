@@ -43,7 +43,7 @@ func TestPasswordsAreSlowToGuess(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n := strings.Count(string(b), "pbkdf2-sha256$210000$"); n != 1 {
+	if n := strings.Count(string(b), "pbkdf2-sha256$600000$"); n != 1 {
 		t.Errorf("%d passwords have the full number of iterations, want the new one:\n%s", n, b)
 	}
 	// Accounts from before a change of the number keep working.
@@ -51,6 +51,30 @@ func TestPasswordsAreSlowToGuess(t *testing.T) {
 		if err := s.Login(name, password); err != nil {
 			t.Errorf("%s cannot sign in: %v", name, err)
 		}
+	}
+}
+
+// The time of an answer must not tell whether there is an account, also when
+// its hash is from before a change of the number of iterations.
+func TestTimeOfAnAnswerTellsNothing(t *testing.T) {
+	s, _ := newStore(t)
+	if _, err := s.Setup("anna", "correct horse"); err != nil {
+		t.Fatal(err)
+	}
+	s.HashIterations = 100 * testIterations
+	fastest := func(name string) time.Duration {
+		best := time.Hour
+		for range 3 {
+			start := time.Now()
+			if err := s.Login(name, "just a guess"); !errors.Is(err, ErrWrongPassword) {
+				t.Fatalf("%s: %v", name, err)
+			}
+			best = min(best, time.Since(start))
+		}
+		return best
+	}
+	if old, none := fastest("anna"), fastest("nobody"); old < none/3 || none < old/3 {
+		t.Errorf("the answer takes %v with an old account and %v without one", old, none)
 	}
 }
 
