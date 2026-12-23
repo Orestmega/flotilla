@@ -76,7 +76,8 @@ export function liveChart({ tone, label, format, axis = format, units, floor = 0
   const curve = svg("g");
   const area = svg("path", { class: "chart-area" });
   const line = svg("path", { class: "chart-line" });
-  curve.append(area, line);
+  const dots = svg("path", { class: "chart-dots" }); // what was measured once between two gaps
+  curve.append(area, line, dots);
   picture.append(curve);
   frame.append(picture);
   const end = el("i", "chart-end");
@@ -123,7 +124,8 @@ export function liveChart({ tone, label, format, axis = format, units, floor = 0
 
     const paths = splitGaps(points, GAP).map((run) => run.map(([t, v]) => [(px(t) / 100) * W, py(v)]));
     const top = paths.map(smoothLine);
-    line.setAttribute("d", top.join(""));
+    line.setAttribute("d", top.filter((_, i) => paths[i].length > 1).join(""));
+    dots.setAttribute("d", top.filter((_, i) => paths[i].length === 1).join(""));
     area.setAttribute("d", top.map((d, i) => `${d}L${paths[i][paths[i].length - 1][0]},${height}L${paths[i][0][0]},${height}Z`).join(""));
     const move = before && glide(before, view, W, height);
     gliding?.cancel();
