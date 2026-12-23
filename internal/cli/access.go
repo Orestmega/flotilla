@@ -410,6 +410,7 @@ func newAuditCommand(opts *rootOptions) *cobra.Command {
 				Items []struct {
 					Time                                          string
 					User, Action, Resource, Name, Project, Detail string
+					Code                                          int
 					Allowed                                       bool
 				}
 			}
@@ -427,8 +428,11 @@ func newAuditCommand(opts *rootOptions) *cobra.Command {
 					obj += " (" + e.Project + ")"
 				}
 				result := "ok"
-				if !e.Allowed {
+				switch {
+				case !e.Allowed:
 					result = "forbidden"
+				case e.Code >= 400: // a wrong password
+					result = "failed"
 				}
 				ts := e.Time
 				if len(ts) >= 19 {
