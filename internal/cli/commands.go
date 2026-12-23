@@ -3,9 +3,6 @@ package cli
 import (
 	"context"
 	"fmt"
-	"io"
-	"os"
-	"os/signal"
 	"sort"
 	"strconv"
 	"strings"
@@ -18,35 +15,6 @@ import (
 	"github.com/Orestmega/flotilla/pkg/api"
 	"github.com/Orestmega/flotilla/pkg/client"
 )
-
-func newLogsCommand(opts *rootOptions) *cobra.Command {
-	var follow bool
-	var tail int
-	cmd := &cobra.Command{
-		Use:     "logs POD",
-		Short:   "Print the logs of a pod",
-		Example: "  flotilla logs web-6d4f8-xk2lp -f --tail 50",
-		Args:    cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt)
-			defer stop()
-			name := strings.TrimPrefix(strings.TrimPrefix(args[0], "pod/"), "pods/")
-			rc, err := opts.client().Logs(ctx, name, follow, tail)
-			if err != nil {
-				return err
-			}
-			defer rc.Close()
-			_, err = io.Copy(cmd.OutOrStdout(), rc)
-			if ctx.Err() != nil {
-				return nil
-			}
-			return err
-		},
-	}
-	cmd.Flags().BoolVarP(&follow, "follow", "f", false, "stream new log output")
-	cmd.Flags().IntVar(&tail, "tail", -1, "number of recent lines to show (-1 = all)")
-	return cmd
-}
 
 func newScaleCommand(opts *rootOptions) *cobra.Command {
 	var replicas int

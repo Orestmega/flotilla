@@ -156,6 +156,7 @@ flotilla apply -f examples/echo.yaml
 flotilla rollout status deployment/echo
 flotilla rollout undo deployment/echo
 flotilla logs -f <pod>
+flotilla logs -f deploy/echo      # all instances in one stream, new ones join in
 flotilla scale deploy/echo --replicas 5
 flotilla describe deploy echo
 ```
@@ -169,7 +170,8 @@ flotilla describe deploy echo
 | `login`, `logout`, `auth whoami`, `auth can-i VERB RESOURCE` | sign the CLI in with your account and check your access |
 | `create user NAME`, `create serviceaccount NAME`, `create invite` | add accounts (`--role`, `--project`) |
 | `audit [NAME] [--user U]` | who changed what |
-| `get`, `describe`, `apply`, `delete`, `logs`, `scale`, `rollout`, `events`, `cordon`, `uncordon`, `drain` | kubectl-style cluster management |
+| `get`, `describe`, `apply`, `delete`, `scale`, `rollout`, `events`, `cordon`, `uncordon`, `drain` | kubectl-style cluster management |
+| `logs POD`, `logs deploy/NAME` (or `ds/NAME`, `job/NAME`) | output of one instance, or of all instances of an app in one stream (`-f` follows, `--tail N`) |
 | `top`, `trigger cronjob/NAME`, `pull deploy/NAME` | live usage, run a schedule now, deploy the newest Git commit |
 
 ## Accounts and access
@@ -337,6 +339,7 @@ lists only contain objects the caller may see.
 | `PUT` | `/api/v1/{resource}/{name}/status` | status updates from agents (node status = heartbeat) |
 | `POST` | `/api/v1/apply` | create or update everything in a YAML/JSON manifest |
 | `GET` | `/api/v1/pods/{name}/log?follow=true&tail=100` | log stream, proxied from the agent |
+| `GET` | `/api/v1/{deployments\|daemonsets\|jobs}/{name}/log?follow=true&tail=200&format=json` | logs of all instances merged into one stream: a JSON object per line (`{"pod":"…","line":"…"}`), or text with a `pod \| ` prefix |
 | `POST` | `/api/v1/deployments/{name}/scale \| rollback \| restart` | deployment actions |
 | `GET` | `/api/v1/watch?kind=Pod,Node` | server-sent events stream of changes |
 | `GET` | `/api/v1/events`, `/api/v1/info` | event log, server info |
