@@ -172,24 +172,25 @@ func pathMatches(prefix, path string) bool {
 	return strings.HasPrefix(path, p+"/") || path == p
 }
 
-// Match finds the route for a host and path.
-func (g *Gateway) Match(host, path string) (*Route, int) {
-	t := g.table.Load()
+// match finds the route for a host and path, and the counter that spreads its
+// requests over the instances. Both have to come from the same table: the
+// next one may have fewer routes.
+func (t *table) match(host, path string) (*Route, *atomic.Uint64) {
 	host = strings.ToLower(host)
 	if h, _, err := net.SplitHostPort(host); err == nil {
 		host = h
 	}
 	for i, r := range t.routes {
 		if hostMatches(r.Host, host) && pathMatches(r.Path, path) {
-			return r, i
+			return r, &t.next[i]
 		}
 	}
-	return nil, -1
+	return nil, nil
 }
 
 // ServeHTTP proxies a request to a ready instance of the matching service.
 func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	route, idx := g.Match(r.Host, r.URL.Path)
+	route, next := g.table.Load().match(r.Host, r.URL.Path)
 	if route == nil {
 		page(w, http.StatusNotFound, "No route", fmt.Sprintf("No ingress rule matches %s%s.", r.Host, r.URL.Path))
 		return
@@ -198,9 +199,7 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		page(w, http.StatusServiceUnavailable, "Service unavailable", fmt.Sprintf("Service %q has no ready instances right now.", route.Service))
 		return
 	}
-	t := g.table.Load()
-	n := t.next[idx].Add(1)
-	target := route.Endpoints[int(n)%len(route.Endpoints)]
+	target := route.Endpoints[next.Add(1)%uint64(len(route.Endpoints))]
 	proxy := &httputil.ReverseProxy{
 		Transport: g.transport,
 		Rewrite: func(pr *httputil.ProxyRequest) {
