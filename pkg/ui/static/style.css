@@ -775,6 +775,7 @@ button.tag:hover { border-color: var(--border-2); color: var(--text); }
 /* totals of a list, next to its filters */
 .totals { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; margin-left: auto; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .totals b { color: var(--text); font-weight: 600; }
+.more-rows { display: flex; justify-content: center; margin-top: 14px; }
 
 /* placeholders while something loads */
 .skeleton-row { display: flex; align-items: center; gap: 32px; padding: 14px 20px; border-bottom: 1px solid var(--border); }

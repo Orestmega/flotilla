@@ -35,6 +35,11 @@ export function noMatches(reset) {
   return emptyState("search", t("ui.noMatches"), t("ui.noMatchesHint"), button(t("ui.clearFilters"), reset));
 }
 
+/** The end of a long table that shows only its first rows: a button for the rest. */
+export function moreRows(left, show) {
+  return left > 0 ? h("div", { class: "more-rows" }, button(t("ui.showMore", { n: left }), show)) : null;
+}
+
 export function breadcrumb(...items) {
   return h("div", { class: "crumbs" }, items.filter(Boolean).map((it, i) => [i ? h("span", { class: "sep" }, "/") : null, typeof it === "string" ? h("span", null, it) : it]));
 }

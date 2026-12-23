@@ -5,12 +5,13 @@ import { icon } from "../icons.js";
 import { t } from "../i18n.js";
 import { state, pod, podOwner, podStatus, podProblem, podUsage, projOf, usageOf } from "../state.js";
 import {
-  pageHeader, breadcrumb, podStatusPill, podOwnerLink, eventsTable, logViewer, openLogs, metricsCard, usageText, totals, urlTab, noMatches, notThere,
+  pageHeader, breadcrumb, podStatusPill, podOwnerLink, eventsTable, logViewer, openLogs, metricsCard, usageText, totals, urlTab, noMatches, moreRows, notThere,
 } from "./common.js";
 
 export function renderList(root) {
   const filters = [["all", "pods.filterAll"], ["running", "pods.filterRunning"], ["problems", "pods.filterProblems"], ["pending", "pods.filterPending"], ["finished", "pods.filterFinished"]];
   let query = "", nodeFilter = "";
+  let limit = 100; // drawing hundreds of rows at once makes the page stutter
   let filter = filters.some(([v]) => v === urlTab()) ? urlTab() : "all"; // e.g. #/pods?problems
   const body = h("div");
   const search = h("input", { type: "search", class: "search", placeholder: t("common.search"), "aria-label": t("common.search"), oninput: (e) => { query = e.target.value.trim().toLowerCase(); draw(); } });
@@ -41,7 +42,7 @@ export function renderList(root) {
     if (!pods.length) return patch(body, noMatches(reset));
     return patch(body, h("div", { class: "table-wrap" }, h("table", null,
       h("thead", null, h("tr", null, ["pods.name", "pods.app", "pods.status", "metrics.usage", "pods.restarts", "pods.node", "pods.age", ""].map((k) => h("th", null, k ? t(k) : "")))),
-      h("tbody", null, pods.map((p) => h("tr", { "data-key": p.metadata.name },
+      h("tbody", null, pods.slice(0, limit).map((p) => h("tr", { "data-key": p.metadata.name },
         h("td", { class: "mono give" }, h("a", { href: `#/pods/${enc(p.metadata.name)}`, class: "clip" }, p.metadata.name)),
         h("td", { class: "give less" }, h("span", { class: "clip" }, podOwnerLink(p))),
         h("td", null, podStatusPill(p)),
@@ -51,7 +52,8 @@ export function renderList(root) {
         h("td", { class: "faint nowrap" }, age(p.metadata.creationTimestamp)),
         h("td", null, h("div", { class: "row-actions" },
           iconButton("terminal", t("pods.logs"), () => openLogs(p.metadata.name), "small icon-only"),
-          allow("delete", "pods", projOf(p)) && iconButton("refresh", t("pods.restart"), (e) => restartPod(e.currentTarget, p.metadata.name), "small icon-only")))))))));
+          allow("delete", "pods", projOf(p)) && iconButton("refresh", t("pods.restart"), (e) => restartPod(e.currentTarget, p.metadata.name), "small icon-only")))))))),
+      moreRows(pods.length - limit, () => { limit = Infinity; draw(); }));
   }
   draw();
   return { update: draw };
