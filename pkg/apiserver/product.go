@@ -82,6 +82,9 @@ func (s *Server) applyObject(access Checker, obj api.Object) (string, error) {
 		if !access.Allowed("create", ri.Plural, project) {
 			return "", errDenied("create", ri.Plural, project)
 		}
+		if err := s.admit(access, obj); err != nil {
+			return "", err
+		}
 		return "created", s.createObject(obj)
 	}
 	if err != nil {
@@ -89,6 +92,9 @@ func (s *Server) applyObject(access Checker, obj api.Object) (string, error) {
 	}
 	if old := api.ProjectOf(cur.GetObjectMeta()); !access.Allowed("update", ri.Plural, old) || !access.Allowed("update", ri.Plural, project) {
 		return "", errDenied("update", ri.Plural, project)
+	}
+	if err := s.admit(access, obj); err != nil {
+		return "", err
 	}
 	obj.GetObjectMeta().ResourceVersion = 0 // last write wins
 	_, changed, err := s.updateObject(obj)

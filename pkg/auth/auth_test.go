@@ -255,6 +255,10 @@ func (f *fakeAccess) Allowed(id Identity, verb, resource, _ string) bool {
 	}
 	return false
 }
+func (f *fakeAccess) MayGive(id Identity, _, _ string) bool { return f.Allowed(id, "*", "*", "") }
+func (f *fakeAccess) MayActAs(id, other Identity) bool {
+	return f.roles[other.Name] == "" || f.Allowed(id, "*", "*", "")
+}
 func (f *fakeAccess) Grants(id Identity) []Grant { return []Grant{{Role: f.roles[id.Name]}} }
 func (f *fakeAccess) Bind(s Identity, role, project string) error {
 	if f.roles == nil {

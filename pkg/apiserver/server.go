@@ -240,6 +240,10 @@ func (s *Server) handleCreate(w http.ResponseWriter, r *http.Request) {
 	if !s.authorize(w, r, "create", ri.Plural, api.ProjectOf(obj.GetObjectMeta())) {
 		return
 	}
+	if err := s.admit(s.checker(r), obj); err != nil {
+		writeStoreError(w, err)
+		return
+	}
 	if err := s.createObject(obj); err != nil {
 		writeStoreError(w, err)
 		return
@@ -299,6 +303,10 @@ func (s *Server) handleUpdate(w http.ResponseWriter, r *http.Request) {
 			api.SetDefaults(next)
 			note(r, name, api.ProjectOf(meta), describeChange(cur, next))
 		}
+	}
+	if err := s.admit(s.checker(r), obj); err != nil {
+		writeStoreError(w, err)
+		return
 	}
 	result, _, err := s.updateObject(obj)
 	if err != nil {
@@ -587,7 +595,7 @@ func writeStoreError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusConflict, "Conflict", err.Error())
 	case api.IsValidationError(err):
 		writeError(w, http.StatusUnprocessableEntity, "Invalid", err.Error())
-	case errors.Is(err, errBuiltin):
+	case errors.Is(err, errBuiltin), errors.Is(err, errEscalation):
 		writeError(w, http.StatusForbidden, "Forbidden", err.Error())
 	default:
 		writeError(w, http.StatusInternalServerError, "InternalError", err.Error())

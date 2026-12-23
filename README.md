@@ -213,6 +213,9 @@ spec:
   subjects: [{kind: ServiceAccount, name: github-actions}]
 ```
 
+As in Kubernetes, nobody can give others more rights than they have: somebody
+who may invite people but only `view` apps can invite viewers, not admins.
+
 Every change made through the API is recorded in an **audit log**
 (`audit.log` in the data directory): who, what, which object, what changed
 (values of secrets are never written) and whether the role allowed it. Admins

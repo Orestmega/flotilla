@@ -91,3 +91,36 @@ func TestChecker(t *testing.T) {
 		t.Errorf("empty bindings must be deleted, left %d", len(bindings))
 	}
 }
+
+func TestCovers(t *testing.T) {
+	rules := func(verbs []string, resources ...string) []api.PolicyRule {
+		return []api.PolicyRule{rule(verbs, resources...)}
+	}
+	mine := func(project string, r []api.PolicyRule) *Checker {
+		return &Checker{grants: []grant{{project: project, rules: r}}}
+	}
+	all := rules([]string{"*"}, "*")
+	cases := []struct {
+		name    string
+		have    *Checker
+		give    []api.PolicyRule
+		project string
+		want    bool
+	}{
+		{"everything covers everything", mine("", all), all, "", true},
+		{"the cluster token covers everything", &Checker{superuser: true}, all, "", true},
+		{"part of what I have", mine("", rules(read, "pods", "jobs")), rules([]string{"get"}, "jobs"), "", true},
+		{"one verb too many", mine("", rules(read, "pods")), rules([]string{"get", "delete"}, "pods"), "", false},
+		{"one resource too many", mine("", rules(read, "pods")), rules(read, "pods", "secrets"), "", false},
+		{"every known verb is less than *", mine("", rules(api.Verbs, "pods")), rules([]string{"*"}, "pods"), "", false},
+		{"the cluster includes its projects", mine("", rules(read, "pods")), rules(read, "pods"), "shop", true},
+		{"a project does not include the cluster", mine("shop", rules(read, "pods")), rules(read, "pods"), "", false},
+		{"nor another project", mine("shop", rules(read, "pods")), rules(read, "pods"), "bank", false},
+		{"no rights at all", &Checker{}, rules(read, "pods"), "", false},
+	}
+	for _, c := range cases {
+		if got := c.have.Covers(c.give, c.project); got != c.want {
+			t.Errorf("%s: got %v", c.name, got)
+		}
+	}
+}

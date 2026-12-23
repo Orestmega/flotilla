@@ -31,6 +31,12 @@ type Access interface {
 	// Allowed reports whether id may do verb on resource in project
 	// ("" = an object outside any project, or the cluster itself).
 	Allowed(id Identity, verb, resource, project string) bool
+	// MayGive reports whether id may give role (in project) to others.
+	// Nobody can give more than they have.
+	MayGive(id Identity, role, project string) bool
+	// MayActAs reports whether id may do everything other may do, so that
+	// getting the password or a token of other gains nothing.
+	MayActAs(id, other Identity) bool
 	// Grants lists the roles id has, for "whoami".
 	Grants(id Identity) []Grant
 	// Bind gives role to a subject in project ("" = the whole cluster).
@@ -124,6 +130,30 @@ func (h *HTTP) allowed(id Identity, verb, resource, project string) bool {
 		return true
 	}
 	return h.Access != nil && h.Access.Allowed(id, verb, resource, project)
+}
+
+// mayGive reports whether the caller may give role (in project) to
+// somebody. If not, the request has been answered.
+func (h *HTTP) mayGive(w http.ResponseWriter, r *http.Request, role, project string) bool {
+	if h.Access == nil || !h.Access.RoleExists(role) {
+		writeErr(w, http.StatusUnprocessableEntity, "Invalid", "unknown role "+strconv.Quote(role))
+		return false
+	}
+	if me, _ := IdentityFrom(r.Context()); !h.Access.MayGive(me, role, project) {
+		writeErr(w, http.StatusForbidden, "Forbidden", "the role "+strconv.Quote(role)+" allows more than you may do yourself, so you cannot give it to others")
+		return false
+	}
+	return true
+}
+
+// mayActAs reports whether the caller may get the password or a token of
+// other. If not, the request has been answered.
+func (h *HTTP) mayActAs(w http.ResponseWriter, r *http.Request, other Identity) bool {
+	if me, _ := IdentityFrom(r.Context()); h.Access != nil && !h.Access.MayActAs(me, other) {
+		writeErr(w, http.StatusForbidden, "Forbidden", other.String()+" may do more than you, so you cannot get access to it")
+		return false
+	}
+	return true
 }
 
 // Forbidden writes a 403 that says what was missing.
@@ -427,8 +457,11 @@ func (h *HTTP) createUser(w http.ResponseWriter, r *http.Request) {
 	}
 	name := strings.TrimSpace(strings.ToLower(req.Username))
 	noteObject(r, name, req.Project, roleDetail(req.Role))
-	if req.Role != "" && (h.Access == nil || !h.Access.RoleExists(req.Role)) {
-		writeErr(w, http.StatusUnprocessableEntity, "Invalid", "unknown role "+strconv.Quote(req.Role))
+	if req.Role != "" && !h.mayGive(w, r, req.Role, req.Project) {
+		return
+	}
+	user := Identity{Kind: KindUser, Name: name}
+	if !h.mayActAs(w, r, user) { // roles can be given before the account exists
 		return
 	}
 	if err := h.Store.CreateUser(name, req.Password); err != nil {
@@ -436,7 +469,7 @@ func (h *HTTP) createUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if req.Role != "" {
-		if err := h.Access.Bind(Identity{Kind: KindUser, Name: name}, req.Role, req.Project); err != nil {
+		if err := h.Access.Bind(user, req.Role, req.Project); err != nil {
 			h.storeError(w, err)
 			return
 		}
@@ -483,6 +516,9 @@ func (h *HTTP) updateUser(w http.ResponseWriter, r *http.Request) {
 		noteObject(r, name, "", "turned on")
 	case req.Password != "":
 		noteObject(r, name, "", "new password")
+	}
+	if req.Password != "" && !h.mayActAs(w, r, Identity{Kind: KindUser, Name: name}) {
+		return
 	}
 	if req.Disabled != nil {
 		me, _ := IdentityFrom(r.Context())
@@ -552,13 +588,16 @@ func (h *HTTP) createServiceAccount(w http.ResponseWriter, r *http.Request) {
 	}
 	name := strings.TrimSpace(strings.ToLower(req.Name))
 	noteObject(r, name, req.Project, roleDetail(req.Role))
-	if req.Role != "" && (h.Access == nil || !h.Access.RoleExists(req.Role)) {
-		writeErr(w, http.StatusUnprocessableEntity, "Invalid", "unknown role "+strconv.Quote(req.Role))
+	if req.Role != "" && !h.mayGive(w, r, req.Role, req.Project) {
+		return
+	}
+	account := Identity{Kind: KindServiceAccount, Name: name}
+	if !h.mayActAs(w, r, account) { // roles can be given before the account exists
 		return
 	}
 	tok, err := h.Store.CreateServiceAccount(name, req.Description)
 	if err == nil && req.Role != "" {
-		err = h.Access.Bind(Identity{Kind: KindServiceAccount, Name: name}, req.Role, req.Project)
+		err = h.Access.Bind(account, req.Role, req.Project)
 	}
 	if err != nil {
 		h.storeError(w, err)
@@ -568,7 +607,11 @@ func (h *HTTP) createServiceAccount(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *HTTP) rotateServiceAccount(w http.ResponseWriter, r *http.Request) {
-	tok, err := h.Store.RotateServiceAccountToken(r.PathValue("name"))
+	name := r.PathValue("name")
+	if !h.mayActAs(w, r, Identity{Kind: KindServiceAccount, Name: name}) {
+		return
+	}
+	tok, err := h.Store.RotateServiceAccountToken(name)
 	if err != nil {
 		h.storeError(w, err)
 		return
@@ -613,8 +656,7 @@ func (h *HTTP) createInvite(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	noteObject(r, "", req.Project, roleDetail(req.Role))
-	if h.Access == nil || !h.Access.RoleExists(req.Role) {
-		writeErr(w, http.StatusUnprocessableEntity, "Invalid", "unknown role "+strconv.Quote(req.Role))
+	if !h.mayGive(w, r, req.Role, req.Project) {
 		return
 	}
 	ttl := time.Duration(req.Hours) * time.Hour

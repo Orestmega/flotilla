@@ -10,6 +10,7 @@ import (
 	"github.com/Orestmega/flotilla/pkg/auth"
 	"github.com/Orestmega/flotilla/pkg/pki"
 	"github.com/Orestmega/flotilla/pkg/rbac"
+	"github.com/Orestmega/flotilla/pkg/store"
 )
 
 // Checker answers access questions for the caller of one request (see
@@ -21,12 +22,16 @@ type Checker interface {
 	// AllowedSomewhere reports whether verb on resource is allowed in at
 	// least one project or cluster-wide.
 	AllowedSomewhere(verb, resource string) bool
+	// Covers reports whether the caller may already do everything that
+	// rules allow in project.
+	Covers(rules []api.PolicyRule, project string) bool
 }
 
 type allowAll struct{}
 
 func (allowAll) Allowed(string, string, string) bool  { return true }
 func (allowAll) AllowedSomewhere(string, string) bool { return true }
+func (allowAll) Covers([]api.PolicyRule, string) bool { return true }
 
 func (s *Server) checker(r *http.Request) Checker {
 	if s.opts.Access == nil {
@@ -80,6 +85,34 @@ var errBuiltin = errors.New("built-in roles cannot be changed or deleted; create
 func protectBuiltin(cur api.Object) error {
 	if rbac.IsBuiltin(cur) {
 		return errBuiltin
+	}
+	return nil
+}
+
+// errEscalation is returned for roles and bindings that would give somebody
+// more rights than the caller has.
+var errEscalation = errors.New("forbidden: this would give more rights than you have yourself")
+
+// admit looks at an object that the caller may create or update by the
+// rules of its kind, and refuses content the caller has no right to.
+func (s *Server) admit(access Checker, obj api.Object) error {
+	switch o := obj.(type) {
+	case *api.Role:
+		if !access.Covers(o.Spec.Rules, "") { // it may be bound to anybody, anywhere
+			return errEscalation
+		}
+	case *api.RoleBinding:
+		// A role that does not exist yet can become anything later.
+		rules := []api.PolicyRule{{Verbs: []string{"*"}, Resources: []string{"*"}}}
+		role, err := store.Get[api.Role](s.store, o.Spec.Role)
+		if err == nil {
+			rules = role.Spec.Rules
+		} else if !errors.Is(err, store.ErrNotFound) {
+			return err
+		}
+		if !access.Covers(rules, o.Spec.Project) {
+			return errEscalation
+		}
 	}
 	return nil
 }

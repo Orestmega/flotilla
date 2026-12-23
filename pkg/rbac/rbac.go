@@ -181,9 +181,48 @@ func (c *Checker) AllowedSomewhere(verb, resource string) bool {
 	return false
 }
 
+// Covers reports whether the caller may already do everything that rules
+// allow in project.
+//
+// Nobody can give others, or take over from them, more than they have
+// themselves. Otherwise the right to invite people or to edit roles would
+// quietly mean full control. Kubernetes has the same rule.
+func (c *Checker) Covers(rules []api.PolicyRule, project string) bool {
+	for _, r := range rules {
+		for _, resource := range r.Resources {
+			for _, verb := range r.Verbs {
+				if !c.Allowed(verb, resource, project) {
+					return false
+				}
+			}
+		}
+	}
+	return true
+}
+
 // Allowed implements auth.Access.
 func (a *Authorizer) Allowed(id auth.Identity, verb, resource, project string) bool {
 	return a.For(id).Allowed(verb, resource, project)
+}
+
+// MayGive implements auth.Access.
+func (a *Authorizer) MayGive(id auth.Identity, role, project string) bool {
+	var r api.Role
+	if err := a.Store.Get(api.KindRole, role, &r); err != nil {
+		return false
+	}
+	return a.For(id).Covers(r.Spec.Rules, project)
+}
+
+// MayActAs implements auth.Access.
+func (a *Authorizer) MayActAs(id, other auth.Identity) bool {
+	c := a.For(id)
+	for _, g := range a.For(other).grants {
+		if !c.Covers(g.rules, g.project) {
+			return false
+		}
+	}
+	return true
 }
 
 // Grants implements auth.Access.
