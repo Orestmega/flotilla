@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Orestmega/flotilla/pkg/agent"
 	"github.com/Orestmega/flotilla/pkg/api"
 	"github.com/Orestmega/flotilla/pkg/audit"
 	"github.com/Orestmega/flotilla/pkg/auth"
@@ -137,5 +138,49 @@ func TestAuditRecordsEveryAppliedObject(t *testing.T) {
 	}
 	if strings.Contains(p.auditFile(), "hunter") {
 		t.Error("the log contains the value of a secret")
+	}
+}
+
+func TestAuditIsCompleteWhateverTheCallerSends(t *testing.T) {
+	ctx := context.Background()
+	p := newPeople(t)
+	dev := p.add("dev", api.RoleEdit, "shop")
+	app := func(name, project string) *api.Deployment {
+		d := &api.Deployment{Metadata: api.ObjectMeta{Name: name, Labels: map[string]string{api.LabelProject: project}}}
+		d.Spec.Template.Spec.Command = []string{"sleep", "9"}
+		return d
+	}
+	last := func() audit.Entry {
+		t.Helper()
+		if list := p.audited(audit.Query{Limit: 1}); len(list) > 0 {
+			return list[0]
+		}
+		return audit.Entry{}
+	}
+
+	// The cluster token belongs to agents, but not only to them.
+	fake := client.New(p.base).WithStaticToken(p.cp.Token()).WithUserAgent(agent.AgentUserAgent + "pc")
+	p.must(fake.Create(ctx, "deployments", app("web", "shop"), nil))
+	if e := last(); e.Action != "create" || e.Resource != "deployments" || e.Name != "web" {
+		t.Errorf("a change by somebody who says to be an agent is missing: %+v", e)
+	}
+	before := last()
+	p.must(fake.Create(ctx, "nodes", &api.Node{Metadata: api.ObjectMeta{Name: "pc"}}, nil))
+	if e := last(); !e.Time.Equal(before.Time) {
+		t.Errorf("an agent that starts is not worth an entry: %+v", e)
+	}
+
+	// The API also accepts short names. The app's page asks for "deployments".
+	p.must(dev.Do(ctx, http.MethodDelete, "/api/v1/deploy/web", nil, nil))
+	if e := last(); e.Action != "delete" || e.Resource != "deployments" || e.Project != "shop" {
+		t.Errorf("deleted with a short name: %+v", e)
+	}
+
+	p.must(p.system.Create(ctx, "deployments", app("infra", "bank"), nil))
+	if _, err := dev.Scale(ctx, "infra", 0); p.code(err) != http.StatusForbidden {
+		t.Errorf("scale in another project: %v", err)
+	}
+	if e := last(); e.Allowed || e.Name != "infra" || e.Project != "bank" {
+		t.Errorf("a refused attempt must say where: %+v", e)
 	}
 }

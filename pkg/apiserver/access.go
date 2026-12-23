@@ -109,7 +109,11 @@ func (s *Server) objectProject(w http.ResponseWriter, kind, name string) (string
 // authorizeObject loads an object and checks verb on resource in its project.
 func (s *Server) authorizeObject(w http.ResponseWriter, r *http.Request, verb, resource, kind, name string) bool {
 	project, ok := s.objectProject(w, kind, name)
-	return ok && s.authorize(w, r, verb, resource, project)
+	if !ok {
+		return false
+	}
+	note(r, "", project, "")
+	return s.authorize(w, r, verb, resource, project)
 }
 
 // errBuiltin is returned when someone tries to change a built-in role.

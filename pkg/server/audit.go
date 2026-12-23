@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/Orestmega/flotilla/pkg/agent"
+	"github.com/Orestmega/flotilla/pkg/api"
 	"github.com/Orestmega/flotilla/pkg/audit"
 	"github.com/Orestmega/flotilla/pkg/auth"
 )
@@ -23,8 +24,8 @@ func (cp *ControlPlane) auditRequests(next http.Handler) http.Handler {
 		e := &audit.Entry{Action: action, Resource: resource, Name: name, IP: remoteIP(r)}
 		rec := &codeRecorder{ResponseWriter: w, code: http.StatusOK}
 		next.ServeHTTP(rec, r.WithContext(audit.WithEntry(r.Context(), e)))
-		if e.UserKind == auth.KindSystem && strings.HasPrefix(r.UserAgent(), agent.AgentUserAgent) {
-			return // an agent doing its routine work
+		if agentRoutine(r, e) {
+			return
 		}
 		if action == "apply" {
 			// One manifest can change many objects, and it can fail halfway.
@@ -52,6 +53,17 @@ func (cp *ControlPlane) auditRequests(next http.Handler) http.Handler {
 	})
 }
 
+// agentRoutine reports whether a request is the everyday work of an agent:
+// registering its computer and removing apps that have ended. Everybody who
+// has the cluster token can call themselves an agent, so whatever else they
+// do is recorded.
+func agentRoutine(r *http.Request, e *audit.Entry) bool {
+	if e.UserKind != auth.KindSystem || !strings.HasPrefix(r.UserAgent(), agent.AgentUserAgent) {
+		return false
+	}
+	return e.Resource == "nodes" && e.Action != "delete" || e.Resource == "pods" && e.Action == "delete"
+}
+
 // classify maps a request to an audited action, or ok=false.
 func classify(r *http.Request) (action, resource, name string, ok bool) {
 	if r.Method == http.MethodGet || r.Method == http.MethodHead || r.Method == http.MethodOptions {
@@ -69,6 +81,9 @@ func classify(r *http.Request) (action, resource, name string, ok bool) {
 		return "", "", "", false
 	}
 	p := parts[2:]
+	if ri, ok := api.LookupResource(p[0]); ok {
+		p[0] = ri.Plural // "deploy" and "deployment" are accepted as well
+	}
 	switch {
 	case p[0] == "metrics" || p[0] == "events":
 		return "", "", "", false // posted by agents
