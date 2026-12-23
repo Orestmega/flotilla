@@ -139,7 +139,7 @@ func New(cfg Config) (*ControlPlane, error) {
 			return nil, err
 		}
 	}
-	cp := &ControlPlane{cfg: cfg, store: st, auth: as, authz: authz, rec: events.NewRecorder(2000), ln: ln, tls: tlsCfg, pki: bundle, log: cfg.Log,
+	cp := &ControlPlane{cfg: cfg, store: st, auth: as, authz: authz, rec: events.Open(cfg.DataDir, 2000, cfg.Log), ln: ln, tls: tlsCfg, pki: bundle, log: cfg.Log,
 		secrets: box, metrics: metrics.NewStore()}
 	if cp.audit, err = audit.Open(cfg.DataDir); err != nil {
 		_ = ln.Close()
@@ -283,6 +283,7 @@ func (cp *ControlPlane) Run(ctx context.Context) error {
 		}()
 	}
 	opts := controller.Options{NodeGracePeriod: cp.cfg.NodeGracePeriod, PodEvictionTimeout: cp.cfg.PodEvictionTimeout, Metrics: cp.metrics, Git: cp.git}
+	start(cp.rec.Run)
 	start(func(ctx context.Context) { controller.RunAll(ctx, cp.store, cp.rec, cp.log, opts) })
 	start((&scheduler.Scheduler{Store: cp.store, Recorder: cp.rec, Log: cp.log.With("component", "scheduler")}).Run)
 	if !cp.cfg.DisableProxy {
@@ -310,6 +311,7 @@ func (cp *ControlPlane) Run(ctx context.Context) error {
 	go func() { <-shutdownCtx.Done(); _ = httpSrv.Close() }() // long-lived watch streams
 	_ = httpSrv.Shutdown(shutdownCtx)
 	wg.Wait()
+	cp.rec.Save() // what was recorded while everything stopped
 	return runErr
 }
 

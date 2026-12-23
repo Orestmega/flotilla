@@ -1,9 +1,13 @@
-// Package events keeps a bounded, in-memory log of cluster events such as
-// "Scheduled", "Started" or "Unhealthy" – the equivalent of `kubectl get events`.
+// Package events keeps a bounded log of cluster events such as "Scheduled",
+// "Started" or "Unhealthy" – the equivalent of `kubectl get events`.
+//
+// Events live in memory, where they are recorded and queried, and are saved
+// to a file every few seconds (see Open), so the log survives a restart.
 package events
 
 import (
 	"fmt"
+	"log/slog"
 	"sort"
 	"sync"
 	"time"
@@ -21,6 +25,13 @@ type Recorder struct {
 	now      func() time.Time
 	source   string
 	hooks    []func(api.Event)
+	changed  bool // something was recorded since the last save
+
+	// Keeping the events on disk, see Open.
+	path       string // empty: memory only
+	log        *slog.Logger
+	saveMu     sync.Mutex // one save at a time, so an older state never wins
+	saveFailed bool       // guarded by saveMu
 }
 
 // OnEvent registers a function called (in the recorder's goroutine, so it
@@ -31,7 +42,8 @@ func (r *Recorder) OnEvent(fn func(api.Event)) {
 	r.hooks = append(r.hooks, fn)
 }
 
-// NewRecorder creates a recorder keeping at most capacity events.
+// NewRecorder creates a recorder keeping at most capacity events in memory
+// only. Open returns one that also saves them.
 func NewRecorder(capacity int) *Recorder {
 	if capacity <= 0 {
 		capacity = 1000
@@ -65,6 +77,10 @@ func (r *Recorder) Add(ev api.Event) {
 		}
 	}()
 	now := r.now().UTC()
+	r.changed = true
+	if ev.Type == "" {
+		ev.Type = api.EventNormal
+	}
 
 	// Fold into a recent identical event.
 	for i := len(r.items) - 1; i >= 0 && i >= len(r.items)-50; i-- {
@@ -85,13 +101,15 @@ func (r *Recorder) Add(ev api.Event) {
 		Name:              fmt.Sprintf("%s.%d", ev.InvolvedObject.Name, r.seq),
 		CreationTimestamp: now,
 	}
-	if ev.Type == "" {
-		ev.Type = api.EventNormal
-	}
 	ev.Count = 1
 	ev.FirstTimestamp, ev.LastTimestamp = now, now
 	r.items = append(r.items, &ev)
 	fired = ev
+	r.trim()
+}
+
+// trim drops the oldest events beyond the capacity. Must hold r.mu.
+func (r *Recorder) trim() {
 	if len(r.items) > r.capacity {
 		r.items = append([]*api.Event(nil), r.items[len(r.items)-r.capacity:]...)
 	}

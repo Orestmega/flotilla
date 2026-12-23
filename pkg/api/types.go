@@ -466,8 +466,9 @@ func (s *Service) GetObjectMeta() *ObjectMeta { return &s.Metadata }
 
 // ---------------------------------------------------------------- Event
 
-// Event records something that happened to an object. Events are kept
-// in memory by the control plane and are not persisted.
+// Event records something that happened to an object. Events are not kept
+// in the state store: the control plane has a separate, bounded log of the
+// newest ones (package events).
 type Event struct {
 	TypeMeta       `json:",inline"`
 	Metadata       ObjectMeta      `json:"metadata"`

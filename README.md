@@ -354,6 +354,9 @@ pkg/
   store/             bbolt-backed versioned store + watch broadcaster
   auth/              accounts (PBKDF2), invites, service accounts, tokens, signed sessions, CSRF guard, rate limiting
   rbac/              roles and role bindings: who may do what, cluster-wide or per project
+  pki/               built-in certificate authority, HTTPS + HTTP on one port, certificate pinning
+  audit/             who changed what (append-only file)
+  events/            what happened to apps and computers: the newest 2000 events, saved every few seconds
   apiserver/         REST API, watch (SSE), apply, log proxy, deployment actions
   server/            assembles the control plane
   scheduler/         filter & score scheduler
@@ -370,6 +373,7 @@ internal/
   cli/               flotilla commands
   demoapp/           built-in demo web app (`flotilla demo-app`)
   sysinfo/           memory detection for Windows, macOS, Linux
+  atomicfile/        crash-safe file replacement
 examples/            example manifests
 test/e2e/            full in-process cluster test with real processes
 ```

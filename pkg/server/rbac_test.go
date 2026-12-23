@@ -3,11 +3,9 @@ package server
 import (
 	"context"
 	"io"
-	"log/slog"
 	"net/http"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/Orestmega/flotilla/pkg/api"
 	"github.com/Orestmega/flotilla/pkg/client"
@@ -16,30 +14,8 @@ import (
 // TestRoleBasedAccess runs a real control plane and checks what users with
 // different roles may do, the Kubernetes way.
 func TestRoleBasedAccess(t *testing.T) {
-	cp, err := New(Config{
-		Listen:       "127.0.0.1:0",
-		DataDir:      t.TempDir(),
-		DisableProxy: true,
-		IngressAddr:  "off",
-		Log:          slog.New(slog.NewTextHandler(io.Discard, nil)),
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan error, 1)
-	go func() { done <- cp.Run(ctx) }()
-	defer func() {
-		cancel()
-		select {
-		case err := <-done:
-			if err != nil {
-				t.Errorf("control plane: %v", err)
-			}
-		case <-time.After(10 * time.Second):
-			t.Error("control plane did not stop")
-		}
-	}()
+	cp, _ := startControlPlane(t, nil)
+	ctx := context.Background()
 	base := cp.LocalURL()
 	system := client.New(base).WithStaticToken(cp.Token())
 

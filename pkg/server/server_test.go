@@ -3,44 +3,19 @@ package server
 import (
 	"context"
 	"encoding/json"
-	"io"
-	"log/slog"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/Orestmega/flotilla/pkg/api"
 	"github.com/Orestmega/flotilla/pkg/client"
 )
 
 func TestControlPlaneWithAuth(t *testing.T) {
-	cp, err := New(Config{
-		Listen:       "127.0.0.1:0",
-		DataDir:      t.TempDir(),
-		DisableProxy: true,
-		IngressAddr:  "off",
-		Log:          slog.New(slog.NewTextHandler(io.Discard, nil)),
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan error, 1)
-	go func() { done <- cp.Run(ctx) }()
-	defer func() {
-		cancel()
-		select {
-		case err := <-done:
-			if err != nil {
-				t.Errorf("control plane: %v", err)
-			}
-		case <-time.After(10 * time.Second):
-			t.Error("control plane did not stop")
-		}
-	}()
+	cp, _ := startControlPlane(t, nil)
+	ctx := context.Background()
 	base := cp.LocalURL()
 
 	// Without credentials the API is closed, but the UI is public.
@@ -93,27 +68,15 @@ func TestControlPlaneWithAuth(t *testing.T) {
 }
 
 func TestSecondInstanceReportsAddressInUse(t *testing.T) {
-	cp, err := New(Config{Listen: "127.0.0.1:0", DataDir: t.TempDir(), DisableProxy: true, IngressAddr: "off"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer cp.store.Close()
-	defer cp.audit.Close()
-	defer cp.ln.Close()
-	_, err = New(Config{Listen: cp.Addr(), DataDir: t.TempDir(), DisableProxy: true, IngressAddr: "off"})
+	cp := newControlPlane(t, nil)
+	_, err := New(Config{Listen: cp.Addr(), DataDir: t.TempDir(), DisableProxy: true, IngressAddr: "off"})
 	if err == nil || !strings.Contains(err.Error(), ErrAddressInUse.Error()) {
 		t.Fatalf("expected address-in-use error, got %v", err)
 	}
 }
 
 func TestInsecureModeTellsDashboardNoLoginNeeded(t *testing.T) {
-	cp, err := New(Config{Listen: "127.0.0.1:0", DataDir: t.TempDir(), DisableProxy: true, DisableAuth: true, IngressAddr: "off"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer cp.store.Close()
-	defer cp.audit.Close()
-	defer cp.ln.Close()
+	cp := newControlPlane(t, func(c *Config) { c.DisableAuth = true })
 	srv := httptest.NewServer(cp.Handler())
 	defer srv.Close()
 	resp, err := http.Get(srv.URL + "/api/auth/status")
@@ -129,13 +92,7 @@ func TestInsecureModeTellsDashboardNoLoginNeeded(t *testing.T) {
 }
 
 func TestPlainHTTPFromTheNetworkIsRefused(t *testing.T) {
-	cp, err := New(Config{Listen: "127.0.0.1:0", DataDir: t.TempDir(), DisableProxy: true, IngressAddr: "off"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer cp.store.Close()
-	defer cp.audit.Close()
-	defer cp.ln.Close()
+	cp := newControlPlane(t, nil)
 	h := cp.Handler()
 	do := func(method, path, remote string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(method, path, nil)
