@@ -4,6 +4,26 @@
 // the changes into words), so all of it can be tested with plain Node.
 import { toYAML } from "./yaml.js";
 
+// ------------------------------------------------------------ versions
+
+// A rollback makes no new version: the old one gets the next number, so v1
+// becomes v4 and there is no v1 any more. Only the time it was made stays.
+
+/**
+ * predecessor(versions, v) → the version that v is best compared with, or
+ * undefined. versions: [{ rev, created }, …] with created in milliseconds.
+ * If the number below is gone, it is the one that was made just before v.
+ */
+export function predecessor(versions, v) {
+  const highest = (list, key) => list.reduce((best, x) => (!best || x[key] > best[key] ? x : best), undefined);
+  const below = highest(versions.filter((x) => x.rev < v.rev), "rev");
+  if (below?.rev === v.rev - 1) return below;
+  return highest(versions.filter((x) => x.created < v.created), "created") || below;
+}
+
+/** broughtBack(versions, v) — has v got its number from a rollback? */
+export const broughtBack = (versions, v) => versions.some((x) => x.rev < v.rev && x.created > v.created);
+
 // ------------------------------------------------------------ settings
 
 const RESTARTED = "flotilla.io/restartedAt"; // new with every "Restart"
@@ -39,10 +59,9 @@ function volumeValue(v) {
 
 function checkValue(probe) {
   if (!probe) return undefined;
-  const port = (action) => (action.port ? ` (${action.port})` : "");
-  if (probe.httpGet) return `HTTP GET ${probe.httpGet.path || "/"}${port(probe.httpGet)}`;
-  if (probe.tcpSocket) return `TCP${port(probe.tcpSocket)}`;
-  return ["exec", ...(probe.exec?.command || [])].join(" ");
+  if (probe.httpGet) return { check: "http", value: probe.httpGet.path || "/", port: probe.httpGet.port };
+  if (probe.tcpSocket) return { check: "tcp", port: probe.tcpSocket.port };
+  return { check: "exec", value: probe.exec?.command || [] };
 }
 
 /**
@@ -52,7 +71,8 @@ function checkValue(probe) {
  *   what   which setting, e.g. "env" or "memoryLimit"
  *   name   which one of them, e.g. the variable
  *   from, to   text; { secret } or { config } for a reference; { volume, value };
- *              a list of arguments for "command"; undefined for "nothing"
+ *              { check, value, port }; a list of arguments for "command";
+ *              undefined for "nothing"
  */
 export function diffTemplates(before, after) {
   const a = { ...SPEC_DEFAULTS, ...before?.spec };
@@ -86,7 +106,7 @@ export function diffTemplates(before, after) {
   // The form sets one health check for both purposes: then it is one change.
   const checks = [a.readinessProbe, a.livenessProbe, b.readinessProbe, b.livenessProbe];
   const [readyFrom, aliveFrom, readyTo, aliveTo] = checks.map(checkValue);
-  if (readyFrom === aliveFrom && readyTo === aliveTo) compare("health", readyFrom, readyTo);
+  if (same(readyFrom, aliveFrom) && same(readyTo, aliveTo)) compare("health", readyFrom, readyTo);
   else {
     compare("readiness", readyFrom, readyTo);
     compare("liveness", aliveFrom, aliveTo);
@@ -125,16 +145,22 @@ function diffCommand(from, to) {
   if (same(from, to)) return [];
   if (from[0] !== to[0]) return whole; // another program
   const changes = [];
+  const add = (removed, added, name) => {
+    if (!removed.length && !added.length) return;
+    changes.push({
+      op: !removed.length ? "add" : !added.length ? "remove" : "change", what: "command", name,
+      from: removed.length ? removed : undefined, to: added.length ? added : undefined,
+    });
+  };
+  const isOption = (s) => s?.startsWith("-");
   let i = 0, j = 0;
   for (const [x, y] of [...align(from, to), [from.length, to.length]]) {
-    if (i < x || j < y) {
-      const removed = from.slice(i, x), added = to.slice(j, y);
-      const option = removed.length === 1 && added.length === 1 && ![...removed, ...added].some((s) => s.startsWith("-")) && /^-/.test(from[i - 1]);
-      changes.push({
-        op: !removed.length ? "add" : !added.length ? "remove" : "change", what: "command", name: option ? from[i - 1] : undefined,
-        from: removed.length ? removed : undefined, to: added.length ? added : undefined,
-      });
+    if (i < x && j < y && isOption(from[i - 1]) && !isOption(from[i]) && !isOption(to[j])) {
+      add([from[i]], [to[j]], from[i - 1]); // the option has another value
+      i++;
+      j++;
     }
+    add(from.slice(i, x), to.slice(j, y));
     i = x + 1;
     j = y + 1;
   }
@@ -152,9 +178,11 @@ export function templateYAML(template) {
   const { labels, annotations } = template?.metadata || {};
   const spec = template?.spec || {};
   const { requests, limits } = spec.resources || {};
+  // The server also sends an empty value for a variable that comes from a secret.
+  const env = (spec.env || []).map((e) => (e.valueFrom && !e.value ? { name: e.name, valueFrom: e.valueFrom } : e));
   return toYAML(tidy({
     metadata: tidy({ labels: Object.fromEntries(byKey(labels, GENERATED)), annotations: Object.fromEntries(byKey(annotations, GENERATED)) }),
-    spec: tidy({ ...spec, resources: tidy({ requests: tidy(requests), limits: tidy(limits) }) }),
+    spec: tidy({ ...spec, env, resources: tidy({ requests: tidy(requests), limits: tidy(limits) }) }),
   }) || {});
 }
 

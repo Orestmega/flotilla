@@ -1,7 +1,7 @@
 // Tests for version comparisons. Run with: node --test "pkg/ui/jstest/*.test.mjs"
 import test from "node:test";
 import assert from "node:assert/strict";
-import { diffTemplates, templateYAML, diffLines, fold, excerpt } from "../static/js/diff.js";
+import { predecessor, broughtBack, diffTemplates, templateYAML, diffLines, fold, excerpt } from "../static/js/diff.js";
 
 // A template with something of everything; with(...) returns a changed copy.
 const BASE = {
@@ -26,6 +26,23 @@ const changed = (edit) => {
   return copy;
 };
 const diff = (edit) => diffTemplates(BASE, changed(edit)).map(({ op, what, name, from, to }) => [op, what, name, from, to]);
+
+// ------------------------------------------------------------ versions
+
+test("a version is compared with the one it replaced, also after rollbacks", () => {
+  // [number, made as number]; the times are in the order in which they were made
+  const history = (...list) => list.map(([rev, made]) => ({ rev, made, created: made * 1000 }));
+  const compared = (versions) => Object.fromEntries(versions.map((v) => [v.rev, predecessor(versions, v)?.rev]));
+  assert.deepEqual(compared(history([3, 3], [2, 2], [1, 1])), { 3: 2, 2: 1, 1: undefined });
+  assert.deepEqual(compared(history([4, 1], [3, 3], [2, 2])), { 4: 3, 3: 2, 2: 4 }, "v1 is v4 now");
+  assert.deepEqual(compared(history([5, 2], [4, 4], [3, 3], [1, 1])), { 5: 4, 4: 3, 3: 5, 1: undefined }, "v2 is v5 now");
+  assert.deepEqual(compared(history([12, 12], [11, 11], [10, 10])), { 12: 11, 11: 10, 10: undefined }, "older ones were deleted");
+  assert.deepEqual(compared(history([5, 1], [3, 3])), { 5: 3, 3: 5 }, "v4 and v2 were deleted");
+
+  const back = (versions) => versions.filter((v) => broughtBack(versions, v)).map((v) => v.rev);
+  assert.deepEqual(back(history([3, 3], [2, 2], [1, 1])), []);
+  assert.deepEqual(back(history([5, 2], [4, 4], [3, 3], [1, 1])), [5]);
+});
 
 // ------------------------------------------------------------ settings
 
@@ -64,6 +81,10 @@ test("the command: only the arguments that changed", () => {
   assert.deepEqual(command("node", "app.js", "--workers", "2"), [["change", "command", undefined, ["server.js"], ["app.js"]]]);
   assert.deepEqual(command("node", "server.js", "--workers", "2", "--port", "80"), [["add", "command", undefined, undefined, ["--port", "80"]]]);
   assert.deepEqual(command("node", "server.js"), [["remove", "command", undefined, ["--workers", "2"], undefined]]);
+  assert.deepEqual(command("node", "server.js", "--workers", "4", "--verbose"),
+    [["change", "command", "--workers", ["2"], ["4"]], ["add", "command", undefined, undefined, ["--verbose"]]]);
+  assert.deepEqual(command("node", "server.js", "--workers"), [["remove", "command", undefined, ["2"], undefined]]);
+  assert.deepEqual(command("node", "server.js", "--workers", "--fast"), [["change", "command", undefined, ["2"], ["--fast"]]]);
   assert.deepEqual(command("python", "server.py"), [["change", "command", undefined, BASE.spec.command, ["python", "server.py"]]], "another program");
 });
 
@@ -81,10 +102,12 @@ test("the source in Git", () => {
 
 test("health checks: one change when both checks change alike", () => {
   const path = (p, path_) => { p.httpGet.path = path_; };
-  assert.deepEqual(diff((s) => { path(s.readinessProbe, "/"); path(s.livenessProbe, "/"); }), [["change", "health", undefined, "HTTP GET /healthz (http)", "HTTP GET / (http)"]]);
-  assert.deepEqual(diff((s) => { path(s.readinessProbe, "/ready"); }), [["change", "readiness", undefined, "HTTP GET /healthz (http)", "HTTP GET /ready (http)"]]);
-  assert.deepEqual(diff((s) => { delete s.readinessProbe; delete s.livenessProbe; }), [["remove", "health", undefined, "HTTP GET /healthz (http)", undefined]]);
-  assert.deepEqual(diff((s) => { s.livenessProbe = { tcpSocket: { port: "http" }, periodSeconds: 5, initialDelaySeconds: 10 }; }), [["change", "liveness", undefined, "HTTP GET /healthz (http)", "TCP (http)"]]);
+  const http = (value) => ({ check: "http", value, port: "http" });
+  assert.deepEqual(diff((s) => { path(s.readinessProbe, "/"); path(s.livenessProbe, "/"); }), [["change", "health", undefined, http("/healthz"), http("/")]]);
+  assert.deepEqual(diff((s) => { path(s.readinessProbe, "/ready"); }), [["change", "readiness", undefined, http("/healthz"), http("/ready")]]);
+  assert.deepEqual(diff((s) => { delete s.readinessProbe; delete s.livenessProbe; }), [["remove", "health", undefined, http("/healthz"), undefined]]);
+  assert.deepEqual(diff((s) => { s.livenessProbe = { tcpSocket: { port: "http" }, periodSeconds: 5, initialDelaySeconds: 10 }; }), [["change", "liveness", undefined, http("/healthz"), { check: "tcp", port: "http" }]]);
+  assert.deepEqual(diff((s) => { s.livenessProbe.exec = { command: ["node", "check.js"] }; delete s.livenessProbe.httpGet; }), [["change", "liveness", undefined, http("/healthz"), { check: "exec", value: ["node", "check.js"] }]]);
   assert.deepEqual(diff((s) => { s.readinessProbe.periodSeconds = 10; s.livenessProbe.failureThreshold = 3; }), [["change", "readiness", "periodSeconds", "2", "10"]], "3 is the default anyway");
 });
 
@@ -147,7 +170,7 @@ test("the way back is the mirror image", () => {
 test("settings as YAML, without generated and empty parts", () => {
   assert.equal(templateYAML({
     metadata: { labels: { app: "web", "pod-template-hash": "1f2e" }, annotations: { "flotilla.io/restartedAt": "2026-01-01T10:00:00Z" } },
-    spec: { command: ["node", "a.js"], env: [{ name: "MB", value: "24" }], resources: { requests: {} }, volumes: [{ name: "tmp", emptyDir: {} }], ports: [] },
+    spec: { command: ["node", "a.js"], env: [{ name: "MB", value: "24" }, { name: "TOKEN", value: "", valueFrom: { secretKeyRef: { name: "shop", key: "token" } } }, { name: "EMPTY", value: "" }], resources: { requests: {} }, volumes: [{ name: "tmp", emptyDir: {} }], ports: [] },
   }), `metadata:
   labels:
     app: web
@@ -158,6 +181,13 @@ spec:
   env:
   - name: MB
     value: "24"
+  - name: TOKEN
+    valueFrom:
+      secretKeyRef:
+        key: token
+        name: shop
+  - name: EMPTY
+    value: ""
   volumes:
   - emptyDir: {}
     name: tmp
