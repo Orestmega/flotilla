@@ -533,7 +533,6 @@ details.card > :last-child:not(summary) { margin-bottom: 20px; }
 .segmented button:hover { color: var(--text); }
 .segmented button.active { background: var(--seg); color: var(--text); box-shadow: 0 1px 2px rgba(0, 0, 0, .25); }
 .segmented button:focus-visible { outline-offset: -2px; }
-pre.code { background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 14px 16px; overflow: auto; font: 12.5px/1.6 var(--mono); margin: 10px 0 0; max-height: 600px; }
 .copybox { display: flex; align-items: center; gap: 8px; background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 5px 5px 5px 12px; margin: 8px 0; }
 .copybox code { background: none; border: none; padding: 0; flex: 1; overflow-x: auto; white-space: nowrap; scrollbar-width: none; }
 /* a text that goes on fades out at the end, until it is scrolled there */
@@ -561,7 +560,7 @@ pre.code { background: var(--bg); border: 1px solid var(--border); border-radius
 .tab .count { font-size: 11.5px; color: var(--faint); font-weight: 500; font-variant-numeric: tabular-nums; }
 
 /* ---------------------------------------------------------------- code: YAML to read and to edit */
-.code-view { position: relative; max-height: 600px; overflow: auto; margin-top: 12px; background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius-sm); font: 12.5px/20px var(--mono); font-variant-ligatures: none; letter-spacing: 0; tab-size: 2; color: color-mix(in srgb, var(--text) 82%, var(--bg)); }
+.code-view { position: relative; max-height: 600px; overflow: auto; margin-top: 12px; background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius-sm); font: 350 12.5px/20px var(--mono); font-variant-ligatures: none; letter-spacing: 0; tab-size: 2; color: color-mix(in srgb, var(--text) 82%, var(--bg)); }
 .code-view:focus-visible, .code-frame:has(textarea:focus) { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-bg); }
 .code-body { display: grid; grid-template-columns: auto 1fr; width: max-content; min-width: 100%; }
 .code-body > pre, .code-body > textarea { grid-area: 1 / 2; margin: 0; padding: 12px 0; font: inherit; letter-spacing: inherit; }

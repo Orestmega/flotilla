@@ -6,6 +6,7 @@ import { icon } from "../icons.js";
 import { t } from "../i18n.js";
 import { state, grantProjects } from "../state.js";
 import { pageHeader, errorBox, tabs, urlTab, field, submitForm, tableSkeleton, askAndDelete } from "./common.js";
+import { codeView } from "../code.js";
 
 const VERBS = ["get", "list", "watch", "create", "update", "delete"];
 const roleLabel = (r) => t(`role.${r}`, {}, r);
@@ -399,7 +400,7 @@ function rolesTab() {
     })),
     h("div", { class: "card" }, h("h3", null, icon("file", 15), t("access.customRole")),
       h("p", { class: "muted" }, t("access.customRoleHint")),
-      h("pre", { class: "code" }, `apiVersion: flotilla/v1
+      codeView(`apiVersion: flotilla/v1
 kind: Role
 metadata:
   name: deployer

@@ -1,6 +1,6 @@
 // Apps (deployments and daemon sets): list and detail pages.
 import { post, del, get, put, enc } from "../api.js";
-import { h, mount, patch, age, dateTime, busy, toast, confirmDialog, infoGrid, joinCommand, fmtKV, fmtCPU, fmtMem, pill, emptyState, avatar, iconButton, parseCPU, parseMem, allow } from "../dom.js";
+import { h, mount, patch, age, dateTime, busy, toast, confirmDialog, copyButton, infoGrid, joinCommand, fmtKV, fmtCPU, fmtMem, pill, emptyState, avatar, iconButton, parseCPU, parseMem, allow } from "../dom.js";
 import { icon } from "../icons.js";
 import { t, fmtDuration } from "../i18n.js";
 import { changeNote } from "../i18n-events.js";
@@ -11,6 +11,7 @@ import {
   pageHeader, breadcrumb, appStatusPill, podStatusPill, readyDots, tabs, urlTab, eventsTable, activityList, openLogs, logsTab, metricsCard, usageText, totals, noMatches, notThere,
   addressLink, askAndDelete, serverText,
 } from "./common.js";
+import { codeView } from "../code.js";
 
 // ------------------------------------------------------------ list
 
@@ -141,7 +142,7 @@ function envCard(spec) {
 
 export function renderDetail(root, { name }) {
   let activeTab = urlTab();
-  let manifestCache = { rv: 0, text: "" };
+  const manifest = { rv: 0, text: "" }; // for the YAML tab
   const opened = performance.now();
   const releaseAudit = watchAudit(); // the events tab also shows who changed what
   const metrics = metricsCard(t("metrics.appUsage"), `/api/v1/metrics/deployments/${enc(name)}`);
@@ -226,24 +227,30 @@ export function renderDetail(root, { name }) {
   }
 
   function yamlTab(d) {
-    const pre = h("pre", { class: "code" }, manifestCache.text || t("common.loading"));
-    const box = h("div", { class: "card" },
+    if (manifest.rv !== d.metadata.resourceVersion) loadManifest(d);
+    return h("div", { class: "card" },
       h("div", { class: "row" }, h("p", { class: "muted spacer", style: { margin: 0 } }, t("apps.yamlHint")),
-        iconButton("copy", t("common.copy"), () => navigator.clipboard?.writeText(pre.textContent).then(() => toast(t("common.copied"))), "small"),
+        copyButton(() => manifest.text),
         h("a", { class: "btn small", href: `#/apps/${enc(d.metadata.name)}/edit?yaml` }, icon("edit", 13), t("apps.editYaml"))),
-      pre);
-    if (manifestCache.rv !== d.metadata.resourceVersion) {
-      const extra = [...appServices(d).map((s) => `/api/v1/services/${enc(s.metadata.name)}?format=manifest`)];
-      const hpa = autoscaler(d.metadata.name);
-      if (hpa) extra.push(`/api/v1/autoscalers/${enc(hpa.metadata.name)}?format=manifest`);
-      Promise.all([get(`/api/v1/deployments/${enc(d.metadata.name)}?format=manifest`), ...extra.map((u) => get(u))])
-        .then((parts) => {
-          manifestCache = { rv: d.metadata.resourceVersion, text: parts.join("---\n") };
-          pre.textContent = manifestCache.text;
-        })
-        .catch((e) => { pre.textContent = e.message; });
+      codeView(manifest.text || t("common.loading")));
+  }
+
+  // Loads the YAML again when the app has changed; until it is here, the old one stays.
+  async function loadManifest(d) {
+    const rv = manifest.rv = d.metadata.resourceVersion;
+    const hpa = autoscaler(d.metadata.name);
+    const objects = [["deployments", d], ...appServices(d).map((s) => ["services", s]), ...(hpa ? [["autoscalers", hpa]] : [])];
+    let text, error;
+    try {
+      const parts = await Promise.all(objects.map(([kind, o]) => get(`/api/v1/${kind}/${enc(o.metadata.name)}?format=manifest`)));
+      text = parts.join("---\n");
+    } catch (e) {
+      error = e;
     }
-    return box;
+    if (manifest.rv !== rv) return; // the app has changed again, and a newer text is on its way
+    manifest.text = error ? "# " + error.message : text;
+    draw();
+    if (error) manifest.rv = 0; // the next live update tries it again
   }
 
   draw();
