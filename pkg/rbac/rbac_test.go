@@ -1,6 +1,7 @@
 package rbac
 
 import (
+	"errors"
 	"path/filepath"
 	"testing"
 
@@ -122,5 +123,56 @@ func TestCovers(t *testing.T) {
 		if got := c.have.Covers(c.give, c.project); got != c.want {
 			t.Errorf("%s: got %v", c.name, got)
 		}
+	}
+}
+
+// The name of a binding is made from the user, the role and the project, and
+// different ones can have the same name. Giving somebody a role must never
+// take it away from somebody else.
+func TestBindKeepsTheRolesOfOthers(t *testing.T) {
+	user := func(name string) auth.Identity { return auth.Identity{Kind: auth.KindUser, Name: name} }
+	type give struct {
+		to            auth.Identity
+		role, project string
+	}
+	cases := map[string][]give{
+		"similar names": {{user("anna_k"), "view", ""}, {user("anna-k"), "view", ""}},
+		"role that looks like a project": {
+			{user("anna"), "edit", "shop"}, {user("anna"), "edit-in-shop", ""}, {user("anna"), "edit", "shop"},
+		},
+		"three times the same name": {
+			{user("a"), "b-c", ""}, {user("a-b"), "c", ""}, {user("a_b"), "c", ""}, {user("a"), "b-c", ""},
+		},
+	}
+	for name, given := range cases {
+		t.Run(name, func(t *testing.T) {
+			st, err := store.OpenBolt(filepath.Join(t.TempDir(), "state.db"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer st.Close()
+			a := &Authorizer{Store: st}
+			distinct := map[give]bool{}
+			for _, g := range given {
+				distinct[g] = true
+				if err := a.Store.Create(&api.Role{Metadata: api.ObjectMeta{Name: g.role}, Spec: api.RoleSpec{Rules: Builtins()[0].Spec.Rules}}); err != nil && !errors.Is(err, store.ErrAlreadyExists) {
+					t.Fatal(err)
+				}
+				if err := a.Bind(g.to, g.role, g.project); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for g := range distinct {
+				count := 0
+				for _, has := range a.Grants(g.to) {
+					if has.Role == g.role && has.Project == g.project {
+						count++
+					}
+				}
+				if count != 1 {
+					t.Errorf("%s has role %q in project %q %d times, want once", g.to, g.role, g.project, count)
+				}
+			}
+		})
 	}
 }

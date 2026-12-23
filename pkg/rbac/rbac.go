@@ -310,29 +310,46 @@ func BindingName(subject auth.Identity, role, project string) string {
 	return strings.ReplaceAll(name, "_", "-")
 }
 
-// Bind implements auth.Access: it creates a binding of subject to role (in
-// project), or reuses an identical one.
+// Bind implements auth.Access: it adds subject to the binding of role (in
+// project) that carries its name, or creates that binding.
+//
+// Different bindings can want the same name: those of the users "a_b" and
+// "a-b", for example. The later one then gets a number at the end.
 func (a *Authorizer) Bind(subject auth.Identity, role, project string) error {
-	b := &api.RoleBinding{
-		TypeMeta: api.TypeMeta{APIVersion: api.APIVersion, Kind: api.KindRoleBinding},
-		Metadata: api.ObjectMeta{Name: BindingName(subject, role, project)},
-		Spec: api.RoleBindingSpec{Role: role, Project: project,
-			Subjects: []api.Subject{{Kind: subject.Kind, Name: subject.Name}}},
-	}
-	api.SetDefaults(b)
-	if err := api.Validate(b); err != nil {
-		return err
-	}
-	var cur api.RoleBinding
-	if a.Store.Get(api.KindRoleBinding, b.Metadata.Name, &cur) == nil {
-		if cur.Spec.Role == role && cur.Spec.Project == project && cur.Has(subject.Kind, subject.Name) {
-			return nil
+	who := api.Subject{Kind: subject.Kind, Name: subject.Name}
+	name := BindingName(subject, role, project)
+	for n := 2; ; n++ {
+		b := &api.RoleBinding{
+			Metadata: api.ObjectMeta{Name: name},
+			Spec:     api.RoleBindingSpec{Role: role, Project: project, Subjects: []api.Subject{who}},
 		}
-		cur.Spec = b.Spec
-		return a.Store.Update(&cur)
+		api.SetDefaults(b)
+		if err := api.Validate(b); err != nil {
+			return err
+		}
+		err := a.Store.Create(b)
+		if !errors.Is(err, store.ErrAlreadyExists) {
+			return err
+		}
+		_, err = store.Mutate(a.Store, name, func(cur *api.RoleBinding) error {
+			switch {
+			case cur.Spec.Role != role || cur.Spec.Project != project:
+				return errNameTaken
+			case cur.Has(who.Kind, who.Name):
+				return store.ErrNoChange
+			}
+			cur.Spec.Subjects = append(cur.Spec.Subjects, who)
+			return nil
+		})
+		if !errors.Is(err, errNameTaken) {
+			return err
+		}
+		name = fmt.Sprintf("%s-%d", BindingName(subject, role, project), n)
 	}
-	return a.Store.Create(b)
 }
+
+// errNameTaken means that a binding of something else has this name.
+var errNameTaken = errors.New("the name belongs to another binding")
 
 // Forget implements auth.Access: it removes subject from every binding and
 // deletes bindings left without subjects.
