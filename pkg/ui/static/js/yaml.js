@@ -13,10 +13,12 @@
  *   quote   the quote character of a text that goes on in the next line
  *   min     > 0 inside a block text (after "|" or ">"): where it may start
  *   indent  the column of that text; 0 until its first line is known
+ *   node    the column of the key or "- " that the last value belongs to
+ *   open    an unquoted text goes on if the next line is indented deeper than that
  */
-export const START = Object.freeze({ flow: "", quote: "", min: 0, indent: 0 });
+export const START = Object.freeze({ flow: "", quote: "", min: 0, indent: 0, node: -1, open: false });
 
-export const sameState = (a, b) => a.flow === b.flow && a.quote === b.quote && a.min === b.min && a.indent === b.indent;
+export const sameState = (a, b) => Object.keys(START).every((k) => a[k] === b[k]);
 
 // The server splits a manifest at these lines before it reads any YAML. A line
 // such as "--- # comment" is not one of them.
@@ -68,8 +70,8 @@ export function inBlockText(line, state) {
  */
 export function tokenizeLine(line, state = START) {
   const tokens = [];
-  let { flow, quote, min, indent } = state;
-  let node = -1; // column of the innermost key or "- " of this line
+  let { flow, quote, min, indent, node, open } = state;
+  let anchor = -1; // "&x key: value": the key counts as starting at the anchor
   let i = 0;
 
   const add = (type, end) => {
@@ -86,8 +88,27 @@ export function tokenizeLine(line, state = START) {
     add(type, end);
   };
   const addKey = (end) => {
-    if (!flow) node = i;
+    if (!flow) node = anchor < 0 ? i : anchor;
+    anchor = -1;
+    open = false;
     add("key", end);
+  };
+  // An unquoted text, number or constant, or the key it turns out to be.
+  const addPlain = (goesOn) => {
+    let end = i + 1;
+    while (end < line.length) {
+      if (line[end] === ":" && endsAt(line, end + 1)) break;
+      if (line[end] === "#" && isBlank(line[end - 1])) break;
+      if (flow && ",[]{}".includes(line[end])) break;
+      end++;
+    }
+    const isKey = line[end] === ":";
+    while (isBlank(line[end - 1])) end--;
+    if (isKey) return addKey(end);
+    const type = goesOn ? "text" : plainType(line.slice(i, end));
+    open = !flow;
+    if (type === "text") addText("plain", end);
+    else add(type === "number" ? "number" : "const", end);
   };
   const addQuoted = (from) => {
     const end = closingQuote(line, from, quote);
@@ -108,14 +129,25 @@ export function tokenizeLine(line, state = START) {
     const column = line.search(/[^ ]/);
     add("", column < 0 ? line.length : column);
     addText("string", line.length);
-    return { tokens, state: { flow, quote, min, indent: indent || Math.max(column, 0) } };
+    return { tokens, state: { ...state, indent: indent || Math.max(column, 0) } };
   }
   min = indent = 0;
-  if (/^(---|\.\.\.)([ \t]|$)/.test(line)) {
-    flow = quote = "";
-    add("marker", 3);
+  const start = line.search(/[^ \t]/);
+  if (start < 0) {
+    add("", line.length);
+    return { tokens, state: { flow, quote, min, indent, node, open } };
   }
-  if (quote) addQuoted(0);
+  const goesOn = open && start > node && line[start] !== "#";
+  open = false;
+  if (/^(---|\.\.\.)([ \t]|$)/.test(line)) {
+    ({ flow, quote, node } = START);
+    add("marker", 3);
+  } else if (goesOn) {
+    // Whatever this line starts with, it is a part of the text above. The
+    // server writes long commands like this.
+    add("", start);
+    addPlain(true);
+  } else if (quote) addQuoted(0);
 
   while (i < line.length) {
     const c = line[i];
@@ -124,6 +156,7 @@ export function tokenizeLine(line, state = START) {
       while (isBlank(line[end])) end++;
       add("", end);
     } else if (c === "#") {
+      open = false;
       add("comment", line.length);
     } else if (c === '"' || c === "'") {
       quote = c;
@@ -136,11 +169,15 @@ export function tokenizeLine(line, state = START) {
       if (open >= 0) flow = flow.slice(0, open); // a stray bracket closes nothing
       add("punct", i + 1);
     } else if (c === "," || (c === ":" && flow) || ("-?:".includes(c) && endsAt(line, i + 1))) {
-      if (c === "-" && !flow) node = i;
+      if (c === "-" && !flow) {
+        node = i;
+        anchor = -1;
+      }
       add("punct", i + 1);
     } else if (c === "&" || c === "*" || c === "!") {
       let end = i + 1;
       while (!endsAt(line, end) && !(flow && ",[]{}".includes(line[end]))) end++;
+      if (c !== "*" && anchor < 0) anchor = i;
       add("anchor", end);
     } else if ((c === "|" || c === ">") && !flow) {
       // The text has to be indented deeper than its key; "|2" says by how much.
@@ -152,22 +189,10 @@ export function tokenizeLine(line, state = START) {
     } else if (c === "%" && i === 0) {
       add("marker", line.length);
     } else {
-      let end = i + 1;
-      while (end < line.length) {
-        if (line[end] === ":" && endsAt(line, end + 1)) break;
-        if (line[end] === "#" && isBlank(line[end - 1])) break;
-        if (flow && ",[]{}".includes(line[end])) break;
-        end++;
-      }
-      const isKey = line[end] === ":";
-      while (isBlank(line[end - 1])) end--;
-      const type = plainType(line.slice(i, end));
-      if (isKey) addKey(end);
-      else if (type === "text") addText("plain", end);
-      else add(type === "number" ? "number" : "const", end);
+      addPlain(false);
     }
   }
-  return { tokens, state: { flow, quote, min, indent } };
+  return { tokens, state: { flow, quote, min, indent, node, open } };
 }
 
 /** tokenize(text) → the tokens of every line. */
@@ -322,11 +347,9 @@ export function outline(text) {
 export function check(text) {
   let state = START;
   let blocks; // open lists and maps; full: their last key or item has its value
-  let plain;  // column of the block whose unquoted text may go on in the next line, or null
   let sure;
   const startDocument = () => {
     blocks = [{ column: -1, list: false, full: false }]; // the document itself
-    plain = null;
     sure = true;
   };
   const enter = (column, list) => {
@@ -345,13 +368,13 @@ export function check(text) {
     // Columns mean nothing inside brackets, quotes and block texts.
     if (SEPARATOR.test(line) || !sure || before.flow || before.quote || inBlockText(line, before)) continue;
 
+    const goesOn = (column) => before.open && column > before.node; // more of the unquoted text above
     const start = line.search(/[^ ]/);
-    if (line[start] === "\t" && (plain === null || start <= plain)) return { line: n, problem: "tab" };
+    if (line[start] === "\t" && !goesOn(start)) return { line: n, problem: "tab" };
     const words = wordsOf(tokens);
     const [first] = words;
-    if (first && plain !== null && first.column > plain) {
-      // More of the unquoted text above, whatever it looks like. Only a key
-      // cannot be a part of it: that is a line indented too far.
+    if (first && goesOn(first.column)) {
+      // Only a key cannot be a part of a text: that is a line indented too far.
       if (words.some((w) => w.type === "key")) return { line: n, problem: "indent" };
     } else if (first) {
       const dash = first.type === "punct" && first.s === "-";
@@ -363,7 +386,6 @@ export function check(text) {
 
       let depth = 0;   // of brackets
       let anchor = -1; // "&x key: value": the key counts as starting at the anchor
-      plain = null;
       words.forEach(({ type, s, column }, i) => {
         if (type === "punct" && "[{".includes(s)) {
           depth++;
@@ -383,11 +405,48 @@ export function check(text) {
           sure = false; // "--- # comment", "? key", ": value": valid or not, not judged here
         } else {
           last(blocks).full = true;
-          plain = ["plain", "number", "const", "var"].includes(type) ? last(blocks).column : null;
         }
       });
     }
-    if (tokens.some(([type]) => type === "comment")) plain = null;
   }
   return null;
+}
+
+// ------------------------------------------------------------ writing
+
+/**
+ * toYAML(value) writes plain data the way the server writes manifests: sorted
+ * keys, lists in the column of their key, quotes only where they are needed.
+ */
+export function toYAML(value, indent = "") {
+  const inner = indent + "  ";
+  const nested = (v) => typeof v === "object" && v !== null && Object.keys(v).length > 0;
+  if (!nested(value)) return `${indent}${scalar(value, inner)}\n`;
+  if (Array.isArray(value)) {
+    return value.map((v) => `${indent}- ${nested(v) ? toYAML(v, inner).slice(inner.length) : scalar(v, inner) + "\n"}`).join("");
+  }
+  return Object.keys(value).sort().filter((k) => value[k] !== undefined).map((k) => {
+    const v = value[k];
+    const text = nested(v) ? "\n" + toYAML(v, Array.isArray(v) ? indent : inner) : ` ${scalar(v, inner)}\n`;
+    return `${indent}${scalar(k)}:${text}`;
+  }).join("");
+}
+
+const UNPRINTABLE = /[\0-\x08\x0b-\x1f\x7f-\x9f\u2028\u2029\ufeff]/;
+
+// indent: where the lines of a longer text go; without it they stay on one line.
+function scalar(v, indent) {
+  if (Array.isArray(v)) return "[]";
+  if (typeof v !== "string") return typeof v === "object" && v !== null ? "{}" : String(v);
+  if (indent && /^\S.*\n/.test(v) && !UNPRINTABLE.test(v)) {
+    const end = v.endsWith("\n\n") ? "+" : v.endsWith("\n") ? "" : "-";
+    return `|${end}\n${v.replace(/\n$/, "").split("\n").map((line) => line && indent + line).join("\n")}`;
+  }
+  if (v.includes("\n") || UNPRINTABLE.test(v)) {
+    return JSON.stringify(v).replace(new RegExp(UNPRINTABLE, "g"), (c) => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0"));
+  }
+  if (!v || v === "<<" || plainType(v) !== "text") return `"${v}"`; // "24" and "yes" are texts here
+  // No quotes when the text would be read as the same text again.
+  const plain = /^[^@`]/.test(v) && tokenizeLine(v).tokens.every(([type]) => type === "plain" || type === "var");
+  return plain ? v : `'${v.replaceAll("'", "''")}'`;
 }

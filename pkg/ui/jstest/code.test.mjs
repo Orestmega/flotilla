@@ -1,7 +1,7 @@
 // Tests for the YAML editor. Run with: node --test "pkg/ui/jstest/*.test.mjs"
 import test from "node:test";
 import assert from "node:assert/strict";
-import { tokenize, tokenizeLine, outline, documents, check, plainType, START } from "../static/js/yaml.js";
+import { tokenize, tokenizeLine, outline, documents, check, plainType, toYAML, START } from "../static/js/yaml.js";
 
 const lines = (...l) => l.join("\n");
 
@@ -99,6 +99,15 @@ test("a block text may start with blanks when its indentation is given", () => {
   assert.deepEqual(words("a: |2\n    x\n  y\nb: 1").slice(1, 3), [["string:x"], ["string:y"]]);
 });
 
+test("an unquoted text goes on in deeper lines, whatever they start with", () => {
+  // The server folds long commands like this.
+  const text = lines("- setTimeout(() =>", "  { log('done", "", "  - not a list'), \"[", "  # a comment", "- b: 1", "  c:", "    several", "    'words", "  d: 2");
+  assert.deepEqual(words(text), [
+    ["punct:-", "plain:setTimeout(() =>"], ["plain:{ log('done"], [], ["plain:- not a list'), \"["], ["comment:# a comment"],
+    ["punct:-", "key:b", "punct::", "number:1"], ["key:c", "punct::"], ["plain:several"], ["plain:'words"], ["key:d", "punct::", "number:2"],
+  ]);
+});
+
 test("brackets, also over several lines", () => {
   assert.deepEqual(words('a: [b, {c: 1}, "d"]')[0], ["key:a", "punct::", "punct:[", "plain:b", "punct:,", "punct:{", "key:c", "punct::", "number:1", "punct:}", "punct:,", 'string:"d"', "punct:]"]);
   assert.deepEqual(words("a: [b,\n c]\nd: |\n  e"), [["key:a", "punct::", "punct:[", "plain:b", "punct:,"], ["plain:c", "punct:]"], ["key:d", "punct::", "punct:|"], ["string:e"]]);
@@ -153,6 +162,19 @@ test("documents are counted like the server counts them", () => {
   assert.deepEqual(documents(MANIFEST), [{ start: 0, first: 1 }, { start: 22, first: 23 }]);
   assert.deepEqual(documents("---\n# nothing\n--- \na: 1\n--- # no separator\nb: 1"), [{ start: 0, first: -1 }, { start: 0, first: -1 }, { start: 2, first: 3 }]);
   assert.deepEqual(outline("a: 1\n--- # no separator\nb: 1\n---\nc: 1").map((e) => e.doc), [1, -1, 2], "the server never reads b");
+});
+
+test("toYAML writes what the server would write", () => {
+  assert.equal(toYAML({ spec: { ports: [{ port: 80, name: "http" }], env: [], tags: ["a", ["b", "c"]], on: true, none: null }, kind: "X", skip: undefined }), lines(
+    "kind: X", "spec:", "  env: []", "  none: null", '  "on": true', "  ports:", "  - name: http", "    port: 80", "  tags:", "  - a", "  - - b", "    - c", ""));
+  const written = { web: "web", 24: '"24"', "": '""', yes: '"yes"', "1.4.0": "1.4.0", "a: b": "'a: b'", "it's: x": "'it''s: x'", "- a": "'- a'", "--port": "--port", "$(PORT)": "$(PORT)", "a #b": "'a #b'", "@x": "'@x'", " a": "' a'", "a\r\n": '"a\\r\\n"' };
+  for (const [text, yaml] of Object.entries(written)) assert.equal(toYAML([text]), `- ${yaml}\n`, text);
+  assert.equal(toYAML({ sh: "if x; then\n  y\nfi\n", list: ["a\nb"] }), lines("list:", "- |-", "  a", "  b", "sh: |", "  if x; then", "    y", "  fi", ""));
+});
+
+test("outline reads what toYAML has written", () => {
+  const e = outline(toYAML({ a: [{ b: "x: 'y'" }, { b: "24" }] })).filter((x) => x.path[2] === "b");
+  assert.deepEqual(e.map((x) => [x.line, x.type, x.value]), [[1, "text", "x: 'y'"], [2, "text", "24"]]);
 });
 
 // ------------------------------------------------------------ local check
