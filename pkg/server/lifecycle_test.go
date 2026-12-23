@@ -1,0 +1,85 @@
+package server
+
+import (
+	"crypto/tls"
+	"errors"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/Orestmega/flotilla/pkg/pki"
+	"github.com/Orestmega/flotilla/pkg/store"
+)
+
+// Starting flotilla twice must not replace the certificates (and with them
+// the fingerprint every agent trusts) under the running one.
+func TestSecondInstanceLeavesTheCertificatesAlone(t *testing.T) {
+	dir := t.TempDir()
+	first, err := store.OpenBolt(filepath.Join(dir, "state.db")) // the first one is just starting
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer first.Close()
+	if _, err := New(Config{Listen: "127.0.0.1:0", DataDir: dir, DisableProxy: true, IngressAddr: "off"}); err == nil {
+		t.Fatal("two control planes share a data directory")
+	}
+	if _, err := os.Stat(filepath.Join(dir, pki.Dir)); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the second instance wrote certificates (%v)", err)
+	}
+}
+
+// servedCertificate returns the fingerprint of the certificate that new
+// connections get.
+func servedCertificate(t *testing.T, cp *ControlPlane) string {
+	t.Helper()
+	c, err := tls.Dial("tcp", cp.Addr(), &tls.Config{InsecureSkipVerify: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	return pki.Fingerprint(c.ConnectionState().PeerCertificates[0].Raw)
+}
+
+// certbot replaces the files of a Let's Encrypt certificate every two
+// months. The running server has to pick them up before the old one expires.
+func TestReplacedCertificateFilesAreUsed(t *testing.T) {
+	first, second := otherBundle(t), otherBundle(t)
+	certFile, keyFile := filepath.Join(t.TempDir(), "own.crt"), filepath.Join(t.TempDir(), "own.key")
+	writeKeyPair(t, first, certFile, keyFile)
+	cp, _ := startControlPlane(t, func(c *Config) { c.TLSCertFile, c.TLSKeyFile = certFile, keyFile }, checkCertificateOften)
+	want := func(what string, b *pki.Bundle) {
+		t.Helper()
+		if got := servedCertificate(t, cp); got != pki.Fingerprint(b.Server().Certificate[0]) {
+			t.Fatalf("%s: the wrong certificate is served", what)
+		}
+	}
+	want("at the start", first)
+
+	// Half replaced: the certificate and key do not match. Keep the old one.
+	if err := os.WriteFile(certFile, []byte("not a certificate"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(5 * certTestInterval)
+	want("while the files are being replaced", first)
+
+	writeKeyPair(t, second, certFile, keyFile)
+	deadline := time.Now().Add(5 * time.Second)
+	for servedCertificate(t, cp) == pki.Fingerprint(first.Server().Certificate[0]) && time.Now().Before(deadline) {
+		time.Sleep(certTestInterval)
+	}
+	want("after the files were replaced", second)
+}
+
+const certTestInterval = 20 * time.Millisecond
+
+func checkCertificateOften(cp *ControlPlane) { cp.certInterval = certTestInterval }
+
+func otherBundle(t *testing.T) *pki.Bundle {
+	t.Helper()
+	b, err := pki.LoadOrCreate(t.TempDir(), pki.Hosts())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}

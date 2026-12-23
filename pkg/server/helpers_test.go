@@ -2,14 +2,16 @@ package server
 
 import (
 	"context"
-	"crypto/tls"
 	"crypto/x509"
 	"encoding/pem"
 	"io"
 	"log/slog"
+	"os"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/Orestmega/flotilla/pkg/pki"
 )
 
 // newControlPlane creates a control plane that listens but does not run.
@@ -26,9 +28,12 @@ func newControlPlane(t *testing.T, change func(*Config)) *ControlPlane {
 
 // startControlPlane runs a control plane. stop ends it and waits; it is
 // called at the end of the test unless the test did so itself.
-func startControlPlane(t *testing.T, change func(*Config)) (cp *ControlPlane, stop func()) {
+func startControlPlane(t *testing.T, change func(*Config), prepare ...func(*ControlPlane)) (cp *ControlPlane, stop func()) {
 	t.Helper()
 	cp = newForRun(t, change)
+	for _, fn := range prepare {
+		fn(cp)
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- cp.Run(ctx) }()
@@ -68,14 +73,23 @@ func newForRun(t *testing.T, change func(*Config)) *ControlPlane {
 	return cp
 }
 
-// encodeKeyPair returns a certificate chain and its key as PEM.
-func encodeKeyPair(c *tls.Certificate) (certPEM, keyPEM []byte, err error) {
-	for _, der := range c.Certificate {
+// writeKeyPair saves the server certificate of b the way other tools
+// (certbot, for example) hand over theirs: as two PEM files.
+func writeKeyPair(t *testing.T, b *pki.Bundle, certFile, keyFile string) {
+	t.Helper()
+	var certPEM []byte
+	for _, der := range b.Server().Certificate {
 		certPEM = append(certPEM, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})...)
 	}
-	der, err := x509.MarshalPKCS8PrivateKey(c.PrivateKey)
+	der, err := x509.MarshalPKCS8PrivateKey(b.Server().PrivateKey)
 	if err != nil {
-		return nil, nil, err
+		t.Fatal(err)
 	}
-	return certPEM, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}), nil
+	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der})
+	if err := os.WriteFile(certFile, certPEM, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(keyFile, keyPEM, 0o600); err != nil {
+		t.Fatal(err)
+	}
 }

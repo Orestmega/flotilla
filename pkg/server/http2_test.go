@@ -3,11 +3,9 @@ package server
 import (
 	"bufio"
 	"context"
-	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -112,14 +110,12 @@ func waitForLine(r *bufio.Reader, want string) error {
 // People can bring their own certificate; it gets HTTP/2 as well, and old
 // clients that only speak HTTP/1.1 keep working.
 func TestOwnCertificateServesBothHTTPVersions(t *testing.T) {
-	b, err := pki.LoadOrCreate(t.TempDir(), pki.Hosts())
-	if err != nil {
-		t.Fatal(err)
-	}
-	certFile, keyFile := writeKeyPair(t, b)
+	b := otherBundle(t)
+	certFile, keyFile := filepath.Join(t.TempDir(), "own.crt"), filepath.Join(t.TempDir(), "own.key")
+	writeKeyPair(t, b, certFile, keyFile)
 	cp, _ := startControlPlane(t, func(c *Config) { c.TLSCertFile, c.TLSKeyFile = certFile, keyFile })
 	for proto, http2 := range map[string]bool{"HTTP/2.0": true, "HTTP/1.1": false} {
-		c := &http.Client{Transport: &http.Transport{TLSClientConfig: pki.PinnedConfig(pki.Fingerprint(b.Server.Certificate[0])), ForceAttemptHTTP2: http2}}
+		c := &http.Client{Transport: &http.Transport{TLSClientConfig: pki.PinnedConfig(pki.Fingerprint(b.Server().Certificate[0])), ForceAttemptHTTP2: http2}}
 		resp, err := c.Get(cp.NetworkURL("127.0.0.1") + "/healthz")
 		if err != nil {
 			t.Fatal(err)
@@ -129,22 +125,4 @@ func TestOwnCertificateServesBothHTTPVersions(t *testing.T) {
 			t.Errorf("answered over %s, want %s", resp.Proto, proto)
 		}
 	}
-}
-
-// writeKeyPair saves the server certificate of b the way other tools
-// (certbot, for example) hand over theirs: two PEM files.
-func writeKeyPair(t *testing.T, b *pki.Bundle) (certFile, keyFile string) {
-	t.Helper()
-	dir := t.TempDir()
-	certFile, keyFile = filepath.Join(dir, "own.crt"), filepath.Join(dir, "own.key")
-	certPEM, keyPEM, err := encodeKeyPair(&b.Server)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for path, content := range map[string][]byte{certFile: certPEM, keyFile: keyPEM} {
-		if err := os.WriteFile(path, content, 0o600); err != nil {
-			t.Fatal(fmt.Errorf("write %s: %w", path, err))
-		}
-	}
-	return certFile, keyFile
 }

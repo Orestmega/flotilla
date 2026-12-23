@@ -16,14 +16,14 @@ func TestLoadOrCreateKeepsCAAndCoversHosts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !b1.CA.IsCA || b1.Server.Leaf.CheckSignatureFrom(b1.CA) != nil {
+	if !b1.CA.IsCA || b1.Server().Leaf.CheckSignatureFrom(b1.CA) != nil {
 		t.Fatal("the server certificate must be signed by the CA")
 	}
 	b2, err := LoadOrCreate(dir, Hosts("10.0.0.5"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if b2.Fingerprint() != b1.Fingerprint() || string(b2.Server.Leaf.Raw) != string(b1.Server.Leaf.Raw) {
+	if b2.Fingerprint() != b1.Fingerprint() || string(b2.Server().Leaf.Raw) != string(b1.Server().Leaf.Raw) {
 		t.Fatal("certificates must be reused across restarts")
 	}
 	// The address changed (DHCP): new server certificate, same CA, so the
@@ -35,7 +35,7 @@ func TestLoadOrCreateKeepsCAAndCoversHosts(t *testing.T) {
 	if b3.Fingerprint() != b1.Fingerprint() {
 		t.Fatal("the CA must not change")
 	}
-	if err := b3.Server.Leaf.VerifyHostname("10.0.0.9"); err != nil {
+	if err := b3.Server().Leaf.VerifyHostname("10.0.0.9"); err != nil {
 		t.Fatalf("new address not covered: %v", err)
 	}
 }

@@ -27,7 +27,11 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
+
+	"github.com/Orestmega/flotilla/internal/atomicfile"
 )
 
 const (
@@ -41,10 +45,14 @@ const (
 
 // Bundle is the control plane's CA and server certificate.
 type Bundle struct {
-	CA     *x509.Certificate
-	CAPEM  []byte
-	caKey  *ecdsa.PrivateKey
-	Server tls.Certificate // leaf + CA, so clients can see the whole chain
+	CA    *x509.Certificate
+	CAPEM []byte
+	caKey *ecdsa.PrivateKey
+	dir   string
+	now   func() time.Time
+
+	renewing sync.Mutex                      // one Renew at a time
+	server   atomic.Pointer[tls.Certificate] // leaf + CA, so clients can see the whole chain
 }
 
 // Fingerprint returns the pin of a DER certificate: "sha256:<hex>".
@@ -56,20 +64,24 @@ func Fingerprint(der []byte) string {
 // Fingerprint returns the pin of the CA.
 func (b *Bundle) Fingerprint() string { return Fingerprint(b.CA.Raw) }
 
+// Server returns the current server certificate.
+func (b *Bundle) Server() *tls.Certificate { return b.server.Load() }
+
 // TLSConfig returns a server configuration using the bundle.
 func (b *Bundle) TLSConfig() *tls.Config { return ServerConfig(b.Server) }
 
-// ServerConfig returns the configuration of an HTTPS server with the given
-// certificate.
+// ServerConfig returns the configuration of an HTTPS server. It asks for
+// the certificate on every new connection, so the certificate can be
+// renewed while the server is running.
 //
 // It offers HTTP/2, which net/http takes care of when a listener hands it a
 // *tls.Conn. Browsers need it: they open at most six HTTP/1.1 connections
 // per server, and every dashboard tab keeps one busy with live updates.
-func ServerConfig(cert tls.Certificate) *tls.Config {
+func ServerConfig(current func() *tls.Certificate) *tls.Config {
 	return &tls.Config{
-		Certificates: []tls.Certificate{cert},
-		MinVersion:   tls.VersionTLS12,
-		NextProtos:   []string{"h2", "http/1.1"},
+		GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) { return current(), nil },
+		MinVersion:     tls.VersionTLS12,
+		NextProtos:     []string{"h2", "http/1.1"},
 	}
 }
 
@@ -77,34 +89,38 @@ func ServerConfig(cert tls.Certificate) *tls.Config {
 // creating them if needed. The server certificate is re-issued when it is
 // about to expire or does not cover every host (addresses change).
 func LoadOrCreate(dataDir string, hosts []string) (*Bundle, error) {
-	dir := filepath.Join(dataDir, Dir)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	b := &Bundle{dir: filepath.Join(dataDir, Dir), now: time.Now}
+	if err := os.MkdirAll(b.dir, 0o700); err != nil {
 		return nil, err
 	}
-	b := &Bundle{}
-	if err := b.loadCA(dir); err != nil {
+	if err := b.loadCA(); err != nil {
 		return nil, err
 	}
-	if err := b.loadServer(dir, hosts); err != nil {
+	b.loadServer()
+	if _, err := b.Renew(hosts); err != nil {
 		return nil, err
 	}
 	return b, nil
 }
 
-func (b *Bundle) loadCA(dir string) error {
-	certPath, keyPath := filepath.Join(dir, "ca.crt"), filepath.Join(dir, "ca.key")
+func (b *Bundle) loadCA() error {
+	certPath, keyPath := filepath.Join(b.dir, "ca.crt"), filepath.Join(b.dir, "ca.key")
 	certPEM, err1 := os.ReadFile(certPath)
 	keyPEM, err2 := os.ReadFile(keyPath)
+	// Every agent and CLI trusts this CA by its fingerprint, so a new one is
+	// only made when there is none, not when it cannot be read right now.
+	for _, err := range []error{err1, err2} {
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
 	if err1 == nil && err2 == nil {
 		cert, key, err := parsePair(certPEM, keyPEM)
 		if err != nil {
-			return fmt.Errorf("read %s: %w", certPath, err)
+			return fmt.Errorf("read %s and %s: %w", certPath, keyPath, err)
 		}
 		b.CA, b.CAPEM, b.caKey = cert, certPEM, key
 		return nil
-	}
-	if !errors.Is(err1, os.ErrNotExist) && err1 != nil {
-		return err1
 	}
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
@@ -114,8 +130,8 @@ func (b *Bundle) loadCA(dir string) error {
 	tmpl := &x509.Certificate{
 		SerialNumber:          serial(),
 		Subject:               pkix.Name{CommonName: "flotilla CA " + host, Organization: []string{"flotilla"}},
-		NotBefore:             time.Now().Add(-time.Hour),
-		NotAfter:              time.Now().Add(caLifetime),
+		NotBefore:             b.now().Add(-time.Hour),
+		NotAfter:              b.now().Add(caLifetime),
 		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageCRLSign | x509.KeyUsageDigitalSignature,
 		BasicConstraintsValid: true,
 		IsCA:                  true,
@@ -125,59 +141,64 @@ func (b *Bundle) loadCA(dir string) error {
 	if err != nil {
 		return err
 	}
-	cert, _ := x509.ParseCertificate(der)
-	certPEM = pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
-	if err := writeKey(keyPath, key); err != nil {
+	if b.CA, err = x509.ParseCertificate(der); err != nil {
 		return err
 	}
-	if err := os.WriteFile(certPath, certPEM, 0o644); err != nil {
-		return err
-	}
-	b.CA, b.CAPEM, b.caKey = cert, certPEM, key
-	return nil
+	b.CAPEM, b.caKey = certToPEM(der), key
+	return savePair(certPath, b.CAPEM, keyPath, key)
 }
 
-func (b *Bundle) loadServer(dir string, hosts []string) error {
-	certPath, keyPath := filepath.Join(dir, "server.crt"), filepath.Join(dir, "server.key")
-	if certPEM, err := os.ReadFile(certPath); err == nil {
-		if keyPEM, err := os.ReadFile(keyPath); err == nil {
-			if cert, key, err := parsePair(certPEM, keyPEM); err == nil && b.stillGood(cert, hosts) {
-				b.Server = tls.Certificate{Certificate: [][]byte{cert.Raw, b.CA.Raw}, PrivateKey: key, Leaf: cert}
-				return nil
-			}
-		}
+// loadServer reuses the saved server certificate. If there is none, or it
+// is damaged, Renew makes a new one.
+func (b *Bundle) loadServer() {
+	certPEM, err1 := os.ReadFile(filepath.Join(b.dir, "server.crt"))
+	keyPEM, err2 := os.ReadFile(filepath.Join(b.dir, "server.key"))
+	if err1 != nil || err2 != nil {
+		return
+	}
+	if cert, key, err := parsePair(certPEM, keyPEM); err == nil {
+		b.server.Store(&tls.Certificate{Certificate: [][]byte{cert.Raw, b.CA.Raw}, PrivateKey: key, Leaf: cert})
+	}
+}
+
+// Renew issues a new server certificate if the current one is about to
+// expire or does not cover every host, and reports whether it did. The CA
+// stays the same, so nobody has to trust anything again, and connections
+// that are already open go on.
+func (b *Bundle) Renew(hosts []string) (bool, error) {
+	b.renewing.Lock()
+	defer b.renewing.Unlock()
+	if cur := b.Server(); cur != nil && b.stillGood(cur.Leaf, hosts) {
+		return false, nil
 	}
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
-		return err
+		return false, err
 	}
 	tmpl := &x509.Certificate{
 		SerialNumber: serial(),
 		Subject:      pkix.Name{CommonName: "flotilla", Organization: []string{"flotilla"}},
-		NotBefore:    time.Now().Add(-time.Hour),
-		NotAfter:     time.Now().Add(serverLifetime),
+		NotBefore:    b.now().Add(-time.Hour),
+		NotAfter:     b.now().Add(serverLifetime),
 		KeyUsage:     x509.KeyUsageDigitalSignature,
 		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 	}
 	addHosts(tmpl, hosts)
 	der, err := x509.CreateCertificate(rand.Reader, tmpl, b.CA, &key.PublicKey, b.caKey)
 	if err != nil {
-		return err
+		return false, err
 	}
-	cert, _ := x509.ParseCertificate(der)
-	if err := writeKey(keyPath, key); err != nil {
-		return err
+	leaf, err := x509.ParseCertificate(der)
+	if err != nil {
+		return false, err
 	}
-	if err := os.WriteFile(certPath, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o644); err != nil {
-		return err
-	}
-	b.Server = tls.Certificate{Certificate: [][]byte{der, b.CA.Raw}, PrivateKey: key, Leaf: cert}
-	return nil
+	b.server.Store(&tls.Certificate{Certificate: [][]byte{der, b.CA.Raw}, PrivateKey: key, Leaf: leaf})
+	return true, savePair(filepath.Join(b.dir, "server.crt"), certToPEM(der), filepath.Join(b.dir, "server.key"), key)
 }
 
 // stillGood: signed by our CA, not about to expire, covers every host.
 func (b *Bundle) stillGood(cert *x509.Certificate, hosts []string) bool {
-	if cert.CheckSignatureFrom(b.CA) != nil || time.Until(cert.NotAfter) < renewBefore {
+	if cert.CheckSignatureFrom(b.CA) != nil || cert.NotAfter.Sub(b.now()) < renewBefore {
 		return false
 	}
 	for _, h := range hosts {
@@ -269,15 +290,27 @@ func parsePair(certPEM, keyPEM []byte) (*x509.Certificate, *ecdsa.PrivateKey, er
 	if err != nil {
 		return nil, nil, err
 	}
+	if !key.PublicKey.Equal(cert.PublicKey) {
+		return nil, nil, errors.New("the key does not belong to the certificate")
+	}
 	return cert, key, nil
 }
 
-func writeKey(path string, key *ecdsa.PrivateKey) error {
+func certToPEM(der []byte) []byte {
+	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
+}
+
+// savePair writes the key first: a certificate without its key would be
+// useless, and parsePair notices a key that is newer than the certificate.
+func savePair(certPath string, certPEM []byte, keyPath string, key *ecdsa.PrivateKey) error {
 	der, err := x509.MarshalECPrivateKey(key)
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(path, pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: der}), 0o600)
+	if err := atomicfile.Write(keyPath, pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: der}), 0o600); err != nil {
+		return err
+	}
+	return atomicfile.Write(certPath, certPEM, 0o644)
 }
 
 func serial() *big.Int {

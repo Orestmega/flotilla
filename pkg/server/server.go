@@ -4,7 +4,6 @@ package server
 
 import (
 	"context"
-	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
@@ -65,8 +64,7 @@ type ControlPlane struct {
 	audit     *audit.Log
 	rec       *events.Recorder
 	ln        net.Listener
-	tls       *tls.Config
-	pki       *pki.Bundle
+	https     *httpsSetup // nil = plain HTTP only
 	ingressLn net.Listener
 	log       *slog.Logger
 	secrets   *secretbox.Box
@@ -74,13 +72,15 @@ type ControlPlane struct {
 	git       *controller.GitController
 	notifier  *notify.Notifier
 	gateway   *ingress.Gateway
+
+	certInterval time.Duration // see certCheckInterval
 }
 
 // ErrAddressInUse is returned when the listen address is taken.
 var ErrAddressInUse = errors.New("address already in use")
 
 // New opens the state and binds the listen address.
-func New(cfg Config) (*ControlPlane, error) {
+func New(cfg Config) (_ *ControlPlane, err error) {
 	if cfg.Log == nil {
 		cfg.Log = slog.Default()
 	}
@@ -96,56 +96,63 @@ func New(cfg Config) (*ControlPlane, error) {
 	if err := os.MkdirAll(cfg.DataDir, 0o755); err != nil {
 		return nil, err
 	}
-	tlsCfg, bundle, err := setupTLS(cfg)
-	if err != nil {
-		return nil, err
-	}
+
+	// Whatever is open is closed again if a later step fails.
+	var opened []io.Closer
+	defer func() {
+		if err != nil {
+			for _, c := range opened {
+				_ = c.Close()
+			}
+		}
+	}()
+
+	// The address and the database lock come first. Once we hold them, no
+	// other flotilla uses this data directory, so it is safe to create keys
+	// and certificates in it (people do double-click the program twice).
 	ln, err := net.Listen("tcp", cfg.Listen)
 	if err != nil {
 		return nil, fmt.Errorf("listen on %s: %w (%v)", cfg.Listen, ErrAddressInUse, err)
 	}
-	if tlsCfg != nil {
-		ln = pki.NewSniffListener(ln, tlsCfg) // HTTPS and (local-only) HTTP on one port
-	}
+	opened = append(opened, ln)
 	st, err := store.OpenBolt(filepath.Join(cfg.DataDir, "state.db"))
 	if err != nil {
-		_ = ln.Close()
+		return nil, err
+	}
+	opened = append(opened, st)
+	https, err := setupTLS(cfg)
+	if err != nil {
 		return nil, err
 	}
 	as, err := auth.Open(cfg.DataDir)
 	if err != nil {
-		_ = ln.Close()
-		_ = st.Close()
 		return nil, err
 	}
 	box, err := secretbox.LoadOrCreate(cfg.DataDir)
 	if err != nil {
-		_ = ln.Close()
-		_ = st.Close()
 		return nil, err
 	}
 	authz := &rbac.Authorizer{Store: st}
 	if err := rbac.EnsureBuiltins(st); err != nil {
-		_ = ln.Close()
-		_ = st.Close()
 		return nil, fmt.Errorf("create built-in roles: %w", err)
 	}
 	if as.Migrated() {
 		// The single password of an older version became the "admin"
 		// account: it keeps full control.
 		if err := authz.Bind(auth.Identity{Kind: auth.KindUser, Name: auth.LegacyAdmin}, api.RoleClusterAdmin, ""); err != nil {
-			_ = ln.Close()
-			_ = st.Close()
 			return nil, err
 		}
 	}
-	cp := &ControlPlane{cfg: cfg, store: st, auth: as, authz: authz, rec: events.Open(cfg.DataDir, 2000, cfg.Log), ln: ln, tls: tlsCfg, pki: bundle, log: cfg.Log,
-		secrets: box, metrics: metrics.NewStore()}
-	if cp.audit, err = audit.Open(cfg.DataDir); err != nil {
-		_ = ln.Close()
-		_ = st.Close()
+	al, err := audit.Open(cfg.DataDir)
+	if err != nil {
 		return nil, fmt.Errorf("open audit log: %w", err)
 	}
+
+	if https != nil {
+		ln = pki.NewSniffListener(ln, https.config) // HTTPS and (local-only) HTTP on one port
+	}
+	cp := &ControlPlane{cfg: cfg, store: st, auth: as, authz: authz, audit: al, rec: events.Open(cfg.DataDir, 2000, cfg.Log),
+		ln: ln, https: https, certInterval: certCheckInterval, log: cfg.Log, secrets: box, metrics: metrics.NewStore()}
 	cp.git = &controller.GitController{Store: st, Recorder: cp.rec, Log: cfg.Log.With("controller", "git")}
 	cp.notifier = &notify.Notifier{Store: st, Secrets: box, Log: cfg.Log.With("component", "notify")}
 	cp.rec.OnEvent(cp.notifier.Handle)
@@ -261,7 +268,7 @@ func (cp *ControlPlane) info() map[string]any {
 		"listen":       cp.Addr(),
 		"remoteAccess": remote,
 		"serverURLs":   urls,
-		"tls":          map[string]any{"enabled": cp.tls != nil, "caHash": cp.CAFingerprint(), "custom": cp.tls != nil && cp.pki == nil},
+		"tls":          map[string]any{"enabled": cp.TLSEnabled(), "caHash": cp.CAFingerprint(), "custom": cp.TLSEnabled() && cp.CAFingerprint() == ""},
 		"dataDir":      cp.cfg.DataDir,
 		"proxyBind":    cp.cfg.ProxyBind,
 		"ingress":      cp.IngressAddr(),
@@ -295,7 +302,9 @@ func (cp *ControlPlane) Run(ctx context.Context) error {
 	if !cp.cfg.DisableProxy {
 		start((&proxy.Proxy{Store: cp.store, Recorder: cp.rec, Log: cp.log.With("component", "proxy"), BindAddress: cp.cfg.ProxyBind}).Run)
 	}
-
+	if cp.https != nil {
+		start(cp.keepCertificateFresh)
+	}
 	if cp.ingressLn != nil {
 		ln := cp.ingressLn
 		start(func(ctx context.Context) { cp.gateway.Serve(ctx, ln) })
