@@ -82,7 +82,6 @@ const events = [
     "Розгортання завершено", "Версія v3 працює, готово 3 з 3 екземплярів", "Version v3 is running, 3 of 3 instances ready"],
   [event("RolloutComplete", "Revision 3 is available (1/1 ready)"),
     "Розгортання завершено", "Версія v3 працює, готово 1 з 1 екземпляра", "Version v3 is running, 1 of 1 instance ready"],
-  [event("RolloutComplete", "Revision 3 is available (0/0 ready)"), "Розгортання завершено", "Усі екземпляри зупинено", "All instances are stopped"],
   [event("NewCommit", "Deploying commit 9d5bbce"), "Новий коміт", "Розгортання коміту 9d5bbce", "Deploying commit 9d5bbce"],
   [event("GitError", "git ls-remote failed: fatal: unable to access 'https://github.com/x/y/': Could not resolve host: github.com"),
     "Помилка Git", "Немає зв'язку з Git-сервером. Перевірте адресу й інтернет.", "No contact with the Git server. Check the address and the internet connection."],

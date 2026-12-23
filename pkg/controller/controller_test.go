@@ -5,6 +5,7 @@ import (
 	"io"
 	"log/slog"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -20,6 +21,7 @@ import (
 type harness struct {
 	t     *testing.T
 	s     *store.BoltStore
+	rec   *events.Recorder
 	now   time.Time
 	rs    *controller.ReplicaSetController
 	dep   *controller.DeploymentController
@@ -41,7 +43,7 @@ func newHarness(t *testing.T, nodeNames ...string) *harness {
 	t.Cleanup(func() { _ = s.Close() })
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	rec := events.NewRecorder(100)
-	h := &harness{t: t, s: s, now: time.Now(), age: map[string]int{}, deadNodes: map[string]bool{}}
+	h := &harness{t: t, s: s, rec: rec, now: time.Now(), age: map[string]int{}, deadNodes: map[string]bool{}}
 	clock := func() time.Time { return h.now }
 	h.rs = &controller.ReplicaSetController{Store: s, Recorder: rec, Log: log}
 	h.dep = &controller.DeploymentController{Store: s, Recorder: rec, Log: log}
@@ -266,6 +268,54 @@ func TestRollingUpdateRespectsSurgeAndAvailability(t *testing.T) {
 			t.Fatalf("old replica set not scaled down: %d", rs.Spec.Replicas)
 		}
 	}
+}
+
+// Every crash used to end with "rollout complete" once the app was back, in
+// the list of events and as a notification.
+func TestRolloutIsAnnouncedOncePerRevision(t *testing.T) {
+	h := newHarness(t, "n1")
+	var said []string
+	h.rec.OnEvent(func(e api.Event) {
+		if e.Reason == "RolloutComplete" {
+			said = append(said, e.Message)
+		}
+	})
+	want := func(when string, messages ...string) {
+		t.Helper()
+		if !slices.Equal(said, messages) {
+			t.Fatalf("%s: announced %q, want %q", when, said, messages)
+		}
+	}
+	replicas := func(n int) {
+		h.updateDeployment("web", func(d *api.Deployment) { d.Spec.Replicas = &n })
+		h.converge("web", nil)
+	}
+	v1, v2 := "Revision 1 is available (2/2 ready)", "Revision 2 is available (1/1 ready)"
+
+	h.createDeployment("web", 2, nil)
+	h.converge("web", nil)
+	want("created", v1)
+
+	h.readyDelay = 1000 // no pod is ready any more, as if the app had crashed
+	for range 3 {       // the news goes from pod to replica set to deployment
+		h.step()
+	}
+	if d, _ := store.Get[api.Deployment](h.s, "web"); d.Status.ReadyReplicas != 0 {
+		t.Fatalf("the crash went unnoticed: %+v", d.Status)
+	}
+	h.readyDelay = 0
+	h.converge("web", nil)
+	want("after a crash", v1)
+
+	replicas(3)
+	replicas(0)
+	want("scaled", v1)
+
+	h.updateDeployment("web", func(d *api.Deployment) { d.Spec.Template.Spec.Env[0].Value = "v2" })
+	h.converge("web", nil)
+	want("changed while it is stopped", v1)
+	replicas(1)
+	want("started with the change", v1, v2)
 }
 
 func TestRollbackReusesOldReplicaSet(t *testing.T) {

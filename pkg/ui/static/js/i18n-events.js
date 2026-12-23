@@ -112,7 +112,6 @@ const events = {
   ScalingReplicaSet: ["Changing instances", "Зміна кількості",
     [/^Scaled (?:up|down) replica set (?<rs>\S+) from (?<from>\d+) to (?<to>\d+)$/, "Instances of version {rs}: {from} → {to}", "Екземпляри версії {rs}: {from} → {to}"]],
   RolloutComplete: ["Rollout complete", "Розгортання завершено",
-    [/^Revision \d+ is available \(0\/0 ready\)$/, "All instances are stopped", "Усі екземпляри зупинено"],
     [/^Revision (?<rev>\d+) is available \((?<ready>\d+)\/(?<want>\d+) ready\)$/, "Version v{rev} is running, {ready} of {want} {want|instance|instances} ready", "Версія v{rev} працює, готово {ready} з {want} {want|екземпляра|екземплярів|екземплярів}"]],
   NewCommit: ["New commit", "Новий коміт",
     [/^Deploying commit (?<commit>\S+)$/, "Deploying commit {commit}", "Розгортання коміту {commit}"]],

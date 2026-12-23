@@ -295,6 +295,7 @@ func (c *DeploymentController) syncStatus(d *api.Deployment, newRS *api.ReplicaS
 	st := api.DeploymentStatus{
 		ObservedGeneration: d.Metadata.Generation,
 		Revision:           api.Revision(newRS),
+		AvailableRevision:  d.Status.AvailableRevision,
 		UpdatedReplicas:    newRS.Status.Replicas,
 	}
 	for _, rs := range all {
@@ -305,11 +306,17 @@ func (c *DeploymentController) syncStatus(d *api.Deployment, newRS *api.ReplicaS
 	st.Phase = "Progressing"
 	if st.UpdatedReplicas == desired && st.Replicas == desired && st.ReadyReplicas == desired {
 		st.Phase = "Complete"
+		if desired > 0 {
+			st.AvailableRevision = st.Revision
+		}
 	}
 	if st == d.Status {
 		return nil
 	}
-	becameComplete := st.Phase == "Complete" && d.Status.Phase != "Complete"
+	// Once per revision: an app that has crashed and runs again, or was only
+	// scaled, has not been rolled out again. Nor is it news if it was complete
+	// already, but the status did not say so (it comes from flotilla 0.1).
+	rolledOut := st.AvailableRevision != d.Status.AvailableRevision && d.Status.Phase != "Complete"
 	_, err := store.Mutate[api.Deployment](c.Store, d.Metadata.Name, func(cur *api.Deployment) error {
 		if cur.Metadata.UID != d.Metadata.UID {
 			return store.ErrNoChange
@@ -317,7 +324,7 @@ func (c *DeploymentController) syncStatus(d *api.Deployment, newRS *api.ReplicaS
 		cur.Status = st
 		return nil
 	})
-	if err == nil && becameComplete {
+	if err == nil && rolledOut {
 		c.Recorder.Eventf(api.KindDeployment, d.Metadata.Name, api.EventNormal, "RolloutComplete",
 			"Revision %d is available (%d/%d ready)", st.Revision, st.ReadyReplicas, desired)
 	}

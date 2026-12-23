@@ -392,6 +392,7 @@ type RollingUpdate struct {
 type DeploymentStatus struct {
 	ObservedGeneration  int64  `json:"observedGeneration,omitempty"`
 	Revision            int64  `json:"revision,omitempty"`
+	AvailableRevision   int64  `json:"availableRevision,omitempty"` // the newest one that has been rolled out completely
 	Replicas            int    `json:"replicas"`
 	UpdatedReplicas     int    `json:"updatedReplicas"`
 	ReadyReplicas       int    `json:"readyReplicas"`
