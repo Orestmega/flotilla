@@ -455,7 +455,7 @@ export function auditTable(entries) {
       h("td", { class: "nowrap" }, auditWho(e)),
       h("td", { class: "nowrap" }, auditAction(e)),
       h("td", { class: "nowrap" }, auditObject(e), e.project ? h("span", { class: "tag", style: { marginLeft: "6px" } }, e.project) : null),
-      serverText("td", "wrap message mono small", e.detail || "", auditDetail(e.detail, e.resource)),
+      serverText("td", "wrap message", e.detail || "", auditDetail(e.detail, e.resource)),
       h("td", { class: "right" }, !e.allowed ? pill(t("audit.forbidden"), "bad") : e.code >= 400 ? pill(t("audit.failed"), "warn") : null))))));
 }
 
@@ -475,7 +475,7 @@ export function activityList(events, entries, limit = 150) {
       h("div", { class: "row" }, h("b", null, t("audit.by", { who: auditActor(a) })), h("span", null, auditAction(a).toLowerCase()),
         !a.allowed ? pill(t("audit.forbidden"), "bad") : null),
       h("span", { class: "faint small nowrap", title: dateTime(a.time) }, age(a.time)),
-      a.detail ? serverText("div", "ev-msg wrap mono", a.detail, auditDetail(a.detail, a.resource)) : null)
+      a.detail ? serverText("div", "ev-msg wrap", a.detail, auditDetail(a.detail, a.resource)) : null)
     : eventItem(e)));
 }
 
