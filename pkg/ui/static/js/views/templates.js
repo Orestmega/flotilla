@@ -186,7 +186,7 @@ export function renderTemplate(root, { template }) {
           for (const o of objs) {
             await post(`/api/v1/${o.resource}`, { apiVersion: "flotilla/v1", kind: o.kind, ...o.body });
           }
-          toast(t("form.created", { name: values.name }));
+          toast(t(objs.some((o) => o.kind === "CronJob") ? "jobs.cronCreated" : "form.created", { name: values.name }));
           const main = objs.find((o) => o.kind === "Deployment" || o.kind === "CronJob");
           location.replace(main.kind === "CronJob" ? `#/cronjobs/${enc(values.name)}` : `#/apps/${enc(values.name)}`);
         });
