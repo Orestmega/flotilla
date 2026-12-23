@@ -1,11 +1,13 @@
 // Components shared by several pages.
-import { h, mount, pill, age, button, busy, toast, modal, confirmDialog, dateTime, parseCPU, parseMem, fmtCPU, fmtMem, avatar, emptyState } from "../dom.js";
+import { h, mount, pill, age, button, busy, toast, confirmDialog, dateTime, parseCPU, parseMem, fmtCPU, fmtMem, avatar, emptyState } from "../dom.js";
 import { icon, shipLoader } from "../icons.js";
 import { liveChart } from "../charts.js";
 import { t, goDuration } from "../i18n.js";
 import { auditDetail, eventMessage, eventTitle, fold, translateServerText } from "../i18n-events.js";
 import { state, appStatus, dsStatus, podStatus, podOwner, ownerHref, serviceURL } from "../state.js";
 import { get, del, enc } from "../api.js";
+
+export { logViewer, logsTab, openLogs } from "../logs.js";
 
 export function pageHeader(title, subtitle, ...actions) {
   return h("div", { class: "page-head" },
@@ -212,70 +214,6 @@ export function metricsCard(title, url, limits = () => ({})) {
   load();
   const timer = setInterval(load, 5000);
   return { el: card, stop: () => clearInterval(timer) };
-}
-
-/** A live log viewer that streams a pod's output. Call stop() when done. */
-export function logViewer(podName) {
-  const pre = h("pre", { class: "logs" });
-  const status = h("span", { class: "faint small" });
-  let follow = true;
-  let controller = null;
-  let buffer = "";
-
-  const render = () => {
-    const atBottom = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 30;
-    pre.textContent = buffer || t("logs.empty");
-    if (follow && atBottom) pre.scrollTop = pre.scrollHeight;
-  };
-  async function connect() {
-    controller?.abort();
-    controller = new AbortController();
-    buffer = "";
-    render();
-    status.textContent = t("logs.connecting");
-    try {
-      const res = await fetch(`/api/v1/pods/${enc(podName)}/log?follow=true&tail=1000`, { signal: controller.signal });
-      if (!res.ok) {
-        const body = await res.json().catch(() => ({}));
-        status.textContent = "";
-        // 404: the program has not started yet, so there is nothing to show
-        buffer = body.message ? translateServerText(body.message) : res.status === 404 ? "" : t("common.serverError", { code: res.status });
-        render();
-        return;
-      }
-      status.textContent = "● " + t("logs.streaming");
-      const reader = res.body.getReader();
-      const dec = new TextDecoder();
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buffer += dec.decode(value, { stream: true });
-        if (buffer.length > 2_000_000) buffer = buffer.slice(-1_000_000);
-        render();
-      }
-      status.textContent = t("logs.ended");
-    } catch (e) {
-      if (e.name !== "AbortError") status.textContent = t("logs.lost");
-    }
-  }
-  const followBox = h("label", { class: "check small" }, h("input", { type: "checkbox", checked: true, onchange: (e) => { follow = e.target.checked; } }), t("logs.follow"));
-  const wrapBox = h("label", { class: "check small" }, h("input", { type: "checkbox", checked: true, onchange: (e) => pre.classList.toggle("nowrap", !e.target.checked) }), t("logs.wrap"));
-  const download = button(t("logs.download"), () => {
-    const a = h("a", { href: URL.createObjectURL(new Blob([buffer], { type: "text/plain" })), download: `${podName}.log` });
-    a.click();
-    URL.revokeObjectURL(a.href);
-  }, "small");
-  const el = h("div", { class: "log-viewer" },
-    h("div", { class: "row log-tools" }, status, h("div", { class: "spacer" }), followBox, wrapBox, button(t("logs.reload"), connect, "small"), download),
-    pre);
-  el._keep = true;
-  connect();
-  return { el, stop: () => controller?.abort() };
-}
-
-export function openLogs(podName) {
-  const viewer = logViewer(podName);
-  modal({ title: t("logs.title", { name: podName }), body: viewer.el, wide: true, onClose: viewer.stop });
 }
 
 export function errorBox(err) {

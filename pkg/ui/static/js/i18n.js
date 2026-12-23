@@ -3,6 +3,7 @@ import { extra } from "./i18n-extra.js";
 import { accessText } from "./i18n-access.js";
 import { ui } from "./i18n-ui.js";
 import { codeText } from "./i18n-code.js";
+import { logsText } from "./i18n-logs.js";
 
 export const languages = [["uk", "Українська"], ["en", "English"]];
 
@@ -57,9 +58,6 @@ export const dict = {
     "events.allTypes": "All types", "events.onlyWarnings": "Only warnings", "events.allObjects": "All objects", "events.kindDaemon": "App (on every computer)",
 
     "kind.Deployment": "App", "kind.Pod": "Instance", "kind.Service": "Service", "kind.Node": "Computer", "kind.ReplicaSet": "Version",
-
-    "logs.connecting": "connecting…", "logs.streaming": "live", "logs.ended": "end of log", "logs.lost": "connection lost",
-    "logs.follow": "Auto-scroll", "logs.wrap": "Wrap lines", "logs.download": "Download", "logs.reload": "Reload", "logs.title": "Logs: {name}",
 
     "overview.title": "Overview",
     "overview.subtitle": "The state of your apps and computers at a glance.",
@@ -267,9 +265,6 @@ export const dict = {
 
     "kind.Deployment": "Застосунок", "kind.Pod": "Екземпляр", "kind.Service": "Сервіс", "kind.Node": "Комп'ютер", "kind.ReplicaSet": "Версія",
 
-    "logs.connecting": "підключення…", "logs.streaming": "наживо", "logs.ended": "кінець логу", "logs.lost": "зв'язок втрачено",
-    "logs.follow": "Автопрокрутка", "logs.wrap": "Переносити рядки", "logs.download": "Завантажити", "logs.reload": "Оновити", "logs.title": "Логи: {name}",
-
     "overview.title": "Огляд",
     "overview.subtitle": "Стан ваших застосунків і комп'ютерів на одній сторінці.",
     "overview.demoStarted": "Демозастосунок запускається. Він буде доступний на порту {port}.",
@@ -435,6 +430,8 @@ Object.assign(dict.en, ui.en);
 Object.assign(dict.uk, ui.uk);
 Object.assign(dict.en, codeText.en);
 Object.assign(dict.uk, codeText.uk);
+Object.assign(dict.en, logsText.en);
+Object.assign(dict.uk, logsText.uk);
 
 let current = localStorage.getItem("flotilla.lang") || (navigator.language || "en").slice(0, 2);
 if (!dict[current]) current = navigator.language?.startsWith("ru") ? "uk" : "en";

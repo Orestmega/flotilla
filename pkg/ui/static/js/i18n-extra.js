@@ -137,7 +137,6 @@ export const extra = {
     "nodes.cpuUsed": "CPU in use", "nodes.memUsed": "Memory in use",
     "pods.emptyHint": "Instances appear here when you start an app.", "pods.filterFinished": "Finished",
     "services.emptyHint": "Publish an app on a port (in its settings) to create a service.",
-    "logs.empty": "(no output yet)",
   },
 
   uk: {
@@ -277,6 +276,5 @@ export const extra = {
     "nodes.cpuUsed": "Використано процесора", "nodes.memUsed": "Використано пам'яті",
     "pods.emptyHint": "Екземпляри з'являються тут, коли ви запускаєте застосунок.", "pods.filterFinished": "Завершені",
     "services.emptyHint": "Опублікуйте застосунок на порту (у його налаштуваннях), щоб створити сервіс.",
-    "logs.empty": "(програма поки нічого не вивела)",
   },
 };
