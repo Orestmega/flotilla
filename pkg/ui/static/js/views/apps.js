@@ -330,7 +330,7 @@ async function remove(d, svcs, hpa) {
     message: t("apps.deleteConfirm", { name }),
     confirmLabel: t("common.delete"),
     danger: true,
-    extra: alsoSvc ? h("label", { class: "check" }, alsoSvc, t("apps.deleteServices", { names: svcs.map((s) => s.metadata.name).join(", ") })) : null,
+    extra: alsoSvc ? h("label", { class: "check" }, alsoSvc, t("apps.deleteServices", { n: svcs.length, names: svcs.map((s) => s.metadata.name).join(", ") })) : null,
   });
   if (!ok) return;
   try {

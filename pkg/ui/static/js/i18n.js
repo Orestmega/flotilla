@@ -5,7 +5,8 @@ import { ui } from "./i18n-ui.js";
 
 export const languages = [["uk", "Українська"], ["en", "English"]];
 
-const dict = {
+/** Every text by language; views use t(), only tests and i18n-events.js look inside. */
+export const dict = {
   en: {
     "common.copied": "Copied to clipboard",
     "common.copyFailed": "Could not copy",
@@ -32,7 +33,7 @@ const dict = {
     "auth.create": "Create password and continue",
     "auth.login": "Log in",
     "auth.mismatch": "The passwords do not match.",
-    "auth.tooShort": "The password must be at least {n} characters long.",
+    "auth.tooShort": "The password must be at least {n} {n|character|characters} long.",
     "auth.wrong": "Wrong password.",
     "auth.tooMany": "Too many attempts. Please wait a bit and try again.",
     "auth.newPassword": "New password",
@@ -78,7 +79,7 @@ const dict = {
     "overview.nodeDown": "Computer {name} is offline. Its apps are being moved to other computers.",
     "overview.podProblem": "{name} ({app}): {status}",
     "overview.attention": "Needs attention",
-    "overview.restarts": "{n} restarts",
+    "overview.restarts": "{n} {n|restart|restarts}",
     "overview.recentEvents": "Recent events",
 
     "apps.new": "New app",
@@ -95,15 +96,15 @@ const dict = {
     "apps.when": "When", "apps.changeNote": "Change note", "apps.current": "current", "apps.rollback": "Roll back",
     "apps.yamlHint": "The full description of this app in YAML. You can copy it to save or share the configuration.",
     "apps.editYaml": "Edit as YAML",
-    "apps.updating": "Updating to version v{rev}: {updated} of {want} instances updated, {ready} ready. Old instances keep serving until the new ones are ready.",
-    "apps.degraded": "Only {ready} of {want} instances are ready. flotilla is trying to fix this; check the instances below.",
+    "apps.updating": "Updating to version v{rev}: {updated} of {want} {want|instance|instances} updated, {ready} ready. Old instances keep serving until the new ones are ready.",
+    "apps.degraded": "{ready} of {want} {want|instance is|instances are} ready. flotilla is trying to fix this; check the instances below.",
     "apps.restartConfirm": "Restart all instances of {name}? They are replaced one by one, so the app stays available.",
     "apps.restarting": "Restarting…",
     "apps.rollbackConfirm": "Roll {name} back to version v{rev}? Instances are replaced one by one.",
     "apps.rollingBack": "Rolling back to v{rev}…",
     "apps.deleteTitle": "Delete app",
     "apps.deleteConfirm": "Delete {name}? All its instances will be stopped. This cannot be undone.",
-    "apps.deleteServices": "Also delete its service ({names})",
+    "apps.deleteServices": "Also delete its {n|service|services} ({names})",
     "apps.deleted": "{name} deleted",
 
     "pods.name": "Name", "pods.status": "Status", "pods.restarts": "Restarts", "pods.node": "Computer",
@@ -166,7 +167,7 @@ const dict = {
     "form.yamlHint": "For experienced users: describe apps and services in YAML (the same format as \"flotilla apply\"). Several objects can be separated with ---.",
 
     "nodes.none": "No computers are connected.",
-    "nodes.podsCount": "{n} instances",
+    "nodes.podsCount": "{n} {n|instance|instances}",
     "nodes.cpuReserved": "CPU reserved", "nodes.memReserved": "Memory reserved",
     "nodes.heartbeat": "seen {age}",
     "nodes.subtitle": "Computers that run your apps. This computer is added automatically.",
@@ -249,7 +250,7 @@ const dict = {
     "auth.create": "Створити пароль і продовжити",
     "auth.login": "Увійти",
     "auth.mismatch": "Паролі не збігаються.",
-    "auth.tooShort": "Пароль має містити щонайменше {n} символів.",
+    "auth.tooShort": "Пароль має містити щонайменше {n} {n|символ|символи|символів}.",
     "auth.wrong": "Неправильний пароль.",
     "auth.tooMany": "Забагато спроб. Зачекайте трохи й спробуйте знову.",
     "auth.newPassword": "Новий пароль",
@@ -295,7 +296,7 @@ const dict = {
     "overview.nodeDown": "Комп'ютер {name} офлайн. Його застосунки переносяться на інші комп'ютери.",
     "overview.podProblem": "{name} ({app}): {status}",
     "overview.attention": "Потребує уваги",
-    "overview.restarts": "перезапусків: {n}",
+    "overview.restarts": "{n} {n|перезапуск|перезапуски|перезапусків}",
     "overview.recentEvents": "Останні події",
 
     "apps.new": "Новий застосунок",
@@ -312,15 +313,15 @@ const dict = {
     "apps.when": "Коли", "apps.changeNote": "Опис змін", "apps.current": "поточна", "apps.rollback": "Відкотити",
     "apps.yamlHint": "Повний опис застосунку у форматі YAML. Можна скопіювати, щоб зберегти або поділитися конфігурацією.",
     "apps.editYaml": "Редагувати як YAML",
-    "apps.updating": "Оновлення до версії v{rev}: оновлено {updated} з {want} екземплярів, готові — {ready}. Старі екземпляри працюють, доки нові не будуть готові.",
-    "apps.degraded": "Готові лише {ready} з {want} екземплярів. flotilla намагається це виправити — перевірте екземпляри нижче.",
+    "apps.updating": "Оновлення до версії v{rev}: оновлено {updated} з {want} {want|екземпляра|екземплярів|екземплярів}, готових — {ready}. Старі екземпляри працюють, доки нові не будуть готові.",
+    "apps.degraded": "Готово {ready} з {want} {want|екземпляра|екземплярів|екземплярів}. flotilla намагається це виправити — перевірте екземпляри нижче.",
     "apps.restartConfirm": "Перезапустити всі екземпляри {name}? Вони замінюються по одному, тож застосунок залишиться доступним.",
     "apps.restarting": "Перезапуск…",
     "apps.rollbackConfirm": "Відкотити {name} до версії v{rev}? Екземпляри замінюватимуться по одному.",
     "apps.rollingBack": "Відкат до v{rev}…",
     "apps.deleteTitle": "Видалити застосунок",
     "apps.deleteConfirm": "Видалити {name}? Усі його екземпляри буде зупинено. Це не можна скасувати.",
-    "apps.deleteServices": "Також видалити його сервіс ({names})",
+    "apps.deleteServices": "Також видалити його {n|сервіс|сервіси|сервіси} ({names})",
     "apps.deleted": "{name} видалено",
 
     "pods.name": "Назва", "pods.status": "Стан", "pods.restarts": "Перезапуски", "pods.node": "Комп'ютер",
@@ -383,7 +384,7 @@ const dict = {
     "form.yamlHint": "Для досвідчених: опишіть застосунки й сервіси у YAML (той самий формат, що й «flotilla apply»). Кілька об'єктів розділяйте рядком ---.",
 
     "nodes.none": "Жоден комп'ютер не підключено.",
-    "nodes.podsCount": "екземплярів: {n}",
+    "nodes.podsCount": "{n} {n|екземпляр|екземпляри|екземплярів}",
     "nodes.cpuReserved": "Зарезервовано процесора", "nodes.memReserved": "Зарезервовано пам'яті",
     "nodes.heartbeat": "на зв'язку {age}",
     "nodes.subtitle": "Комп'ютери, на яких працюють ваші застосунки. Цей комп'ютер додається автоматично.",
@@ -460,9 +461,36 @@ export function setLang(code) {
   document.documentElement.lang = code;
 }
 
-/** t("apps.deleted", {name: "web"}); falls back to English, then to fallback, then to the key. */
-export function t(key, vars = {}, fallback) {
-  let s = dict[current][key] ?? dict.en[key] ?? fallback ?? key;
-  for (const [k, v] of Object.entries(vars || {})) s = s.replaceAll(`{${k}}`, String(v));
-  return s;
+/**
+ * t("apps.deleted", {name: "web"}); falls back to English, then to fallback, then to the key.
+ * Words that depend on a number list their forms after it, see fill().
+ */
+export function t(key, vars, fallback) {
+  const own = dict[current][key];
+  return fill(own ?? dict.en[key] ?? fallback ?? key, vars, own === undefined ? "en" : current);
+}
+
+/**
+ * fill("{n} {n|екземпляр|екземпляри|екземплярів}", {n: 5}, "uk") → "5 екземплярів"
+ * fill("{n} {n|instance|instances}", {n: 5}, "en") → "5 instances"
+ *
+ * Ukrainian lists the forms for 1, 2 and 5 (and, if it differs from the one
+ * for 2, a fourth for fractions: 1.5 екземпляра); English the ones for 1 and
+ * for everything else. Names missing in vars are left as they are.
+ */
+export function fill(text, vars, code = current) {
+  if (!vars) return text;
+  return text.replace(/\{(\w+)(?:\|([^{}]*))?\}/g, (whole, name, forms) => {
+    if (!Object.hasOwn(vars, name)) return whole;
+    return forms === undefined ? String(vars[name]) : plural(vars[name], forms.split("|"), code);
+  });
+}
+
+const pluralRules = { uk: new Intl.PluralRules("uk"), en: new Intl.PluralRules("en") };
+
+function plural(value, forms, code) {
+  const n = typeof value === "number" ? value : parseFloat(String(value).replace(",", "."));
+  const rule = Number.isFinite(n) ? pluralRules[code].select(n) : "many"; // "?" or "…" instead of a number
+  if (code === "en") return rule === "one" ? forms[0] : forms[forms.length - 1];
+  return forms[{ one: 0, few: 1, many: 2, other: 3 }[rule]] ?? forms[1] ?? forms[0];
 }

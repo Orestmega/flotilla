@@ -12,7 +12,7 @@ export const extra = {
     "kind.DaemonSet": "App", "kind.Job": "Job", "kind.CronJob": "Schedule",
 
     "overview.templates": "Templates", "overview.cpuUsed": "CPU in use", "overview.memUsed": "Memory in use", "overview.cpuChart": "CPU usage",
-    "overview.memChart": "Memory usage", "overview.cores": "cores", "overview.jobFailed": "Job {name} failed. Open it to see the logs.",
+    "overview.memChart": "Memory usage", "overview.cores": "{n} {n|core|cores}", "overview.jobFailed": "Job {name} failed. Open it to see the logs.",
 
     "metrics.usage": "Usage", "metrics.memory": "Memory", "metrics.last30": "last 30 minutes", "metrics.waiting": "Collecting data… the chart appears in a few seconds",
     "metrics.appUsage": "Resource usage (all instances)", "metrics.podUsage": "Resource usage", "metrics.nodeUsage": "Computer load",
@@ -64,7 +64,7 @@ export const extra = {
     "templates.h.folder": "Full path to the project folder.", "templates.h.port": "The app will open at http://this-computer:PORT.",
     "templates.h.token": "From @BotFather. Stored encrypted.", "templates.h.repo": "Public HTTPS URL (git must be installed).",
 
-    "cron.everyMinute": "every minute", "cron.everyNMinutes": "every {n} minutes", "cron.everyNHours": "every {n} hours", "cron.hourly": "every hour",
+    "cron.everyMinute": "every minute", "cron.everyNMinutes": "every {n} {n|minute|minutes}", "cron.everyNHours": "every {n} {n|hour|hours}", "cron.hourly": "every hour",
     "cron.hourlyAt": "every hour at :{m}", "cron.daily": "every day at midnight", "cron.dailyAt": "every day at {time}", "cron.weekdaysAt": "on weekdays at {time}",
     "cron.weeklyAt": "every {day} at {time}", "cron.weekly": "every week", "cron.monthly": "every month", "cron.yearly": "every year",
     "cron.monthlyAt": "on day {day} of every month at {time}", "cron.every": "every {d}",
@@ -97,7 +97,8 @@ export const extra = {
     "config.savedRestart": "Saved. Apps pick up the new values when they restart.",
     "config.notFound": "Not found.", "config.unused": "Not used by any app yet.",
     "config.howToUse": "To use it: open an app → Edit → Environment variables → \"from secret\" or \"Import all values from\".",
-    "config.deleteTitle": "Delete", "config.deleteConfirm": "Delete {name}? Apps that use it ({n}) will fail to start until you remove the reference.",
+    "config.deleteTitle": "Delete", "config.deleteConfirm": "Delete {name}? {n} {n|app uses|apps use} it and will not start until you remove the reference.",
+    "config.deleteConfirmUnused": "Delete {name}? No app uses it.",
     "config.errKey": "\"{key}\" is not a valid key.",
 
     "routes.subtitle": "Open apps by name and path through one address, e.g. /api → API, / → website.",
@@ -128,7 +129,7 @@ export const extra = {
     "projects.title": "Projects", "projects.all": "All projects", "projects.none": "No project", "projects.project": "Project", "projects.manage": "Manage projects",
     "projects.hint": "Group apps, jobs and settings into projects (e.g. Work, Home, Experiments). Switch between them at the top left.",
     "projects.new": "New project", "projects.create": "Create project", "projects.description": "Description", "projects.color": "Color",
-    "projects.items": "{n} items", "projects.delete": "Delete project", "projects.deleteConfirm": "Delete project {name}? Its apps keep running and appear under \"All projects\".",
+    "projects.items": "{n} {n|item|items}", "projects.delete": "Delete project", "projects.deleteConfirm": "Delete project {name}? Its apps keep running and appear under \"All projects\".",
 
     "settings.subtitle": "Appearance, notifications, projects and access.", "settings.general": "General", "settings.access": "Access",
     "settings.theme": "Theme", "settings.dark": "Dark", "settings.light": "Light", "settings.gateway": "HTTP gateway", "settings.gatewayOff": "off",
@@ -151,7 +152,7 @@ export const extra = {
     "kind.DaemonSet": "Застосунок", "kind.Job": "Завдання", "kind.CronJob": "Розклад",
 
     "overview.templates": "Шаблони", "overview.cpuUsed": "Використано CPU", "overview.memUsed": "Використано пам'яті", "overview.cpuChart": "Навантаження CPU",
-    "overview.memChart": "Використання пам'яті", "overview.cores": "ядер", "overview.jobFailed": "Завдання {name} завершилось зі збоєм. Відкрийте його, щоб побачити логи.",
+    "overview.memChart": "Використання пам'яті", "overview.cores": "{n} {n|ядро|ядра|ядер}", "overview.jobFailed": "Завдання {name} завершилось зі збоєм. Відкрийте його, щоб побачити логи.",
 
     "metrics.usage": "Використання", "metrics.memory": "Пам'ять", "metrics.last30": "останні 30 хвилин", "metrics.waiting": "Збираю дані… графік з'явиться за кілька секунд",
     "metrics.appUsage": "Використання ресурсів (усі екземпляри)", "metrics.podUsage": "Використання ресурсів", "metrics.nodeUsage": "Навантаження комп'ютера",
@@ -203,7 +204,7 @@ export const extra = {
     "templates.h.folder": "Повний шлях до теки проєкту.", "templates.h.port": "Застосунок відкриватиметься за адресою http://цей-комп'ютер:ПОРТ.",
     "templates.h.token": "Отримайте в @BotFather. Зберігається зашифрованим.", "templates.h.repo": "Публічна HTTPS-адреса (потрібен встановлений git).",
 
-    "cron.everyMinute": "щохвилини", "cron.everyNMinutes": "кожні {n} хв", "cron.everyNHours": "кожні {n} год", "cron.hourly": "щогодини",
+    "cron.everyMinute": "щохвилини", "cron.everyNMinutes": "{n|кожну|кожні|кожні} {n} {n|хвилину|хвилини|хвилин}", "cron.everyNHours": "{n|кожну|кожні|кожні} {n} {n|годину|години|годин}", "cron.hourly": "щогодини",
     "cron.hourlyAt": "щогодини о :{m}", "cron.daily": "щодня опівночі", "cron.dailyAt": "щодня о {time}", "cron.weekdaysAt": "у будні о {time}",
     "cron.weeklyAt": "щотижня: {day} о {time}", "cron.weekly": "щотижня", "cron.monthly": "щомісяця", "cron.yearly": "щороку",
     "cron.monthlyAt": "{day}-го числа щомісяця о {time}", "cron.every": "кожні {d}",
@@ -236,7 +237,8 @@ export const extra = {
     "config.savedRestart": "Збережено. Застосунки отримають нові значення після перезапуску.",
     "config.notFound": "Не знайдено.", "config.unused": "Поки не використовується жодним застосунком.",
     "config.howToUse": "Як використати: відкрийте застосунок → Редагувати → Змінні середовища → «із секрету» або «Імпортувати всі значення з».",
-    "config.deleteTitle": "Видалити", "config.deleteConfirm": "Видалити {name}? Застосунки, що його використовують ({n}), не запустяться, доки ви не приберете посилання.",
+    "config.deleteTitle": "Видалити", "config.deleteConfirm": "Видалити {name}? {n|Його використовує|Його використовують|Його використовують} {n} {n|застосунок|застосунки|застосунків}: {n|він не запуститься|вони не запустяться|вони не запустяться}, доки ви не приберете посилання.",
+    "config.deleteConfirmUnused": "Видалити {name}? Жоден застосунок його не використовує.",
     "config.errKey": "«{key}» — неправильний ключ.",
 
     "routes.subtitle": "Відкривайте застосунки за назвою й шляхом через одну адресу: /api → API, / → сайт.",
@@ -267,7 +269,7 @@ export const extra = {
     "projects.title": "Проєкти", "projects.all": "Усі проєкти", "projects.none": "Без проєкту", "projects.project": "Проєкт", "projects.manage": "Керувати проєктами",
     "projects.hint": "Групуйте застосунки, завдання й налаштування в проєкти (напр. Робота, Дім, Експерименти). Перемикайтеся вгорі ліворуч.",
     "projects.new": "Новий проєкт", "projects.create": "Створити проєкт", "projects.description": "Опис", "projects.color": "Колір",
-    "projects.items": "об'єктів: {n}", "projects.delete": "Видалити проєкт", "projects.deleteConfirm": "Видалити проєкт {name}? Його застосунки працюватимуть далі й з'являться в «Усі проєкти».",
+    "projects.items": "{n} {n|об'єкт|об'єкти|об'єктів}", "projects.delete": "Видалити проєкт", "projects.deleteConfirm": "Видалити проєкт {name}? Його застосунки працюватимуть далі й з'являться в «Усі проєкти».",
 
     "settings.subtitle": "Вигляд, сповіщення, проєкти й доступ.", "settings.general": "Загальні", "settings.access": "Доступ",
     "settings.theme": "Тема", "settings.dark": "Темна", "settings.light": "Світла", "settings.gateway": "HTTP-шлюз", "settings.gatewayOff": "вимкнено",

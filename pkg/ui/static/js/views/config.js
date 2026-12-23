@@ -102,7 +102,7 @@ function editor(root, initialKind, existing) {
     pageHeader(existing ? [icon(kind === "secret" ? "key" : "file", 20), h("h1", null, existing.metadata.name)] : t("config.new"),
       kind === "secret" ? t("config.secretHint") : t("config.configHint"),
       existing && allow("delete", resourceOf(kind), projOf(existing)) ? iconButton("trash", t("common.delete"), () => askAndDelete({
-        title: t("config.deleteTitle"), message: t("config.deleteConfirm", { name: existing.metadata.name, n: users.length }), path: `/api/v1/${resourceOf(kind)}/${enc(existing.metadata.name)}`,
+        title: t("config.deleteTitle"), message: t(users.length ? "config.deleteConfirm" : "config.deleteConfirmUnused", { name: existing.metadata.name, n: users.length }), path: `/api/v1/${resourceOf(kind)}/${enc(existing.metadata.name)}`,
         said: t("apps.deleted", { name: existing.metadata.name }), to: "#/config",
       }), "danger icon-only") : null),
     h("form", {
