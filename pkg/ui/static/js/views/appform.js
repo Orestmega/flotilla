@@ -1,10 +1,11 @@
 // Create / edit an app (deployment or daemon set) with a form or YAML.
 import { post, put, del, get, enc } from "../api.js";
-import { h, mount, button, splitCommand, joinCommand, parseKV, fmtKV, toast } from "../dom.js";
+import { h, mount, iconButton, emptyState, splitCommand, joinCommand, parseKV, fmtKV, toast } from "../dom.js";
 import { icon } from "../icons.js";
 import { t } from "../i18n.js";
 import { deployment, daemonset, service, state, autoscaler, PROJECT_LABEL } from "../state.js";
-import { pageHeader, breadcrumb, errorBox } from "./common.js";
+import { pageHeader, breadcrumb, errorBox, field, fieldGroup, segmented, submitForm } from "./common.js";
+import { added } from "./config.js";
 
 const NAME_RE = /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/;
 let preset = null;
@@ -17,24 +18,21 @@ export function render(root, { name, kind = "Deployment" }) {
   const existing = editing ? (kind === "DaemonSet" ? daemonset(name) : deployment(name)) : null;
   const base = kind === "DaemonSet" ? "daemonsets" : "apps";
   if (editing && !existing) {
-    mount(root, breadcrumb(h("a", { href: "#/apps" }, t("nav.apps")), name), h("div", { class: "empty" }, t("apps.notFound")));
+    mount(root, breadcrumb(h("a", { href: "#/apps" }, t("nav.apps")), name), emptyState("apps", t("apps.notFound")));
     return {};
   }
   const svc = editing && kind === "Deployment" ? service(name) : null;
   const hpa = editing && kind === "Deployment" ? autoscaler(name) : null;
-  const startInYaml = location.hash.includes("?yaml");
+  let mode = location.hash.includes("?yaml") ? "yaml" : "form";
 
   const formPane = h("div");
   const yamlPane = h("div");
-  const seg = h("div", { class: "segmented" });
-  const setMode = (mode) => {
+  const setMode = (v) => {
+    mode = v;
     formPane.classList.toggle("hidden", mode !== "form");
     yamlPane.classList.toggle("hidden", mode !== "yaml");
-    for (const b of seg.children) b.classList.toggle("active", b.dataset.mode === mode);
   };
-  seg.append(
-    h("button", { "data-mode": "form", onclick: () => setMode("form") }, icon("edit", 14), t("form.modeForm")),
-    h("button", { "data-mode": "yaml", onclick: () => setMode("yaml") }, icon("file", 14), t("form.modeYaml")));
+  const seg = segmented([["form", t("form.modeForm"), "edit"], ["yaml", t("form.modeYaml"), "file"]], () => mode, setMode);
 
   mount(root,
     breadcrumb(h("a", { href: "#/apps" }, t("nav.apps")), editing ? h("a", { href: `#/${base}/${enc(name)}` }, name) : null, editing ? t("common.edit") : t("apps.new")),
@@ -43,7 +41,7 @@ export function render(root, { name, kind = "Deployment" }) {
 
   buildForm(formPane, existing, kind, svc, hpa);
   buildYaml(yamlPane, existing, kind, svc, hpa);
-  setMode(startInYaml ? "yaml" : "form");
+  setMode(mode);
   return {};
 }
 
@@ -103,10 +101,6 @@ function modelFrom(d, kind, svc, hpa) {
   };
 }
 
-function field(label, input, hint) {
-  return h("label", { class: "field" }, h("span", { class: "field-label" }, label), input, hint ? h("span", { class: "hint" }, hint) : null);
-}
-
 function section(ico, title, ...children) {
   return h("section", { class: "card" }, h("h3", null, icon(ico, 15), title), children);
 }
@@ -123,24 +117,15 @@ function buildForm(pane, existing, kind, svc, hpa) {
   };
   const select = (key, options) => h("select", { onchange: (e) => { m[key] = e.target.value; onChange(); } },
     options.map(([v, label]) => h("option", { value: v, selected: String(m[key]) === String(v) }, label)));
-  const segmented = (key, options) => {
-    const el = h("div", { class: "segmented" });
-    const draw = () => mount(el, options.map(([v, label, ico]) => h("button", {
-      type: "button", class: m[key] === v ? "active" : "",
-      onclick: () => {
-        m[key] = v;
-        if (key === "kind" && !existing) { // different kinds have different sections
-          preset = { ...m };
-          buildForm(pane, null, v, svc, hpa);
-          return;
-        }
-        draw();
-        onChange();
-      },
-    }, ico ? icon(ico, 14) : null, label)));
-    draw();
-    return el;
-  };
+  const choice = (key, options) => segmented(options, () => m[key], (v) => {
+    m[key] = v;
+    if (key === "kind" && !existing) { // different kinds have different sections
+      preset = { ...m };
+      buildForm(pane, null, v, svc, hpa);
+      return;
+    }
+    onChange();
+  });
 
   // environment variables: literal values or references to secrets / config maps
   const envRows = h("div", { class: "kv-rows" });
@@ -155,16 +140,17 @@ function buildForm(pane, existing, kind, svc, hpa) {
         : h("div", { class: "row", style: { flexWrap: "nowrap" } },
           h("select", { onchange: (ev) => { e.ref = ev.target.value; } }, h("option", { value: "" }, "—"), refNames(e.type).map((n) => h("option", { value: n, selected: e.ref === n }, n))),
           h("input", { value: e.key || "", placeholder: t("form.key"), class: "mono", oninput: (ev) => { e.key = ev.target.value; } })),
-      h("button", { type: "button", class: "icon-btn", title: t("common.delete"), onclick: () => { m.env.splice(i, 1); drawEnv(); } }, icon("x", 15)))),
-    button("+ " + t("form.addEnv"), () => { m.env.push({ name: "", type: "value", value: "" }); drawEnv(); }, "small"));
+      h("button", { type: "button", class: "icon-btn", title: t("ui.removeRow"), onclick: () => { m.env.splice(i, 1); drawEnv(); } }, icon("x", 15)))),
+    iconButton("plus", t("form.addEnv"), () => { m.env.push({ name: "", type: "value", value: "" }); drawEnv(); added(envRows); }, "small"));
   drawEnv();
 
   const envFromBox = h("div", { class: "row" });
   const drawEnvFrom = () => mount(envFromBox,
     [...state.all.configmaps.map((c) => ["configmap:" + c.metadata.name, "file", c.metadata.name]), ...state.all.secrets.map((s) => ["secret:" + s.metadata.name, "key", s.metadata.name])]
-      .map(([v, ico, label]) => h("label", { class: `tag ${m.envFrom.includes(v) ? "accent" : ""}`, style: { cursor: "pointer", padding: "3px 8px" } },
-        h("input", { type: "checkbox", checked: m.envFrom.includes(v), style: { display: "none" }, onchange: (ev) => { m.envFrom = ev.target.checked ? [...m.envFrom, v] : m.envFrom.filter((x) => x !== v); drawEnvFrom(); } }),
-        icon(ico, 12), label)),
+      .map(([v, ico, label]) => h("button", {
+        type: "button", class: `tag pick ${m.envFrom.includes(v) ? "accent" : ""}`, "aria-pressed": String(m.envFrom.includes(v)),
+        onclick: () => { m.envFrom = m.envFrom.includes(v) ? m.envFrom.filter((x) => x !== v) : [...m.envFrom, v]; drawEnvFrom(); },
+      }, icon(m.envFrom.includes(v) ? "check" : ico, 12), label)),
     !state.all.configmaps.length && !state.all.secrets.length ? h("span", { class: "hint" }, t("form.noConfigs"), " ", h("a", { href: "#/config/new" }, t("config.new"))) : null);
   drawEnvFrom();
 
@@ -178,8 +164,8 @@ function buildForm(pane, existing, kind, svc, hpa) {
       ["persistent", "temp"].includes(v.type) ? h("span", { class: "hint" }, `$(FLOTILLA_VOLUME_${(v.name || "NAME").toUpperCase().replace(/-/g, "_")})`)
         : v.type === "host" ? h("input", { value: v.value, placeholder: "C:\\data", class: "mono", oninput: (ev) => { v.value = ev.target.value; } })
         : h("select", { onchange: (ev) => { v.value = ev.target.value; } }, h("option", { value: "" }, "—"), refNames(v.type === "secret" ? "secret" : "config").map((n) => h("option", { value: n, selected: v.value === n }, n))),
-      h("button", { type: "button", class: "icon-btn", onclick: () => { m.volumes.splice(i, 1); drawVols(); } }, icon("x", 15)))),
-    button("+ " + t("form.addVolume"), () => { m.volumes.push({ name: "data", type: "persistent", value: "" }); drawVols(); }, "small"));
+      h("button", { type: "button", class: "icon-btn", title: t("ui.removeRow"), onclick: () => { m.volumes.splice(i, 1); drawVols(); } }, icon("x", 15)))),
+    iconButton("plus", t("form.addVolume"), () => { m.volumes.push({ name: "data", type: "persistent", value: "" }); drawVols(); added(volRows); }, "small"));
   drawVols();
 
   const healthPath = field(t("form.healthPath"), bind("healthPath", { placeholder: "/healthz" }));
@@ -217,28 +203,22 @@ function buildForm(pane, existing, kind, svc, hpa) {
   const submit = h("button", { class: "btn primary", type: "submit" }, icon("check", 15), existing ? t("form.save") : t("form.create"));
   const form = h("form", {
     class: "form",
-    onsubmit: async (e) => {
+    onsubmit: (e) => {
       e.preventDefault();
       mount(errors);
       const problem = validate(m, existing);
       if (problem) return mount(errors, errorBox(problem));
-      submit.disabled = true;
-      try {
+      return submitForm(submit, errors, async () => {
         await save(m, existing, svc, hpa);
         toast(existing ? t("form.saved") : t("form.created", { name: m.name }));
-        location.hash = `#/${m.kind === "DaemonSet" ? "daemonsets" : "apps"}/${enc(m.name)}`;
-      } catch (err) {
-        mount(errors, errorBox(err));
-        errors.scrollIntoView({ behavior: "smooth", block: "center" });
-      } finally {
-        submit.disabled = false;
-      }
+        location.replace(`#/${m.kind === "DaemonSet" ? "daemonsets" : "apps"}/${enc(m.name)}`);
+      });
     },
   },
     section("box", t("form.basics"),
-      !existing ? field(t("form.kind"), segmented("kind", [["Deployment", t("form.kindApp"), "apps"], ["DaemonSet", t("form.kindDaemon"), "server"]]), t("form.kindHint")) : null,
-      field(t("form.name"), bind("name", { required: true, readOnly: Boolean(existing), placeholder: "my-app", pattern: NAME_RE.source, class: "mono" }), existing ? t("form.nameFixed") : t("form.nameHint")),
-      field(t("form.source"), segmented("source", [["local", t("form.sourceLocal"), "folder"], ["git", t("form.sourceGit"), "git"]])),
+      !existing ? fieldGroup(t("form.kind"), choice("kind", [["Deployment", t("form.kindApp"), "apps"], ["DaemonSet", t("form.kindDaemon"), "server"]]), t("form.kindHint")) : null,
+      field(t("form.name"), bind("name", { required: true, readOnly: Boolean(existing), autofocus: !existing, placeholder: "my-app", class: "mono" }), existing ? t("form.nameFixed") : t("form.nameHint")),
+      fieldGroup(t("form.source"), choice("source", [["local", t("form.sourceLocal"), "folder"], ["git", t("form.sourceGit"), "git"]])),
       gitBox,
       field(t("form.command"), bind("command", { required: true, class: "mono", placeholder: "python app.py --port $(PORT)" }), t("form.commandHint")),
       localBox,
@@ -251,14 +231,14 @@ function buildForm(pane, existing, kind, svc, hpa) {
     section("key", t("form.env"),
       h("p", { class: "hint" }, t("form.envHint")),
       envRows,
-      h("div", { class: "field", style: { marginTop: "16px", marginBottom: 0 } }, h("span", { class: "field-label" }, t("form.envFrom")), h("span", { class: "hint" }, t("form.envFromHint")), envFromBox)),
+      h("div", { style: { marginTop: "16px" } }, fieldGroup(t("form.envFrom"), envFromBox, t("form.envFromHint")))),
     m.kind === "Deployment" ? section("zap", t("hpa.title"),
       h("label", { class: "check" }, bind("autoscale", { type: "checkbox" }), t("hpa.enable")),
       h("p", { class: "hint" }, t("hpa.formHint")),
       autoscaleBox) : null,
     h("details", { class: "card", open: Boolean(existing && (m.cpu || m.memory || m.memLimit || m.nodeSelector || m.volumes.length)) },
       h("summary", null, icon("chevronRight", 15), t("form.advanced")),
-      field(t("form.volumes"), volRows, t("form.volumesHint")),
+      fieldGroup(t("form.volumes"), volRows, t("form.volumesHint")),
       field(t("form.restartPolicy"), select("restartPolicy", [["Always", t("form.restart.Always")], ["OnFailure", t("form.restart.OnFailure")], ["Never", t("form.restart.Never")]])),
       h("div", { class: "grid-3" },
         field(t("form.cpu"), bind("cpu", { placeholder: "250m", class: "mono" }), t("form.cpuHint")),
@@ -266,7 +246,8 @@ function buildForm(pane, existing, kind, svc, hpa) {
         field(t("form.memLimit"), bind("memLimit", { placeholder: "512Mi", class: "mono" }), t("form.memLimitHint"))),
       m.kind === "Deployment" ? field(t("form.strategy"), select("strategy", [["RollingUpdate", t("form.strategy.RollingUpdate")], ["Recreate", t("form.strategy.Recreate")]]), t("form.strategyHint")) : null,
       field(t("form.nodeSelector"), bind("nodeSelector", { placeholder: "zone=a", class: "mono" }), t("form.nodeSelectorHint"))),
-    existing && m.kind === "Deployment" ? section("edit", t("form.changeNote"), field("", bind("changeNote", { placeholder: t("form.changeNotePlaceholder") }), t("form.changeNoteHint"))) : null,
+    existing && m.kind === "Deployment" ? section("edit", t("form.changeNote"),
+      h("div", { class: "field" }, bind("changeNote", { "aria-label": t("form.changeNote"), placeholder: t("form.changeNotePlaceholder") }), h("span", { class: "hint" }, t("form.changeNoteHint")))) : null,
     errors,
     h("div", { class: "form-actions" }, submit, h("a", { class: "btn", href: existing ? `#/${m.kind === "DaemonSet" ? "daemonsets" : "apps"}/${enc(existing.metadata.name)}` : "#/apps" }, t("common.cancel"))));
   mount(pane, form);

@@ -1,10 +1,12 @@
 // Jobs (one-off runs) and cron jobs (scheduled tasks).
-import { post, put, del, get, enc } from "../api.js";
-import { h, mount, patch, age, dateTime, busy, toast, confirmDialog, infoGrid, joinCommand, splitCommand, emptyState, iconButton, pill, allow } from "../dom.js";
+import { post, put, get, enc } from "../api.js";
+import { h, mount, patch, age, dateTime, busy, toast, infoGrid, joinCommand, splitCommand, emptyState, iconButton, pill, allow } from "../dom.js";
 import { icon } from "../icons.js";
 import { t } from "../i18n.js";
 import { state, job, cronjob, appPods, PROJECT_LABEL, projOf } from "../state.js";
-import { pageHeader, breadcrumb, tabs, eventsTable, jobStatusPill, podStatusPill, logViewer, errorBox, describeSchedule, openLogs } from "./common.js";
+import {
+  pageHeader, breadcrumb, tabs, urlTab, eventsTable, jobStatusPill, podStatusPill, logViewer, errorBox, describeSchedule, openLogs, notThere, askAndDelete, field, submitForm,
+} from "./common.js";
 
 const NAME_RE = /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/;
 
@@ -26,14 +28,22 @@ function until(ts) {
   return t("jobs.inD", { n: Math.round(s / 86400) });
 }
 
-function lastPod(j) {
-  return appPods(j.metadata.name, "Job").sort((a, b) => new Date(b.metadata.creationTimestamp) - new Date(a.metadata.creationTimestamp))[0];
-}
+const newestFirst = (a, b) => new Date(b.metadata.creationTimestamp) - new Date(a.metadata.creationTimestamp);
+const lastPod = (j) => appPods(j.metadata.name, "Job").sort(newestFirst)[0];
+const cronOwner = (j) => (j.metadata.ownerReferences || []).find((r) => r.kind === "CronJob");
+const runsOf = (c) => state.all.jobs.filter((j) => (j.metadata.ownerReferences || []).some((r) => r.uid === c.metadata.uid)).sort(newestFirst);
+/** When a schedule last ran: on time or started by hand. */
+const lastRun = (c) => [c.status.lastScheduleTime, runsOf(c)[0]?.metadata.creationTimestamp].filter(Boolean).sort((a, b) => new Date(b) - new Date(a))[0];
+
+const logsButton = (j) => {
+  const p = lastPod(j);
+  return p ? iconButton("terminal", t("pods.logs"), () => openLogs(p.metadata.name), "small icon-only") : null;
+};
 
 // ------------------------------------------------------------ list
 
 export function renderList(root) {
-  let active = location.hash.includes("?runs") ? "runs" : "scheduled";
+  let active = urlTab();
   const body = h("div");
   mount(root,
     pageHeader(t("nav.jobs"), t("jobs.subtitle"),
@@ -42,8 +52,8 @@ export function renderList(root) {
     body);
   function draw() {
     const tb = tabs([
-      ["scheduled", `${t("jobs.scheduled")} · ${state.cronjobs.length}`, cronTable, "calendar"],
-      ["runs", `${t("jobs.runs")} · ${state.jobs.length}`, jobTable, "play"],
+      ["scheduled", t("jobs.scheduled"), cronTable, "calendar", state.cronjobs.length],
+      ["runs", t("jobs.runs"), jobTable, "play", state.jobs.length],
     ], active, (k) => { active = k; draw(); });
     patch(body, tb);
   }
@@ -57,29 +67,35 @@ function cronTable() {
   }
   return h("div", { class: "table-wrap" }, h("table", null,
     h("thead", null, h("tr", null, ["jobs.name", "jobs.schedule", "jobs.lastRun", "jobs.nextRun", ""].map((k) => h("th", null, k ? t(k) : "")))),
-    h("tbody", null, state.cronjobs.map((c) => h("tr", { class: "clickable", onclick: (e) => { if (!e.target.closest("a,button")) location.hash = `#/cronjobs/${enc(c.metadata.name)}`; } },
-      h("td", null, h("a", { href: `#/cronjobs/${enc(c.metadata.name)}`, class: "strong" }, c.metadata.name), c.spec.suspend ? [" ", pill(t("jobs.paused"), "muted")] : null),
-      h("td", null, h("div", null, describeSchedule(c.spec.schedule)), h("div", { class: "faint mono small" }, c.spec.schedule)),
-      h("td", null, c.status.lastScheduleTime ? [age(c.status.lastScheduleTime), " ", c.status.lastResult ? pill(t("status.job." + c.status.lastResult), c.status.lastResult === "Complete" ? "ok" : "bad") : null] : h("span", { class: "faint" }, t("jobs.never"))),
-      h("td", { class: "nowrap" }, c.spec.suspend ? "—" : until(c.status.nextScheduleTime)),
-      h("td", { class: "right" }, iconButton("play", t("jobs.runNow"), (e) => runNow(e.currentTarget, c.metadata.name), "small")))))));
+    h("tbody", null, state.cronjobs.map((c) => {
+      const href = `#/cronjobs/${enc(c.metadata.name)}`;
+      const last = lastRun(c), run = runsOf(c)[0];
+      return h("tr", { class: "clickable", "data-key": c.metadata.name, onclick: (e) => { if (!e.target.closest("a,button")) location.hash = href; } },
+        h("td", null, h("div", { class: "row" }, h("a", { href, class: "strong" }, c.metadata.name), c.spec.suspend ? pill(t("jobs.paused"), "muted") : null)),
+        h("td", null, h("div", null, describeSchedule(c.spec.schedule)), h("div", { class: "faint mono small" }, c.spec.schedule)),
+        h("td", null, last
+          ? h("div", { class: "row" }, h("span", { class: "nowrap", title: dateTime(last) }, age(last)), run ? jobStatusPill(run) : c.status.lastResult ? jobStatusPill({ status: { phase: c.status.lastResult } }) : null)
+          : h("span", { class: "faint" }, t("jobs.never"))),
+        h("td", { class: "nowrap" }, c.spec.suspend ? h("span", { class: "faint" }, "—") : h("span", { title: dateTime(c.status.nextScheduleTime) || undefined }, until(c.status.nextScheduleTime))),
+        h("td", null, h("div", { class: "row-actions" },
+          allow("create", "jobs", projOf(c)) && iconButton("play", t("jobs.runNow"), (e) => runNow(e.currentTarget, c.metadata.name), "small icon-only"))));
+    }))));
 }
 
 function jobTable() {
-  const jobs = [...state.jobs].sort((a, b) => new Date(b.metadata.creationTimestamp) - new Date(a.metadata.creationTimestamp));
+  const jobs = [...state.jobs].sort(newestFirst);
   if (!jobs.length) return emptyState("play", t("jobs.noJobs"), t("jobs.noJobsHint"), h("a", { class: "btn primary", href: "#/jobs/new", can: ["create", "jobs"] }, icon("play", 15), t("jobs.newJob")));
   return h("div", { class: "table-wrap" }, h("table", null,
     h("thead", null, h("tr", null, ["jobs.name", "jobs.status", "jobs.completions", "jobs.duration", "jobs.started", ""].map((k) => h("th", null, k ? t(k) : "")))),
     h("tbody", null, jobs.map((j) => {
-      const owner = (j.metadata.ownerReferences || []).find((r) => r.kind === "CronJob");
-      const p = lastPod(j);
-      return h("tr", { class: "clickable", onclick: (e) => { if (!e.target.closest("a,button")) location.hash = `#/jobs/${enc(j.metadata.name)}`; } },
-        h("td", null, h("a", { href: `#/jobs/${enc(j.metadata.name)}`, class: "strong mono" }, j.metadata.name), owner ? h("div", { class: "small faint" }, icon("calendar", 11), " ", owner.name) : null),
+      const href = `#/jobs/${enc(j.metadata.name)}`, owner = cronOwner(j);
+      return h("tr", { class: "clickable", "data-key": j.metadata.name, onclick: (e) => { if (!e.target.closest("a,button")) location.hash = href; } },
+        h("td", null, h("a", { href, class: "strong clip" }, j.metadata.name), owner ? h("div", { class: "row small faint" }, icon("calendar", 11), owner.name) : null),
         h("td", null, jobStatusPill(j)),
-        h("td", { class: "mono" }, `${j.status.succeeded}/${j.spec.completions}`),
-        h("td", { class: "mono" }, duration(j)),
-        h("td", { class: "faint nowrap" }, age(j.metadata.creationTimestamp)),
-        h("td", { class: "right nowrap" }, p ? iconButton("terminal", t("pods.logs"), () => openLogs(p.metadata.name), "small") : null));
+        h("td", null, `${j.status.succeeded}/${j.spec.completions}`),
+        h("td", { class: "nowrap" }, duration(j)),
+        h("td", { class: "faint nowrap", title: dateTime(j.metadata.creationTimestamp) }, age(j.metadata.creationTimestamp)),
+        h("td", null, h("div", { class: "row-actions" }, logsButton(j))));
     }))));
 }
 
@@ -93,12 +109,12 @@ async function runNow(btn, name) {
 // ------------------------------------------------------------ cron job detail
 
 export function renderCronJob(root, { name }) {
+  const opened = performance.now();
   function draw() {
     const c = cronjob(name);
-    if (!c) return patch(root, breadcrumb(h("a", { href: "#/jobs" }, t("nav.jobs")), name), emptyState("calendar", t("jobs.notFound")));
+    if (!c) return patch(root, breadcrumb(h("a", { href: "#/jobs" }, t("nav.jobs")), name), notThere("calendar", t("jobs.notFound"), opened, draw));
     const spec = c.spec.jobTemplate.spec.template.spec;
-    const runs = state.all.jobs.filter((j) => (j.metadata.ownerReferences || []).some((r) => r.uid === c.metadata.uid))
-      .sort((a, b) => new Date(b.metadata.creationTimestamp) - new Date(a.metadata.creationTimestamp));
+    const runs = runsOf(c), last = lastRun(c);
     patch(root,
       breadcrumb(h("a", { href: "#/jobs" }, t("nav.jobs")), name),
       pageHeader([h("h1", null, name), c.spec.suspend ? pill(t("jobs.paused"), "muted") : pill(t("jobs.activeSchedule"), "ok")], describeSchedule(c.spec.schedule),
@@ -110,29 +126,23 @@ export function renderCronJob(root, { name }) {
           await put(`/api/v1/cronjobs/${enc(name)}`, cur);
         })),
         h("a", { class: "btn", href: `#/cronjobs/${enc(name)}/edit`, can: ["update", "cronjobs", projOf(c)] }, icon("edit", 15), t("common.edit")),
-        allow("delete", "cronjobs", projOf(c)) && iconButton("trash", "", async () => {
-          if (!await confirmDialog({ title: t("jobs.deleteCron"), message: t("jobs.deleteCronConfirm", { name }), confirmLabel: t("common.delete"), danger: true })) return;
-          await del(`/api/v1/cronjobs/${enc(name)}`);
-          toast(t("apps.deleted", { name }));
-          location.hash = "#/jobs";
-        }, "danger icon-only")),
+        allow("delete", "cronjobs", projOf(c)) && iconButton("trash", t("common.delete"), () => askAndDelete({
+          title: t("jobs.deleteCron"), message: t("jobs.deleteCronConfirm", { name }), path: `/api/v1/cronjobs/${enc(name)}`, said: t("apps.deleted", { name }), to: "#/jobs",
+        }), "danger icon-only")),
       h("div", { class: "summary" },
         h("div", null, h("span", { class: "label" }, t("jobs.schedule")), h("b", { class: "mono" }, c.spec.schedule)),
-        h("div", null, h("span", { class: "label" }, t("jobs.nextRun")), h("b", null, c.spec.suspend ? "—" : until(c.status.nextScheduleTime))),
-        h("div", null, h("span", { class: "label" }, t("jobs.lastRun")), h("b", null, c.status.lastScheduleTime ? age(c.status.lastScheduleTime) : t("jobs.never"))),
-        h("div", null, h("span", { class: "label" }, t("jobs.lastSuccess")), h("b", null, c.status.lastSuccessfulTime ? age(c.status.lastSuccessfulTime) : "—"))),
+        h("div", null, h("span", { class: "label" }, t("jobs.nextRun")), h("b", { title: c.spec.suspend ? undefined : dateTime(c.status.nextScheduleTime) || undefined }, c.spec.suspend ? "—" : until(c.status.nextScheduleTime))),
+        h("div", null, h("span", { class: "label" }, t("jobs.lastRun")), h("b", { title: dateTime(last) || undefined }, last ? age(last) : t("jobs.never"))),
+        h("div", null, h("span", { class: "label" }, t("jobs.lastSuccess")), h("b", { title: dateTime(c.status.lastSuccessfulTime) || undefined }, c.status.lastSuccessfulTime ? age(c.status.lastSuccessfulTime) : "—"))),
       c.status.message ? h("div", { class: "alert warn" }, c.status.message) : null,
-      h("div", { class: "card flush" },
-        h("div", { class: "card-head", style: { padding: "16px 20px 0" } }, h("h3", null, icon("play", 15), t("jobs.history"))),
-        runs.length ? h("table", null, h("tbody", null, runs.map((j) => {
-          const p = lastPod(j);
-          return h("tr", null,
-            h("td", null, h("a", { href: `#/jobs/${enc(j.metadata.name)}`, class: "mono" }, j.metadata.name)),
-            h("td", null, jobStatusPill(j)),
-            h("td", { class: "mono" }, duration(j)),
-            h("td", { class: "faint" }, age(j.metadata.creationTimestamp)),
-            h("td", { class: "right" }, p ? iconButton("terminal", t("pods.logs"), () => openLogs(p.metadata.name), "small") : null));
-        }))) : h("p", { class: "muted", style: { padding: "0 20px 16px" } }, t("jobs.noRunsYet"))),
+      h("div", { class: "card" },
+        h("div", { class: "card-head" }, h("h3", null, icon("play", 15), t("jobs.history"))),
+        runs.length ? h("table", null, h("tbody", null, runs.map((j) => h("tr", { "data-key": j.metadata.name },
+          h("td", null, h("a", { href: `#/jobs/${enc(j.metadata.name)}`, class: "clip" }, j.metadata.name)),
+          h("td", null, jobStatusPill(j)),
+          h("td", { class: "nowrap" }, duration(j)),
+          h("td", { class: "faint nowrap", title: dateTime(j.metadata.creationTimestamp) }, age(j.metadata.creationTimestamp)),
+          h("td", null, h("div", { class: "row-actions" }, logsButton(j))))))) : h("p", { class: "muted" }, t("jobs.noRunsYet"))),
       h("div", { class: "grid-2" },
         h("div", { class: "card" }, h("h3", null, icon("settings", 15), t("apps.settings")), infoGrid([
           [t("form.command"), h("code", null, joinCommand([...(spec.command || []), ...(spec.args || [])]))],
@@ -151,44 +161,45 @@ export function renderCronJob(root, { name }) {
 // ------------------------------------------------------------ job detail
 
 export function renderJob(root, { name }) {
+  const opened = performance.now();
   let viewer = null;
   let viewerPod = null;
   const logsBox = h("div");
   logsBox._keep = true; // keeps the live log stream across re-renders
   function draw() {
     const j = job(name);
-    if (!j) return patch(root, breadcrumb(h("a", { href: "#/jobs?runs" }, t("nav.jobs")), name), emptyState("play", t("jobs.notFound")));
-    const pods = appPods(name, "Job");
-    const p = lastPod(j);
+    if (!j) return patch(root, breadcrumb(h("a", { href: "#/jobs?runs" }, t("nav.jobs")), name), notThere("play", t("jobs.notFound"), opened, draw));
+    const pods = appPods(name, "Job").sort(newestFirst);
+    const p = pods[0];
     if (p && p.metadata.name !== viewerPod) {
       viewer?.stop();
       viewer = logViewer(p.metadata.name);
       viewerPod = p.metadata.name;
       mount(logsBox, viewer.el);
     }
-    const owner = (j.metadata.ownerReferences || []).find((r) => r.kind === "CronJob");
+    const owner = cronOwner(j);
     patch(root,
       breadcrumb(h("a", { href: "#/jobs?runs" }, t("nav.jobs")), owner ? h("a", { href: `#/cronjobs/${enc(owner.name)}` }, owner.name) : null, name),
-      pageHeader([h("h1", { class: "mono" }, name), jobStatusPill(j)], j.status.message || null,
+      pageHeader([h("h1", null, name), jobStatusPill(j)], j.status.message || null,
         allow("create", "jobs", projOf(j)) && iconButton("refresh", t("jobs.rerun"), (e) => busy(e.currentTarget, async () => {
           const res = await post(`/api/v1/jobs/${enc(name)}/rerun`);
           toast(t("jobs.startedToast", { name: res.metadata.name }));
           location.hash = `#/jobs/${enc(res.metadata.name)}`;
         })),
-        allow("delete", "jobs", projOf(j)) && iconButton("trash", "", async () => {
-          if (!await confirmDialog({ title: t("jobs.deleteJob"), message: t("jobs.deleteJobConfirm", { name }), confirmLabel: t("common.delete"), danger: true })) return;
-          await del(`/api/v1/jobs/${enc(name)}`);
-          location.hash = "#/jobs?runs";
-        }, "danger icon-only")),
+        allow("delete", "jobs", projOf(j)) && iconButton("trash", t("common.delete"), () => askAndDelete({
+          title: t("jobs.deleteJob"), message: t("jobs.deleteJobConfirm", { name }), path: `/api/v1/jobs/${enc(name)}`, said: t("apps.deleted", { name }), to: "#/jobs?runs",
+        }), "danger icon-only")),
       h("div", { class: "summary" },
-        h("div", null, h("span", { class: "label" }, t("jobs.completions")), h("b", { class: "mono" }, `${j.status.succeeded}/${j.spec.completions}`)),
-        h("div", null, h("span", { class: "label" }, t("jobs.failedAttempts")), h("b", { class: "mono" }, `${j.status.failed}/${j.spec.backoffLimit + 1}`)),
-        h("div", null, h("span", { class: "label" }, t("jobs.duration")), h("b", { class: "mono" }, duration(j))),
+        h("div", null, h("span", { class: "label" }, t("jobs.completions")), h("b", null, `${j.status.succeeded}/${j.spec.completions}`)),
+        h("div", null, h("span", { class: "label" }, t("jobs.failedAttempts")), h("b", null, `${j.status.failed}/${j.spec.backoffLimit + 1}`)),
+        h("div", null, h("span", { class: "label" }, t("jobs.duration")), h("b", null, duration(j))),
         h("div", null, h("span", { class: "label" }, t("jobs.started")), h("b", null, j.status.startTime ? dateTime(j.status.startTime) : "—"))),
       h("div", { class: "card" }, h("h3", null, icon("terminal", 15), t("pods.logs"), p ? h("span", { class: "faint small mono" }, p.metadata.name) : null), p ? logsBox : h("p", { class: "muted" }, t("jobs.noPodYet"))),
-      pods.length > 1 ? h("div", { class: "card" }, h("h3", null, icon("layers", 15), t("jobs.attempts")), h("table", null, h("tbody", null, pods.map((x) => h("tr", null,
-        h("td", { class: "mono" }, h("a", { href: `#/pods/${enc(x.metadata.name)}` }, x.metadata.name)), h("td", null, podStatusPill(x)),
-        h("td", { class: "mono" }, x.status.lastExitCode ?? "—"), h("td", { class: "faint" }, age(x.metadata.creationTimestamp))))))) : null,
+      pods.length > 1 ? h("div", { class: "card" }, h("h3", null, icon("layers", 15), t("jobs.attempts")), h("table", null,
+        h("thead", null, h("tr", null, ["pods.name", "pods.status", "pods.lastExit", "pods.age"].map((k) => h("th", null, t(k))))),
+        h("tbody", null, pods.map((x) => h("tr", { "data-key": x.metadata.name },
+          h("td", { class: "mono" }, h("a", { href: `#/pods/${enc(x.metadata.name)}`, class: "clip" }, x.metadata.name)), h("td", null, podStatusPill(x)),
+          h("td", null, x.status.lastExitCode ?? "—"), h("td", { class: "faint nowrap" }, age(x.metadata.creationTimestamp))))))) : null,
       h("div", { class: "card" }, h("h3", null, icon("activity", 15), t("apps.tabEvents")),
         eventsTable(state.events.filter((e) => e.involvedObject.name === name || pods.some((x) => x.metadata.name === e.involvedObject.name)), { compact: true })));
   }
@@ -209,6 +220,10 @@ const SCHEDULES = [
 
 export function renderForm(root, { kind, name }) {
   const existing = name ? cronjob(name) : null;
+  if (name && !existing) {
+    mount(root, breadcrumb(h("a", { href: "#/jobs" }, t("nav.jobs")), name), emptyState("calendar", t("jobs.notFound")));
+    return {};
+  }
   const isCron = kind === "CronJob";
   const spec = existing?.spec.jobTemplate.spec.template.spec;
   const m = {
@@ -225,7 +240,8 @@ export function renderForm(root, { kind, name }) {
   const customInput = h("input", { class: "mono", value: m.schedule, oninput: (e) => { m.schedule = e.target.value; preview(); } });
   const previewEl = h("span", { class: "hint" });
   const preview = () => { previewEl.textContent = "→ " + describeSchedule(m.schedule); };
-  const customField = h("label", { class: "field" }, h("span", { class: "field-label" }, t("jobs.cronExpr")), customInput, previewEl);
+  const customField = field(t("jobs.cronExpr"), customInput);
+  customField.append(previewEl);
   const scheduleSelect = h("select", {
     onchange: (e) => {
       if (e.target.value !== "custom") { m.schedule = e.target.value; customInput.value = m.schedule; }
@@ -234,7 +250,6 @@ export function renderForm(root, { kind, name }) {
     },
   }, SCHEDULES.map(([v, key, vars]) => h("option", { value: v, selected: v === preset }, t(key, vars || {}))));
   const inp = (key, attrs = {}) => h("input", { value: m[key], ...attrs, oninput: (e) => { m[key] = e.target.value; } });
-  const fld = (label, el, hint) => h("label", { class: "field" }, h("span", { class: "field-label" }, label), el, hint ? h("span", { class: "hint" }, hint) : null);
   const submit = h("button", { class: "btn primary", type: "submit" }, icon("check", 15), existing ? t("form.save") : isCron ? t("jobs.createCron") : t("jobs.runJob"));
 
   mount(root,
@@ -253,8 +268,7 @@ export function renderForm(root, { kind, name }) {
         });
         const podSpec = { ...(spec || {}), command: splitCommand(m.command), args: undefined, workingDir: m.workingDir || undefined, env: [...env, ...((spec?.env || []).filter((x) => x.valueFrom))], restartPolicy: spec?.restartPolicy || "Never" };
         const labels = state.project ? { [PROJECT_LABEL]: state.project } : undefined;
-        submit.disabled = true;
-        try {
+        return submitForm(submit, errors, async () => {
           if (isCron) {
             const body = existing ? structuredClone(existing) : { metadata: { name: m.name, labels }, spec: { jobTemplate: { spec: { template: { metadata: { labels: { app: m.name } } } } } } };
             body.apiVersion = "flotilla/v1";
@@ -268,36 +282,32 @@ export function renderForm(root, { kind, name }) {
             if (existing) await put(`/api/v1/cronjobs/${enc(name)}`, body);
             else await post("/api/v1/cronjobs", body);
             toast(t("form.saved"));
-            location.hash = `#/cronjobs/${enc(body.metadata.name)}`;
+            location.replace(`#/cronjobs/${enc(body.metadata.name)}`);
           } else {
             await post("/api/v1/jobs", { apiVersion: "flotilla/v1", kind: "Job", metadata: { name: m.name, labels },
               spec: { backoffLimit: Number(m.retries), template: { metadata: { labels: { app: m.name } }, spec: podSpec } } });
             toast(t("jobs.startedToast", { name: m.name }));
-            location.hash = `#/jobs/${enc(m.name)}`;
+            location.replace(`#/jobs/${enc(m.name)}`);
           }
-        } catch (err) {
-          mount(errors, errorBox(err));
-        } finally {
-          submit.disabled = false;
-        }
+        });
       },
     },
       h("section", { class: "card" },
         h("h3", null, icon(isCron ? "calendar" : "play", 15), t("form.basics")),
-        fld(t("form.name"), inp("name", { required: true, readOnly: Boolean(existing), class: "mono", placeholder: isCron ? "nightly-backup" : "import-data" }), t("form.nameHint")),
-        fld(t("form.command"), inp("command", { required: true, class: "mono", placeholder: "python backup.py" }), t("jobs.commandHint")),
-        fld(t("form.workingDir"), inp("workingDir", { class: "mono", placeholder: state.info.os === "windows" ? "C:\\scripts" : "/home/me/scripts" })),
-        isCron ? fld(t("jobs.schedule"), scheduleSelect) : null,
+        field(t("form.name"), inp("name", { required: true, readOnly: Boolean(existing), autofocus: !existing, class: "mono", placeholder: isCron ? "nightly-backup" : "import-data" }), t("form.nameHint")),
+        field(t("form.command"), inp("command", { required: true, class: "mono", placeholder: "python backup.py" }), t("jobs.commandHint")),
+        field(t("form.workingDir"), inp("workingDir", { class: "mono", placeholder: state.info.os === "windows" ? "C:\\scripts" : "/home/me/scripts" })),
+        isCron ? field(t("jobs.schedule"), scheduleSelect) : null,
         isCron ? customField : null),
       h("section", { class: "card" },
         h("h3", null, icon("settings", 15), t("form.advanced")),
         h("div", { class: "grid-2" },
-          fld(t("jobs.retries"), inp("retries", { type: "number", min: 0, max: 20 }), t("jobs.retriesHint")),
-          isCron ? fld(t("jobs.concurrency"), h("select", { onchange: (e) => { m.concurrency = e.target.value; } },
+          field(t("jobs.retries"), inp("retries", { type: "number", min: 0, max: 20 }), t("jobs.retriesHint")),
+          isCron ? field(t("jobs.concurrency"), h("select", { onchange: (e) => { m.concurrency = e.target.value; } },
             ["Forbid", "Allow", "Replace"].map((v) => h("option", { value: v, selected: m.concurrency === v }, t("jobs.concurrency." + v))))) : null),
-        fld(t("form.env"), h("textarea", { rows: 4, class: "mono", placeholder: "KEY=value", oninput: (e) => { m.env = e.target.value; } }, m.env), t("jobs.envHint"))),
+        field(t("form.env"), h("textarea", { rows: 4, class: "mono", placeholder: "KEY=value", oninput: (e) => { m.env = e.target.value; } }, m.env), t("jobs.envHint"))),
       errors,
-      h("div", { class: "form-actions" }, submit, h("a", { class: "btn", href: "#/jobs" }, t("common.cancel")))));
+      h("div", { class: "form-actions" }, submit, h("a", { class: "btn", href: existing ? `#/cronjobs/${enc(name)}` : "#/jobs" }, t("common.cancel")))));
   customField.classList.toggle("hidden", preset !== "custom");
   preview();
   return {};

@@ -1,5 +1,9 @@
-// Live cluster state: lists of every resource, refreshed on watch events.
+// Live cluster state. The lists are read once; after that every change comes
+// through the watch stream and is applied to the list it belongs to, so an
+// open dashboard costs next to nothing. Usage and events are not part of the
+// stream and are read every few seconds.
 import { get } from "./api.js";
+import { LISTS, SEALED, applyEvent, isHeartbeat, backoff } from "./live.js";
 
 const RESOURCES = ["nodes", "pods", "deployments", "daemonsets", "replicasets", "services", "jobs", "cronjobs",
   "autoscalers", "configmaps", "secrets", "ingresses", "notificationchannels", "projects"];
@@ -12,8 +16,10 @@ export const projOf = (o) => o?.metadata?.labels?.[PROJECT_LABEL] || "";
 export const state = {
   loaded: false,
   connected: false,
+  offlineSince: 0, // when the connection was lost (ms)
   events: [],
-  audit: [], // who changed what (only for roles that may read the audit log)
+  audit: [], // who changed what, kept up to date while a page asks for it (see watchAudit)
+  auditLoaded: false,
   info: {},
   metrics: { pods: {}, nodes: {}, cluster: [] },
   project: localStorage.getItem("flotilla.project") || "",
@@ -28,9 +34,19 @@ export function subscribe(fn) {
   return () => listeners.delete(fn);
 }
 function notify() {
+  clearTimeout(notifyTimer);
+  notifyTimer = null;
   for (const fn of listeners) {
     try { fn(); } catch (e) { console.error(e); }
   }
+}
+
+// Changes come in bursts (starting an app touches a dozen objects), so pages
+// are redrawn at most every NOTIFY_MS.
+const NOTIFY_MS = 100;
+let notifyTimer = null;
+function notifySoon() {
+  notifyTimer ??= setTimeout(notify, NOTIFY_MS);
 }
 
 function applyProject() {
@@ -105,60 +121,219 @@ export function roleSummary() {
   return me.grants.map((g) => (g.project ? `${g.role} · ${g.project}` : g.role)).join(", ");
 }
 
-let inflight = null;
-export async function refresh() {
-  if (inflight) return inflight;
-  inflight = (async () => {
-    try {
-      const [lists, events, metrics, audit] = await Promise.all([
-        Promise.all(RESOURCES.map((r) => get(`/api/v1/${r}`).then((l) => l.items).catch(() => []))),
-        get("/api/v1/events").catch(() => ({ items: [] })),
-        get("/api/v1/metrics").catch(() => null),
-        can("list", "audit", "") ? get("/api/v1/audit?limit=500").catch(() => ({ items: [] })) : { items: [] },
-      ]);
-      state.audit = audit.items || [];
-      RESOURCES.forEach((r, i) => { state.all[r] = lists[i]; });
-      state.events = events.items;
-      if (metrics) state.metrics = metrics;
-      if (state.project && !state.all.projects.some((p) => p.metadata.name === state.project) && !grantProjects().includes(state.project)) state.project = "";
-      applyProject();
-      state.loaded = true;
-      notify();
-    } catch (e) {
-      console.warn("refresh failed", e);
-    } finally {
-      inflight = null;
-    }
-  })();
-  return inflight;
+// ------------------------------------------------------------ reading lists
+
+const TICK_MS = 5000; // how often agents report usage
+const RESYNC_MS = 120_000; // a safety net: read everything again now and then
+
+/** Read one list. A server that is away keeps the last known content on screen. */
+async function readList(r) {
+  try {
+    return (await get(`/api/v1/${r}`)).items || [];
+  } catch (e) {
+    return e.status === 403 ? [] : state.all[r] || [];
+  }
 }
 
-let pending = null;
-function scheduleRefresh() {
-  if (pending) return;
-  pending = setTimeout(() => { pending = null; refresh(); }, 250);
+let session = 0; // grows on every stop(), so that answers for a signed-out user are dropped
+let queue = null; // watch events that arrive while the lists are being read
+let running = null;
+let next = null;
+
+/**
+ * refresh() reads every list again. When a read is already under way it may
+ * have missed the caller's change, so another one follows it.
+ */
+export function refresh() {
+  if (!running) {
+    const run = running = readAll().catch((e) => console.warn("refresh failed", e)).finally(() => { if (running === run) running = null; });
+    return run;
+  }
+  const mine = session;
+  next ??= running.then(() => {
+    next = null;
+    return mine === session ? refresh() : undefined;
+  });
+  return next;
+}
+
+async function readAll() {
+  const mine = session;
+  queue = [];
+  const [lists] = await Promise.all([Promise.all(RESOURCES.map(readList)), readLive()]);
+  if (mine !== session) return;
+  RESOURCES.forEach((r, i) => { state.all[r] = lists[i]; });
+  const missed = queue;
+  queue = null;
+  missed.forEach(apply);
+  if (state.project && !state.all.projects.some((p) => p.metadata.name === state.project) && !grantProjects().includes(state.project)) state.project = "";
+  applyProject();
+  state.loaded = true;
+  notify();
+}
+
+/** Events, usage and (when a page shows it) the audit log. */
+async function readLive() {
+  const mine = session;
+  const keep = (old) => () => old;
+  const [events, metrics, audit] = await Promise.all([
+    get("/api/v1/events").then((l) => l.items || []).catch(keep(state.events)),
+    get("/api/v1/metrics").catch(keep(state.metrics)),
+    auditWatchers > 0 && can("list", "audit", "") ? readAudit() : null,
+  ]);
+  if (mine !== session) return;
+  state.events = events;
+  state.metrics = metrics;
+  if (audit) state.audit = audit;
+}
+
+const readAudit = () => get("/api/v1/audit?limit=500").then((l) => l.items || []).catch(() => state.audit).finally(() => { state.auditLoaded = true; });
+
+let auditWatchers = 0;
+/**
+ * watchAudit() keeps state.audit up to date until the returned function is
+ * called. Pages that show who changed what use it.
+ */
+export function watchAudit() {
+  if (!can("list", "audit", "")) return () => {};
+  auditWatchers++;
+  readAudit().then((list) => { state.audit = list; notifySoon(); });
+  let released = false;
+  return () => {
+    if (!released) auditWatchers--;
+    released = true;
+  };
+}
+
+// ------------------------------------------------------------ the watch stream
+
+/** Apply one watch event to its list. Reports whether anything visible changed. */
+function apply(ev) {
+  const r = LISTS[ev.kind];
+  if (!r) return false;
+  const before = state.all[r] || [];
+  const after = applyEvent(before, ev);
+  if (after === before) return false;
+  state.all[r] = after;
+  return !isHeartbeat(before.find((o) => o.metadata.name === ev.name), ev.object);
+}
+
+function onEvent(ev) {
+  if (SEALED.has(ev.kind)) return rereadSoon(LISTS[ev.kind]);
+  queue?.push(ev);
+  const visible = apply(ev);
+  applyProject();
+  if (visible) notifySoon();
+}
+
+const rereading = new Map();
+function rereadSoon(r) {
+  if (rereading.has(r)) return;
+  rereading.set(r, setTimeout(async () => {
+    rereading.delete(r);
+    state.all[r] = await readList(r);
+    applyProject();
+    notifySoon();
+  }, 150));
 }
 
 let source = null;
-let timer = null;
-export async function start() {
-  state.info = await get("/api/v1/info").catch(() => ({}));
-  await refresh();
-  connect();
-  timer = setInterval(refresh, 5000); // keeps ages, metrics and events fresh
+let attempt = 0;
+let retryTimer = null;
+let reconnected = () => {};
+/** onReconnect(fn) runs fn after the connection to the server came back. */
+export function onReconnect(fn) { reconnected = fn; }
+
+function setConnected(on) {
+  if (state.connected === on && (on || state.offlineSince)) return;
+  state.connected = on;
+  state.offlineSince = on ? 0 : Date.now();
+  notify();
 }
 
+/** Open the stream; resolves once it is open (or did not open for a second). */
 function connect() {
-  source = new EventSource("/api/v1/watch");
-  source.onopen = () => { state.connected = true; notify(); scheduleRefresh(); };
-  source.onmessage = scheduleRefresh;
-  source.onerror = () => { state.connected = false; notify(); };
+  clearTimeout(retryTimer);
+  source?.close();
+  return new Promise((resolve) => {
+    setTimeout(resolve, 1000);
+    const es = source = new EventSource("/api/v1/watch");
+    es.onopen = () => {
+      const again = state.loaded || running; // changes made before the stream opened were missed
+      attempt = 0;
+      setConnected(true);
+      resolve();
+      if (again) refresh().then(reconnected);
+    };
+    es.onmessage = (m) => onEvent(JSON.parse(m.data));
+    es.onerror = () => {
+      // Browsers stop retrying when the server answers with an error, and
+      // otherwise wait a fixed time. Doing it here covers both cases.
+      es.close();
+      if (es !== source) return;
+      setConnected(false);
+      retryTimer = setTimeout(connect, backoff(attempt++));
+    };
+  });
+}
+
+/** Try to reconnect right away instead of waiting for the next attempt. */
+export function reconnectNow() {
+  if (state.connected || !source) return;
+  attempt = 0;
+  connect();
+}
+
+let ticker = null;
+let resyncTimer = null;
+let ticking = false;
+async function tick() {
+  if (document.hidden || ticking || !state.loaded) return; // nobody is looking
+  ticking = true;
+  try {
+    await readLive();
+    notify(); // also moves "3 s ago" and the like forward
+  } finally {
+    ticking = false;
+  }
+}
+
+function onVisible() {
+  if (document.hidden) return;
+  reconnectNow();
+  tick();
+}
+
+export async function start() {
+  state.info = await get("/api/v1/info").catch(() => ({}));
+  await connect(); // first, so that no change slips in between the lists and the stream
+  await refresh();
+  ticker = setInterval(tick, TICK_MS);
+  resyncTimer = setInterval(resync, RESYNC_MS);
+  document.addEventListener("visibilitychange", onVisible);
+  window.addEventListener("online", reconnectNow);
+}
+
+/** Read everything again, together with what the user may do now. */
+async function resync() {
+  if (document.hidden || !state.connected) return;
+  await get("/api/auth/whoami").then((me) => { state.me = me; }).catch(() => {});
+  refresh();
 }
 
 export function stop() {
-  source?.close();
-  clearInterval(timer);
+  session++;
+  running = next = queue = null;
+  const es = source;
+  source = null;
+  es?.close();
+  clearTimeout(retryTimer);
+  clearInterval(ticker);
+  clearInterval(resyncTimer);
+  document.removeEventListener("visibilitychange", onVisible);
+  window.removeEventListener("online", reconnectNow);
   state.loaded = false;
+  state.connected = false;
 }
 
 // ------------------------------------------------------------ lookups
@@ -168,6 +343,8 @@ export const deployment = (name) => find(state.all.deployments || [], name);
 export const daemonset = (name) => find(state.all.daemonsets || [], name);
 export const service = (name) => find(state.all.services || [], name);
 export const node = (name) => find(state.nodes, name);
+/** What a computer really has: {cpu, memory}. It may offer apps less than that (status.capacity). */
+export const machine = (n) => (n.status.machine?.memory ? n.status.machine : n.status.capacity);
 export const pod = (name) => find(state.all.pods || [], name);
 export const job = (name) => find(state.all.jobs || [], name);
 export const cronjob = (name) => find(state.all.cronjobs || [], name);
@@ -250,6 +427,30 @@ export function podStatus(p) {
   return p.status.phase || "Pending";
 }
 
+const DAY_MS = 86400_000;
+/** A failed job is old news after a day, or once a later run of the same cron job went well. */
+function jobProblem(j) {
+  if (j.status.phase !== "Failed") return false;
+  const done = (x) => new Date(x.status.completionTime || x.metadata.creationTimestamp).getTime();
+  if (Date.now() - done(j) > DAY_MS) return false;
+  const cron = (j.metadata.ownerReferences || []).find((r) => r.kind === "CronJob");
+  return !cron || !(state.all.jobs || []).some((x) => x.status.phase === "Complete" && done(x) > done(j)
+    && (x.metadata.ownerReferences || []).some((r) => r.kind === "CronJob" && r.name === cron.name));
+}
+
+/**
+ * problems() lists what needs attention in the selected project:
+ * [{kind, name, reason, detail, app}] where app is the {kind, name} it belongs to.
+ */
+export function problems() {
+  const out = [];
+  for (const n of state.nodes) if (n.status.state !== "Ready") out.push({ kind: "Node", name: n.metadata.name, reason: "NotReady", detail: n.status.message });
+  for (const p of state.pods) if (podProblem(p)) out.push({ kind: "Pod", name: p.metadata.name, reason: podStatus(p), detail: p.status.message, app: podOwner(p) });
+  for (const j of state.jobs) if (jobProblem(j)) out.push({ kind: "Job", name: j.metadata.name, reason: "Failed", detail: j.status.message });
+  for (const c of state.notificationchannels) if (!c.spec.disabled && c.status?.lastError) out.push({ kind: "NotificationChannel", name: c.metadata.name, reason: "NotSent", detail: c.status.lastError });
+  return out;
+}
+
 export function podProblem(p) {
   return ["CrashLoopBackOff", "Unschedulable", "StartError"].includes(podStatus(p)) ||
     (podStatus(p) === "Failed" && !(p.metadata.ownerReferences || []).some((r) => r.kind === "Job"));
@@ -259,12 +460,14 @@ export function serviceURL(port) {
   return `http://${location.hostname}:${port}`;
 }
 
-export function ingressURL(host, path) {
-  const addr = state.info.ingress || "";
-  const port = addr.split(":").pop();
-  const h = host && !host.startsWith("*") ? host : location.hostname;
-  return `http://${h}${port && port !== "80" ? ":" + port : ""}${path || "/"}`;
+/** The address of a route as it reads: "shop.local:8080/api". Without a host it is the gateway's own. */
+export function ingressLabel(host, path) {
+  const port = (state.info.ingress || "").split(":").pop();
+  return `${host || location.hostname}${port && port !== "80" ? ":" + port : ""}${path || "/"}`;
 }
+
+/** The address to open for it; "*.shop.local" has none of its own. */
+export const ingressURL = (host, path) => "http://" + ingressLabel(host?.startsWith("*") ? "" : host, path);
 
 // ------------------------------------------------------------ metrics
 
@@ -272,7 +475,7 @@ export function podUsage(name) {
   return state.metrics.pods?.[name] || null;
 }
 
-/** Summed usage of a list of pods: {cpu: millicores, memory: bytes}. */
+/** Summed usage of a list of pods, in the same form as podUsage: {cpu: "250m", memory: bytes}. */
 export function usageOf(pods, parseCPU, parseMem) {
   let cpu = 0, memory = 0, any = false;
   for (const p of pods) {
@@ -283,7 +486,7 @@ export function usageOf(pods, parseCPU, parseMem) {
       memory += parseMem(u.memory);
     }
   }
-  return any ? { cpu, memory } : null;
+  return any ? { cpu: `${cpu}m`, memory } : null;
 }
 
 /** Names referencing a ConfigMap / Secret. */

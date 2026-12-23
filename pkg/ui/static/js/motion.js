@@ -18,6 +18,8 @@ const BLOCKS = [
 const ROWS = "tbody > tr, .event-item, .node-row";
 const MAX_ROWS = 14;
 const ENTER_WINDOW = 1500; // ms after a page opens during which late content still animates
+// Rows that can turn up while a page is open: a new instance, a fresh event.
+const LATE_ROWS = "tbody > tr[data-key], .event-item[data-key], .attention-row[data-key]";
 
 const seen = new WeakSet();
 
@@ -53,7 +55,7 @@ function enter(scope, page) {
   }
 
   // meters and progress bars grow from the left
-  for (const bar of scope.querySelectorAll(".bar > div, .map-meter-bar > span")) {
+  for (const bar of scope.querySelectorAll(".bar > div, .strip, .map-meter-bar > span")) {
     once(bar, [{ transform: "scaleX(0)" }, { transform: "scaleX(1)" }], { duration: 700, delay: 200, fill: "backwards" });
   }
   // readiness dots light up one by one
@@ -61,8 +63,8 @@ function enter(scope, page) {
     [...p.children].forEach((dot, i) =>
       once(dot, [{ transform: "scale(0)", opacity: 0 }, { transform: "scale(1)", opacity: 1 }], { duration: 260, delay: 260 + i * 45, easing: "cubic-bezier(.2, 1.6, .4, 1)" })));
 
-  // charts and sparklines draw from left to right
-  for (const svg of scope.querySelectorAll(".chart-svg, .spark")) {
+  // charts draw from left to right
+  for (const svg of scope.querySelectorAll(".chart-plot > svg")) {
     once(svg, [{ clipPath: "inset(0 100% 0 0)" }, { clipPath: "inset(0 0 0 0)" }], { duration: 900, delay: 150, easing: "cubic-bezier(.4, 0, .2, 1)" });
   }
 
@@ -91,12 +93,28 @@ function countUp(el) {
   requestAnimationFrame(step);
 }
 
+// A row that arrived by itself lights up for a moment so that it is noticed.
+// Rows that come back because the user changed a filter do not.
+let lastInput = -Infinity;
+function arrive(rows) {
+  if (performance.now() - lastInput < 200) return;
+  const glow = getComputedStyle(document.documentElement).getPropertyValue("--accent-bg");
+  for (const row of rows.slice(0, MAX_ROWS)) {
+    once(row, [{ opacity: 0 }, { opacity: 1 }], { duration: 300 });
+    row.animate([{ backgroundColor: glow }, { backgroundColor: glow, offset: 0.35 }, { backgroundColor: "transparent" }], { duration: 2200, easing: "ease-out" });
+  }
+}
+
 /** Watch the app for pages (and tab bodies, which are pages too) appearing. */
 export function initMotion(root) {
   if (!root || typeof root.animate !== "function") return;
+  for (const type of ["input", "change", "pointerdown", "keydown"]) {
+    document.addEventListener(type, () => { lastInput = performance.now(); }, { capture: true, passive: true });
+  }
   new MutationObserver((records) => {
     if (reduced()) return;
     const now = performance.now();
+    const late = [];
     for (const r of records) {
       for (const node of r.addedNodes) {
         if (node.nodeType !== 1) continue;
@@ -110,14 +128,19 @@ export function initMotion(root) {
           page._enterUntil = now + ENTER_WINDOW;
           page._step = 0;
           enter(page, page);
-        } else if (page._enterUntil > now) {
-          // content that a page renders after loading its data
-          const outer = page.parentElement?.closest(".page");
-          if (outer?._enterUntil > now && !page._enterUntil) { page._enterUntil = outer._enterUntil; page._step = outer._step; }
-          enter(node, page);
+          continue;
         }
+        // content that a page, or a tab in it, renders after loading its data
+        const outer = page._enterUntil ? null : page.parentElement?.closest(".page");
+        if (outer) {
+          page._enterUntil = outer._enterUntil;
+          page._step = outer._step;
+        }
+        if (page._enterUntil > now) enter(node, page);
+        else if (node.matches(LATE_ROWS)) late.push(node);
       }
     }
+    if (late.length) arrive(late);
   }).observe(root, { childList: true, subtree: true });
 }
 
@@ -167,6 +190,23 @@ export function originOf(e) {
   if (!el?.getBoundingClientRect) return undefined;
   const r = el.getBoundingClientRect();
   return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+}
+
+/** A short "no": the element shakes its head. */
+export function shake(el) {
+  if (reduced() || !el?.animate) return;
+  el.animate([0, -7, 6, -4, 2, 0].map((x) => ({ transform: `translateX(${x}px)` })), { duration: 380, easing: "ease-out" });
+}
+
+/** Take a stacked element (a toast) away and let the others close the gap. */
+export function leave(el) {
+  if (reduced() || !el.isConnected) { el.remove(); return; }
+  const gap = parseFloat(getComputedStyle(el.parentElement).rowGap) || 0;
+  el.animate([
+    { opacity: 1, transform: "none", marginBottom: "0px" },
+    { opacity: 0, transform: "translateX(24px)", marginBottom: "0px", offset: 0.5 },
+    { opacity: 0, transform: "translateX(24px)", marginBottom: `${-(el.offsetHeight + gap)}px` },
+  ], { duration: 340, easing: "ease-out", fill: "forwards" }).finished.then(() => el.remove(), () => el.remove());
 }
 
 /** Close an overlay with a short exit animation, then remove it. */

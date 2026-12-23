@@ -1,6 +1,7 @@
 // Translations (Ukrainian and English).
 import { extra } from "./i18n-extra.js";
 import { accessText } from "./i18n-access.js";
+import { ui } from "./i18n-ui.js";
 
 export const languages = [["uk", "Українська"], ["en", "English"]];
 
@@ -444,6 +445,8 @@ Object.assign(dict.en, extra.en);
 Object.assign(dict.uk, extra.uk);
 Object.assign(dict.en, accessText.en);
 Object.assign(dict.uk, accessText.uk);
+Object.assign(dict.en, ui.en);
+Object.assign(dict.uk, ui.uk);
 
 let current = localStorage.getItem("flotilla.lang") || (navigator.language || "en").slice(0, 2);
 if (!dict[current]) current = navigator.language?.startsWith("ru") ? "uk" : "en";

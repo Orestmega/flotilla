@@ -4,7 +4,7 @@
 import { h, mount, patch, fmtCPU, fmtMem, parseCPU, parseMem, emptyState, pill } from "../dom.js";
 import { icon } from "../icons.js";
 import { t } from "../i18n.js";
-import { state, podOwner, podStatus, podUsage, ownerHref } from "../state.js";
+import { state, podOwner, podStatus, podUsage, ownerHref, machine, ingressLabel } from "../state.js";
 import { enc } from "../api.js";
 import { pageHeader } from "./common.js";
 
@@ -58,14 +58,14 @@ export function render(root) {
     if (!state.services.length) return h("div", { class: "map-none" }, t("map.noServices"));
     return state.services.map((s) => {
       const routes = state.ingresses.flatMap((ing) => ing.spec.rules.flatMap((r) => r.paths
-        .filter((p) => p.service === s.metadata.name).map((p) => `${r.host || "*"}${p.path || "/"}`)));
+        .filter((p) => p.service === s.metadata.name).map((p) => ingressLabel(r.host, p.path))));
       const eps = s.status.endpoints || [];
       return h("a", {
         class: `map-svc ${eps.length ? "" : "down"}`, href: `#/services/${enc(s.metadata.name)}`, "data-svc": s.metadata.name, "data-key": s.metadata.name,
         onmouseenter: () => setFocus({ kind: "svc", id: s.metadata.name }), onmouseleave: () => setFocus(null),
       },
         h("div", { class: "row" }, icon("globe", 14), h("b", null, s.metadata.name), h("span", { class: "faint mono small" }, s.spec.ports.map((p) => ":" + p.port).join(" "))),
-        routes.length ? h("div", { class: "map-routes" }, routes.map((r) => h("span", { class: "tag" }, icon("route", 10), r))) : null,
+        routes.length ? h("div", { class: "map-routes" }, routes.map((r) => h("span", { class: "tag" }, icon("route", 10), h("span", { class: "clip" }, r)))) : null,
         h("div", { class: "faint small" }, eps.length ? t("map.backends", { n: eps.length }) : t("map.noBackends")));
     });
   }
@@ -95,21 +95,24 @@ export function render(root) {
   function nodeBox(name, pods, multi, homes) {
     const n = state.nodes.find((x) => x.metadata.name === name);
     const used = state.metrics.nodes?.[name];
-    const capCPU = n ? parseCPU(n.status.capacity.cpu) : 0;
-    const cpu = used ? pct(parseCPU(used.cpu), capCPU) : null;
+    const has = n ? machine(n) : {};
+    const cpu = used ? pct(parseCPU(used.cpu), parseCPU(has.cpu)) : null;
+    // older agents only tell what the computer offers to apps, which is no measure for all of its memory
+    const ram = used && n?.status.machine?.memory ? pct(parseMem(used.memory), parseMem(has.memory)) : null;
     const down = n && n.status.state !== "Ready";
     const hot = cpu || 0;
     return h("div", { class: `map-node ${down ? "down" : ""} ${hot >= 85 ? "hot" : ""}`, "data-key": name },
       h("a", { class: "map-node-head", href: n ? `#/nodes/${enc(name)}` : null },
         h("span", { class: "row strong" }, icon("server", 14), name),
         down ? pill(t("map.offline"), "bad") : null,
-        cpu !== null ? h("span", { class: "map-meters" }, meter("CPU", cpu),
-          h("span", { class: "map-meter", title: t("map.ramHint") }, h("span", { class: "map-meter-label" }, "RAM"), fmtMem(parseMem(used.memory)))) : null),
+        cpu !== null ? h("span", { class: "map-meters" }, meter("CPU", cpu, `${fmtCPU(parseCPU(used.cpu))} / ${fmtCPU(parseCPU(has.cpu))} CPU`),
+          ram !== null ? meter("RAM", ram, `${fmtMem(parseMem(used.memory))} / ${fmtMem(parseMem(has.memory))}. ${t("map.ramHint")}`)
+            : h("span", { class: "map-meter", title: t("map.ramHint") }, h("span", { class: "map-meter-label" }, "RAM"), fmtMem(parseMem(used.memory)))) : null),
       pods.length ? groups(pods, multi, homes) : h("div", { class: "map-none" }, t("map.idle")));
   }
 
-  function meter(label, value) {
-    return h("span", { class: `map-meter ${level(value)}`, title: `${label} ${value}%` },
+  function meter(label, value, tip) {
+    return h("span", { class: `map-meter ${level(value)}`, title: tip },
       h("span", { class: "map-meter-label" }, label), h("span", { class: "map-meter-bar" }, h("span", { style: { width: value + "%" } })), `${value}%`);
   }
 

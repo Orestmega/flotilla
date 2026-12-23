@@ -1,26 +1,30 @@
 // Instances (pods): list and detail with live logs and usage charts.
 import { del, enc } from "../api.js";
-import { h, mount, patch, age, dateTime, busy, toast, confirmDialog, infoGrid, emptyState, iconButton, allow, parseCPU, parseMem } from "../dom.js";
+import { h, mount, patch, age, dateTime, busy, toast, confirmDialog, infoGrid, emptyState, iconButton, allow, parseCPU, parseMem, fmtMem } from "../dom.js";
 import { icon } from "../icons.js";
 import { t } from "../i18n.js";
 import { state, pod, podOwner, podStatus, podProblem, podUsage, projOf, usageOf } from "../state.js";
-import { pageHeader, breadcrumb, podStatusPill, podOwnerLink, eventsTable, logViewer, openLogs, metricsCard, usageText, totalsBar } from "./common.js";
+import {
+  pageHeader, breadcrumb, podStatusPill, podOwnerLink, eventsTable, logViewer, openLogs, metricsCard, usageText, totals, urlTab, noMatches, notThere,
+} from "./common.js";
 
 export function renderList(root) {
-  let query = "", filter = "all", nodeFilter = "";
+  const filters = [["all", "pods.filterAll"], ["running", "pods.filterRunning"], ["problems", "pods.filterProblems"], ["pending", "pods.filterPending"], ["finished", "pods.filterFinished"]];
+  let query = "", nodeFilter = "";
+  let filter = filters.some(([v]) => v === urlTab()) ? urlTab() : "all"; // e.g. #/pods?problems
   const body = h("div");
-  const nodeSelect = h("select", { onchange: (e) => { nodeFilter = e.target.value; draw(); } });
-  mount(root,
-    pageHeader(t("nav.pods"), t("pods.subtitle")),
-    h("div", { class: "toolbar" },
-      h("input", { type: "search", class: "search", placeholder: t("common.search"), oninput: (e) => { query = e.target.value.toLowerCase(); draw(); } }),
-      h("select", { onchange: (e) => { filter = e.target.value; draw(); } },
-        [["all", t("pods.filterAll")], ["running", t("pods.filterRunning")], ["problems", t("pods.filterProblems")], ["pending", t("pods.filterPending")], ["finished", t("pods.filterFinished")]]
-          .map(([v, l]) => h("option", { value: v }, l))),
-      nodeSelect),
-    body);
+  const search = h("input", { type: "search", class: "search", placeholder: t("common.search"), "aria-label": t("common.search"), oninput: (e) => { query = e.target.value.trim().toLowerCase(); draw(); } });
+  const stateSelect = h("select", { "aria-label": t("pods.status"), onchange: (e) => { filter = e.target.value; draw(); } },
+    filters.map(([v, l]) => h("option", { value: v, selected: v === filter }, t(l))));
+  const nodeSelect = h("select", { "aria-label": t("pods.node"), onchange: (e) => { nodeFilter = e.target.value; draw(); } });
+  const sum = h("div", { class: "totals" });
+  const toolbar = h("div", { class: "toolbar" }, search, stateSelect, nodeSelect, sum);
+  mount(root, pageHeader(t("nav.pods"), t("pods.subtitle")), toolbar, body);
+  const reset = () => { search.value = query = nodeSelect.value = nodeFilter = ""; stateSelect.value = filter = "all"; draw(); };
 
   function draw() {
+    toolbar.classList.toggle("hidden", !state.pods.length);
+    if (!state.pods.length) return patch(body, emptyState("layers", t("pods.empty"), t("pods.emptyHint")));
     patch(nodeSelect, h("option", { value: "" }, t("pods.allNodes")),
       state.nodes.map((n) => h("option", { value: n.metadata.name, selected: n.metadata.name === nodeFilter }, n.metadata.name)));
     const pods = state.pods.filter((p) => {
@@ -33,61 +37,63 @@ export function renderList(root) {
       if (filter === "finished") return ["Succeeded", "Failed"].includes(s);
       return true;
     });
-    if (!state.pods.length) return patch(body, emptyState("layers", t("pods.empty"), t("pods.emptyHint")));
-    patch(body, totalsBar(t("totals.instances", { n: pods.length }), usageOf(pods, parseCPU, parseMem)), h("div", { class: "table-wrap" }, h("table", null,
+    patch(sum, totals(t("totals.instances", { n: pods.length }), usageOf(pods, parseCPU, parseMem)));
+    if (!pods.length) return patch(body, noMatches(reset));
+    return patch(body, h("div", { class: "table-wrap" }, h("table", null,
       h("thead", null, h("tr", null, ["pods.name", "pods.app", "pods.status", "metrics.usage", "pods.restarts", "pods.node", "pods.age", ""].map((k) => h("th", null, k ? t(k) : "")))),
-      h("tbody", null, pods.map((p) => h("tr", null,
-        h("td", { class: "mono" }, h("a", { href: `#/pods/${enc(p.metadata.name)}` }, p.metadata.name)),
-        h("td", null, podOwnerLink(p)),
+      h("tbody", null, pods.map((p) => h("tr", { "data-key": p.metadata.name },
+        h("td", { class: "mono give" }, h("a", { href: `#/pods/${enc(p.metadata.name)}`, class: "clip" }, p.metadata.name)),
+        h("td", { class: "give less" }, h("span", { class: "clip" }, podOwnerLink(p))),
         h("td", null, podStatusPill(p)),
         h("td", null, usageText(podUsage(p.metadata.name))),
-        h("td", null, p.status.restartCount || 0),
+        h("td", null, p.status.restartCount || h("span", { class: "faint" }, "0")),
         h("td", null, p.spec.nodeName ? h("a", { href: `#/nodes/${enc(p.spec.nodeName)}` }, p.spec.nodeName) : h("span", { class: "faint" }, t("pods.waiting"))),
         h("td", { class: "faint nowrap" }, age(p.metadata.creationTimestamp)),
-        h("td", { class: "right nowrap" },
-          iconButton("terminal", "", () => openLogs(p.metadata.name), "small icon-only"),
-          allow("delete", "pods", projOf(p)) && iconButton("refresh", "", (e) => restartPod(e.currentTarget, p.metadata.name), "small icon-only"))))))));
+        h("td", null, h("div", { class: "row-actions" },
+          iconButton("terminal", t("pods.logs"), () => openLogs(p.metadata.name), "small icon-only"),
+          allow("delete", "pods", projOf(p)) && iconButton("refresh", t("pods.restart"), (e) => restartPod(e.currentTarget, p.metadata.name), "small icon-only")))))))));
   }
   draw();
   return { update: draw };
 }
 
 export function renderDetail(root, { name }) {
-  const info = h("div");
-  const events = h("div", { class: "card" });
   const viewer = logViewer(name);
-  const header = h("div");
   const metrics = metricsCard(t("metrics.podUsage"), `/api/v1/metrics/pods/${enc(name)}`);
-
-  mount(root,
-    breadcrumb(h("a", { href: "#/pods" }, t("nav.pods")), name),
-    header, info, metrics.el,
-    h("div", { class: "card" }, h("h3", null, icon("terminal", 15), t("pods.logs")), viewer.el),
-    h("h3", { class: "section-title" }, t("apps.tabEvents")), events);
+  const logs = h("div", { class: "card" }, h("h3", null, icon("terminal", 15), t("pods.logs")), viewer.el);
+  logs._keep = true;
+  const crumbs = () => breadcrumb(h("a", { href: "#/pods" }, t("nav.pods")), name);
+  const opened = performance.now();
+  let last = null; // the instance as it was last seen: its log is still worth reading after it is gone
 
   function draw() {
     const p = pod(name);
-    if (!p) {
-      patch(header, pageHeader(name, t("pods.gone")));
-      patch(info);
-      return;
-    }
-    patch(header, pageHeader([h("h1", { class: "mono" }, name), podStatusPill(p)], null,
-      allow("delete", "pods", projOf(p)) && iconButton("refresh", t("pods.restart"), (e) => restartPod(e.currentTarget, name))));
-    const s = p.status;
-    const lim = p.spec.resources?.limits?.memory;
-    patch(info, h("div", { class: "card" }, infoGrid([
-      [t("pods.app"), podOwnerLink(p)],
-      [t("pods.node"), p.spec.nodeName ? h("a", { href: `#/nodes/${enc(p.spec.nodeName)}` }, p.spec.nodeName) : t("pods.waiting")],
-      [t("pods.status"), [podStatusPill(p), s.message ? h("div", { class: "faint small" }, s.message) : null]],
-      [t("metrics.usage"), [usageText(podUsage(name)), lim ? h("span", { class: "faint small" }, ` · ${t("form.limit")} ${lim}`) : null]],
-      [t("pods.address"), Object.entries(s.ports || {}).map(([k, port]) => h("div", { class: "mono" }, `${k}: ${s.hostIP}:${port}`))],
-      [t("pods.pid"), s.pid || "—"],
-      [t("pods.started"), s.startedAt ? `${dateTime(s.startedAt)} (${age(s.startedAt)})` : "—"],
-      [t("pods.restarts"), s.restartCount || 0],
-      [t("pods.lastExit"), s.lastExitCode ?? "—"],
-    ])));
-    patch(events, eventsTable(state.events.filter((e) => e.involvedObject.name === name), { showObject: false, compact: true }));
+    if (!p && !last) return patch(root, crumbs(), notThere("layers", t("pods.gone"), opened, draw));
+    last = p || last;
+    const s = last.status;
+    const lim = last.spec.resources?.limits?.memory;
+    const ports = Object.entries(s.ports || {});
+    return patch(root,
+      crumbs(),
+      pageHeader([h("h1", null, name), p ? podStatusPill(p) : null], p ? null : t("pods.gone"),
+        p && allow("delete", "pods", projOf(p)) && iconButton("refresh", t("pods.restart"), (e) => restartPod(e.currentTarget, name))),
+      h("div", { class: "grid-2" },
+        h("div", { class: "card" }, infoGrid([
+          [t("pods.app"), podOwnerLink(last)],
+          [t("pods.node"), last.spec.nodeName ? h("a", { href: `#/nodes/${enc(last.spec.nodeName)}` }, last.spec.nodeName) : t("pods.waiting")],
+          [t("pods.address"), ports.length ? ports.map(([k, port]) => h("div", { class: "mono" }, `${k}: ${s.hostIP}:${port}`)) : null],
+          [t("pods.started"), s.startedAt ? `${dateTime(s.startedAt)} (${age(s.startedAt)})` : null],
+          s.message ? [t("pods.status"), h("span", { class: podProblem(last) ? "bad-text" : "" }, s.message)] : null,
+        ])),
+        h("div", { class: "card" }, infoGrid([
+          [t("metrics.usage"), p ? [usageText(podUsage(name)), lim ? h("span", { class: "faint small" }, ` · ${t("form.limit")} ${fmtMem(parseMem(lim))}`) : null] : null],
+          [t("pods.restarts"), String(s.restartCount || 0)],
+          [t("pods.lastExit"), s.lastExitCode ?? null],
+          [t("pods.pid"), s.pid ? h("span", { class: "mono" }, s.pid) : null],
+        ]))),
+      metrics.el, logs,
+      h("div", { class: "card" }, h("h3", null, icon("activity", 15), t("apps.tabEvents")),
+        eventsTable(state.events.filter((e) => e.involvedObject.name === name), { showObject: false, compact: true })));
   }
   draw();
   return { update: draw, destroy: () => { viewer.stop(); metrics.stop(); } };

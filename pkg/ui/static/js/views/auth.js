@@ -1,7 +1,8 @@
 // Sign-in, first-run account setup, new password after a reset, and joining
 // through an invite link.
 import { get, post } from "../api.js";
-import { h, mount } from "../dom.js";
+import { h, mount, busy, dateTime, passwordInput } from "../dom.js";
+import { shake } from "../motion.js";
 import { shipLoader } from "../icons.js";
 import { t, lang, setLang, languages } from "../i18n.js";
 
@@ -45,9 +46,9 @@ function authCard(root, rerender, title, hint, body, foot) {
       hint ? h("p", { class: "muted" }, hint) : null,
       body,
       h("div", { class: "auth-foot" },
-        h("select", { class: "compact", "aria-label": t("settings.language"), onchange: (e) => { setLang(e.target.value); rerender(); } },
-          languages.map(([code, label]) => h("option", { value: code, selected: code === lang() }, label))),
-        foot ? h("span", { class: "faint small" }, foot) : null)))));
+        foot ? h("span", { class: "faint small" }, foot) : null,
+        h("select", { "aria-label": t("settings.language"), onchange: (e) => { setLang(e.target.value); rerender(); } },
+          languages.map(([code, label]) => h("option", { value: code, selected: code === lang() }, label))))))));
 }
 
 function errorText(err) {
@@ -70,34 +71,38 @@ function credentialsForm({ fixedUser, newPassword, minLength, submitLabel, onSub
     type: "text", autocomplete: "username", required: true, value: fixedUser || "", readOnly: Boolean(fixedUser),
     autocapitalize: "none", spellcheck: "false", placeholder: newPassword ? "olena" : "",
   });
-  const pw = h("input", { type: "password", autocomplete: newPassword ? "new-password" : "current-password", required: true });
-  const pw2 = newPassword ? h("input", { type: "password", autocomplete: "new-password", required: true }) : null;
+  const pw = passwordInput({ autocomplete: newPassword ? "new-password" : "current-password" });
+  const pw2 = newPassword ? passwordInput({ autocomplete: "new-password" }) : null;
   const submit = h("button", { class: "btn primary block", type: "submit" }, submitLabel);
-  const showError = (msg) => { error.textContent = msg; error.classList.remove("hidden"); };
+  const showError = (msg) => {
+    error.textContent = msg;
+    error.classList.remove("hidden");
+    shake(error.closest(".auth-card"));
+  };
   const form = h("form", {
     class: "auth-form",
-    onsubmit: async (e) => {
+    onsubmit: (e) => {
       e.preventDefault();
       error.classList.add("hidden");
-      if (newPassword && pw.value !== pw2.value) return showError(t("auth.mismatch"));
-      if (newPassword && pw.value.length < minLength) return showError(t("auth.tooShort", { n: minLength }));
-      submit.disabled = true;
-      try {
-        await onSubmit(user.value.trim().toLowerCase(), pw.value);
-      } catch (err) {
-        showError(errorText(err));
-      } finally {
-        submit.disabled = false;
-      }
+      if (newPassword && pw.input.value !== pw2.input.value) return showError(t("auth.mismatch"));
+      if (newPassword && pw.input.value.length < minLength) return showError(t("auth.tooShort", { n: minLength }));
+      return busy(submit, async () => {
+        try {
+          await onSubmit(user.value.trim().toLowerCase(), pw.input.value);
+        } catch (err) {
+          showError(errorText(err));
+          pw.input.select();
+        }
+      });
     },
   },
     h("label", null, t("auth.username"), user),
     newPassword && !fixedUser ? h("span", { class: "hint" }, t("auth.usernameHint")) : null,
-    h("label", null, newPassword ? t("auth.newPassword") : t("auth.password"), pw),
-    newPassword ? h("label", null, t("auth.repeat"), pw2) : null,
+    h("label", null, newPassword ? t("auth.newPassword") : t("auth.password"), pw.el),
+    newPassword ? h("label", null, t("auth.repeat"), pw2.el) : null,
     error,
     submit);
-  setTimeout(() => (fixedUser ? pw : user).focus(), 0);
+  setTimeout(() => (fixedUser ? pw.input : user).focus(), 0);
   return form;
 }
 
@@ -108,7 +113,7 @@ export function renderAuth(root, status, done) {
     authCard(root, rerender, t("auth.signIn"), t("auth.loginHint"),
       credentialsForm({
         submitLabel: t("auth.login"),
-        onSubmit: async (username, password) => { await post("/api/auth/login", { username, password }); done(); },
+        onSubmit: async (username, password) => { await post("/api/auth/login", { username, password }); await done(); },
       }), t("auth.forgot"));
     return;
   }
@@ -119,7 +124,7 @@ export function renderAuth(root, status, done) {
     ? credentialsForm({
       fixedUser: reset, newPassword: true, minLength: status.minPasswordLength,
       submitLabel: reset ? t("auth.savePassword") : t("auth.create"),
-      onSubmit: async (username, password) => { await post("/api/auth/setup", { username, password }); done(); },
+      onSubmit: async (username, password) => { await post("/api/auth/setup", { username, password }); await done(); },
     })
     : h("div", { class: "alert warn" }, t("auth.setupLocalOnly"));
   authCard(root, rerender, title, hint, body);
@@ -142,8 +147,8 @@ export async function renderJoin(root, token, done) {
       newPassword: true, minLength: invite.minPasswordLength, submitLabel: t("join.create"),
       onSubmit: async (username, password) => {
         await post("/api/auth/join", { token, username, password });
-        location.hash = "#/";
-        done();
+        history.replaceState(null, "", "#/"); // the invite is used up
+        await done();
       },
-    }), t("join.expires", { date: new Date(invite.expires).toLocaleString() }));
+    }), t("join.expires", { date: dateTime(invite.expires) }));
 }

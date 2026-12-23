@@ -1,15 +1,32 @@
 // Components shared by several pages.
-import { h, mount, patch, pill, age, button, toast, modal, dateTime, parseCPU, parseMem, fmtCPU, fmtMem, avatar } from "../dom.js";
-import { icon } from "../icons.js";
-import { areaChart } from "../charts.js";
+import { h, mount, pill, age, button, busy, toast, modal, confirmDialog, dateTime, parseCPU, parseMem, fmtCPU, fmtMem, avatar, emptyState } from "../dom.js";
+import { icon, shipLoader } from "../icons.js";
+import { liveChart } from "../charts.js";
 import { t } from "../i18n.js";
-import { appStatus, dsStatus, podStatus, podOwner, ownerHref } from "../state.js";
-import { get, enc } from "../api.js";
+import { state, appStatus, dsStatus, podStatus, podOwner, ownerHref, serviceURL } from "../state.js";
+import { get, del, enc } from "../api.js";
 
 export function pageHeader(title, subtitle, ...actions) {
   return h("div", { class: "page-head" },
     h("div", null, h("div", { class: "page-title" }, typeof title === "string" ? h("h1", null, title) : title), subtitle ? h("div", { class: "sub" }, subtitle) : null),
     h("div", { class: "row" }, actions));
+}
+
+/**
+ * What a page shows when its object is not there. Right after creating
+ * something it may still be on its way here, so wait a moment before saying
+ * so. opened is performance.now() from when the page was opened.
+ */
+export function notThere(ico, text, opened, redraw) {
+  const wait = 1500 - (performance.now() - opened);
+  if (wait <= 0) return emptyState(ico, text);
+  setTimeout(redraw, wait + 20);
+  return h("div", { class: "page-loader" }, shipLoader());
+}
+
+/** The answer to a filter that nothing passes, with a way out. */
+export function noMatches(reset) {
+  return emptyState("search", t("ui.noMatches"), t("ui.noMatchesHint"), button(t("ui.clearFilters"), reset));
 }
 
 export function breadcrumb(...items) {
@@ -48,18 +65,42 @@ export function readyDots(ready, want) {
 }
 
 /**
- * Tabs: tabs(items, active, onSelect) with items [[key, label, renderFn, iconName?]].
+ * urlTab() is the tab named in the address ("#/apps/web?history"), so that a
+ * reload, a shared link or "back" opens the same one. tabs() keeps it there.
+ */
+export const urlTab = () => (location.hash.split("?")[1] || "").split("&")[0];
+
+function rememberTab(key, first) {
+  const page = location.hash.split("?")[0] || "#/";
+  history.replaceState(history.state, "", key === first ? page : `${page}?${key}`);
+}
+
+/**
+ * Tabs: tabs(items, active, onSelect) with items [[key, label, renderFn, iconName?, count?]].
  * Clicking a tab calls onSelect(key); the page then re-renders with the new
  * active key. Only the active tab is rendered.
  */
 export function tabs(items, active, onSelect) {
   const current = items.find((i) => i[0] === active) || items[0];
+  const go = (key) => { rememberTab(key, items[0][0]); onSelect(key); };
+  const onKey = (e) => {
+    const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
+    if (!step) return;
+    e.preventDefault();
+    const next = items[(items.indexOf(current) + step + items.length) % items.length][0];
+    go(next);
+    e.currentTarget.querySelector(`[data-tab="${next}"]`)?.focus();
+  };
   return h("div", null,
-    h("div", { class: "tabs" }, items.map(([key, label, , ico]) =>
-      h("button", { class: `tab ${key === current[0] ? "active" : ""}`, "data-tab": key, onclick: () => onSelect(key) }, ico ? icon(ico, 14) : null, label))),
+    h("div", { class: "tabs", role: "tablist", onkeydown: onKey }, items.map(([key, label, , ico, count]) =>
+      h("button", {
+        class: `tab ${key === current[0] ? "active" : ""}`, type: "button", role: "tab", "aria-selected": String(key === current[0]), tabindex: key === current[0] ? "0" : "-1",
+        "data-tab": key, onclick: () => go(key),
+      }, ico ? icon(ico, 14) : null, label, count ? h("span", { class: "count" }, count) : null))),
     // data-key: switching tabs replaces (and fades in) the content; updates within a tab are patched
-    h("div", { class: "tab-body" }, h("div", { class: "page", "data-key": current[0] }, current[2]())));
+    h("div", { class: "tab-body" }, h("div", { class: "page", role: "tabpanel", "data-key": current[0] }, current[2]())));
 }
+
 export function eventsTable(events, { showObject = true, compact = false, limit = 200 } = {}) {
   if (!events.length) return h("div", { class: "empty small" }, t("events.none"));
   const list = events.slice(-limit).reverse();
@@ -95,39 +136,57 @@ export function podOwnerLink(p) {
 
 export function usageText(u) {
   if (!u) return h("span", { class: "faint" }, "—");
-  return h("span", { class: "usage" }, `${fmtCPU(parseCPU(u.cpu))} CPU · ${fmtMem(parseMem(u.memory))}`);
+  return h("span", { class: "usage" }, usageWords(u));
 }
+
+const usageWords = (u) => `${fmtCPU(parseCPU(u.cpu))} CPU · ${fmtMem(parseMem(u.memory))}`;
+
+const GB = 2 ** 30, MB = 2 ** 20;
+
+/** The two charts used everywhere; their scales start at 0.1 CPU and 10 MB, so that noise looks like noise. */
+export function cpuChart(opts) {
+  return liveChart({
+    tone: "cpu", label: "CPU", units: [1000], floor: 100, format: (v) => `${fmtCPU(Math.round(v))} CPU`, axis: (v) => fmtCPU(Math.round(v)),
+    words: { waiting: t("metrics.waiting"), peak: t("ui.peak") }, ...opts,
+  });
+}
+export function memChart(opts) {
+  return liveChart({
+    tone: "mem", label: t("metrics.memory"), units: [GB, MB], floor: 10 * MB, format: fmtMem,
+    words: { waiting: t("metrics.waiting"), peak: t("ui.peak") }, ...opts,
+  });
+}
+
+/** The server's clock, as of the last measurement (unix seconds). */
+export const metricsNow = () => state.metrics.cluster?.at(-1)?.t || 0;
 
 /**
  * metricsCard(title, url): a card with live CPU and memory charts fed from
- * /api/v1/metrics/{resource}/{name}. Returns {el, stop}.
+ * /api/v1/metrics/{resource}/{name}. limits() returns {cpu, mem}, the most
+ * there can be. Returns {el, stop}.
  */
-export function metricsCard(title, url, { cpuMax, memMax } = {}) {
-  const body = h("div", { class: "grid-2" });
+export function metricsCard(title, url, limits = () => ({})) {
+  const cpu = cpuChart(), mem = memChart();
   const card = h("div", { class: "card" },
     h("div", { class: "card-head" }, h("h3", null, icon("activity", 15), title), h("span", { class: "faint small" }, t("metrics.last30"))),
-    body);
-  let timer = null;
-  let alive = true;
+    h("div", { class: "grid-2 charts" }, h("div", null, cpu.head, cpu.el), h("div", null, mem.head, mem.el)));
+  card._keep = true; // the same element is reused across page re-renders
+  let loaded = false;
   const load = async () => {
+    if (loaded && (document.hidden || !card.isConnected)) return; // nobody is looking
     try {
       const points = await get(url);
-      if (!alive) return;
-      const cpu = points.map((p) => [p.t, parseCPU(p.cpu)]);
-      const mem = points.map((p) => [p.t, parseMem(p.memory)]);
-      patch(body,
-        h("div", null, h("div", { class: "chart-legend" }, h("span", { style: { "--c": "var(--accent)" } }, "CPU")),
-          areaChart({ series: [{ label: "CPU", color: "#3b82f6", points: cpu }], format: (v) => fmtCPU(Math.round(v)) + " CPU", max: cpuMax, empty: t("metrics.waiting") })),
-        h("div", null, h("div", { class: "chart-legend" }, h("span", { style: { "--c": "var(--violet)" } }, t("metrics.memory"))),
-          areaChart({ series: [{ label: t("metrics.memory"), color: "#a78bfa", points: mem }], format: (v) => fmtMem(v), max: memMax, empty: t("metrics.waiting") })));
+      const now = metricsNow(), cap = limits();
+      loaded = true;
+      cpu.update(points.map((p) => [p.t, parseCPU(p.cpu)]), { now, cap: cap.cpu });
+      mem.update(points.map((p) => [p.t, parseMem(p.memory)]), { now, cap: cap.mem });
     } catch (e) {
-      mount(body, h("div", { class: "faint" }, e.message));
+      if (!loaded) for (const c of [cpu, mem]) c.explain(e.message);
     }
   };
-  card._keep = true; // the same element is reused across page re-renders
   load();
-  timer = setInterval(load, 5000);
-  return { el: card, stop: () => { alive = false; clearInterval(timer); } };
+  const timer = setInterval(load, 5000);
+  return { el: card, stop: () => clearInterval(timer) };
 }
 
 /** A live log viewer that streams a pod's output. Call stop() when done. */
@@ -199,9 +258,70 @@ export function errorBox(err) {
   return h("div", { class: "alert bad" }, problems.length > 1 ? h("ul", null, problems.map((p) => h("li", null, p))) : problems[0]);
 }
 
-export function notify(msg) {
-  toast(msg);
+/** field("Name", input, hint): one labelled control of a form. */
+export const field = (label, input, hint) => h("label", { class: "field" }, h("span", { class: "field-label" }, label), input, hint ? h("span", { class: "hint" }, hint) : null);
+
+/** The same for a group of controls; inside a <label> a click next to them would press the first one. */
+export const fieldGroup = (label, controls, hint) => h("div", { class: "field", role: "group", "aria-label": label }, h("span", { class: "field-label" }, label), controls, hint ? h("span", { class: "hint" }, hint) : null);
+
+/** segmented([["dark", "Dark", "moon"], ...], () => value, (v) => ...): a choice of a few options. */
+export function segmented(options, value, choose) {
+  const show = (btn) => { // on the buttons that are on screen, which may be older than these ones (see patch)
+    const on = btn.dataset.value === value();
+    btn.classList.toggle("active", on);
+    btn.setAttribute("aria-pressed", String(on));
+  };
+  const el = h("div", { class: "segmented" }, options.map(([v, label, ico]) => h("button", {
+    type: "button", "data-value": v,
+    onclick: (e) => {
+      const all = [...e.currentTarget.parentElement.children];
+      choose(v, e);
+      all.forEach(show);
+    },
+  }, ico ? icon(ico, 14) : null, label)));
+  [...el.children].forEach(show);
+  return el;
 }
+
+/** Run a form's action with a spinner on its button; what goes wrong is shown in the errors element. */
+export function submitForm(btn, errors, action) {
+  mount(errors);
+  return busy(btn, async () => {
+    try {
+      await action();
+    } catch (e) {
+      mount(errors, errorBox(e));
+      errors.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }
+  });
+}
+
+/** Grey bars in place of a table that is being loaded. */
+export function tableSkeleton(rows = 4) {
+  return h("div", { class: "table-wrap", "aria-busy": "true" }, Array.from({ length: rows }, (_, i) =>
+    h("div", { class: "skeleton-row" }, [24, 16, 12].map((w, j) => h("span", { class: "skeleton", style: { width: `${w - ((i * 5 + j * 3) % 8)}%` } })))));
+}
+
+/**
+ * Ask, then delete the object at path; resolves to whether it is gone. said is
+ * the toast afterwards; to is the page to go to, which takes the place of the
+ * deleted object's page in the history, so that "back" does not lead to it.
+ */
+export async function askAndDelete({ title, message, path, said, to }) {
+  if (!await confirmDialog({ title, message, confirmLabel: t("common.delete"), danger: true })) return false;
+  try {
+    await del(path);
+    if (said) toast(said);
+    if (to) location.replace(to);
+    return true;
+  } catch (e) {
+    toast(e.message, "bad");
+    return false;
+  }
+}
+
+/** Where a service can be opened, as a link in a new tab. */
+export const addressLink = (port) => h("a", { href: serviceURL(port), target: "_blank", rel: "noopener", class: "ext" }, `${location.hostname}:${port}`, icon("external", 12));
 
 /** Human description of common cron schedules. */
 export function describeSchedule(s) {
@@ -296,8 +416,7 @@ export function activityList(events, entries, limit = 150) {
       h("div", { class: "ev-msg wrap" }, e.message))));
 }
 
-/** totalsBar: "21 instances · 0.3 CPU · 82 MB in total" above a list. */
-export function totalsBar(countText, u) {
-  return h("div", { class: "totals" }, icon("activity", 14), h("b", null, countText),
-    u ? [h("span", { class: "faint" }, "·"), h("span", null, t("totals.using")), h("span", { class: "usage" }, `${fmtCPU(parseCPU(u.cpu))} CPU · ${fmtMem(parseMem(u.memory))}`)] : null);
+/** totals("21 instances", usage): what a list adds up to, for the end of its toolbar. */
+export function totals(countText, u) {
+  return [h("b", null, countText), u ? [h("span", { class: "faint" }, "·"), h("span", null, `${t("totals.using")} ${usageWords(u)}`)] : null];
 }

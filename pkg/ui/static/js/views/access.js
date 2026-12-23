@@ -1,21 +1,25 @@
 // Access: your account, users, service accounts and roles, the Kubernetes
 // RBAC way (roles + role bindings, cluster-wide or per project).
 import { get, post, put, del, enc } from "../api.js";
-import { h, mount, patch, age, toast, confirmDialog, modal, emptyState, iconButton, copyBox, avatar, pill, allow, busy } from "../dom.js";
+import { h, mount, patch, age, dateTime, toast, confirmDialog, modal, emptyState, iconButton, copyBox, avatar, pill, allow, busy, passwordInput } from "../dom.js";
 import { icon } from "../icons.js";
 import { t } from "../i18n.js";
 import { state, grantProjects } from "../state.js";
-import { pageHeader, errorBox, tabs } from "./common.js";
+import { pageHeader, errorBox, tabs, urlTab, field, submitForm, tableSkeleton, askAndDelete } from "./common.js";
 
 const VERBS = ["get", "list", "watch", "create", "update", "delete"];
 const roleLabel = (r) => t(`role.${r}`, {}, r);
 const whereLabel = (project) => (project ? t("access.inProject", { project }) : t("access.wholeCluster"));
 
 // Everything the page shows, loaded together and refreshed after changes.
-let data = { users: [], serviceaccounts: [], invites: [], roles: [], bindings: [] };
+const NOTHING = { users: [], serviceaccounts: [], invites: [], roles: [], bindings: [] };
+let data = NOTHING;
+let loadedFor = null; // whose view of the accounts this is
 let redraw = () => {};
+let passwordForm = null; // one per visit, so that half-typed passwords survive a redraw
 
 async function load() {
+  const me = state.me?.name;
   const list = (path, ok) => (ok ? get(path).then((r) => r.items || []).catch(() => []) : Promise.resolve([]));
   const [users, serviceaccounts, invites, roles, bindings] = await Promise.all([
     list("/api/auth/users", allow("list", "users", "")),
@@ -25,24 +29,31 @@ async function load() {
     list("/api/v1/rolebindings", allow("list", "rolebindings", "")),
   ]);
   data = { users, serviceaccounts, invites, roles, bindings };
+  loadedFor = me;
   redraw();
 }
 
 export function render(root) {
-  let active = location.hash.includes("?users") ? "users" : "me";
+  let active = urlTab();
+  passwordForm = null;
+  if (loadedFor !== state.me?.name) {
+    data = NOTHING;
+    loadedFor = null;
+  }
   const body = h("div");
   mount(root, pageHeader(t("nav.access"), t("access.subtitle")), body);
   function draw() {
     const items = [["me", t("access.myAccess"), meTab, "user"]];
-    if (allow("list", "users", "")) items.push(["users", `${t("access.users")} · ${data.users.length}`, usersTab, "users"]);
-    if (allow("list", "serviceaccounts", "")) items.push(["sa", t("access.serviceAccounts"), serviceAccountsTab, "terminal"]);
-    if (allow("list", "roles", "")) items.push(["roles", t("access.roles"), rolesTab, "shield"]);
+    const once = (tab) => () => (loadedFor === null ? tableSkeleton() : tab());
+    if (allow("list", "users", "")) items.push(["users", t("access.users"), once(usersTab), "users", data.users.length]);
+    if (allow("list", "serviceaccounts", "")) items.push(["sa", t("access.serviceAccounts"), once(serviceAccountsTab), "terminal", data.serviceaccounts.length]);
+    if (allow("list", "roles", "")) items.push(["roles", t("access.roles"), once(rolesTab), "shield", data.roles.length]);
     patch(body, tabs(items, active, (k) => { active = k; draw(); }));
   }
   redraw = draw;
   draw();
   load();
-  return { destroy: () => { redraw = () => {}; } };
+  return { update: () => { if (active === "users" || active === "sa") draw(); }, destroy: () => { redraw = () => {}; } }; // "5 min ago" moves on
 }
 
 // ------------------------------------------------------------ helpers
@@ -101,8 +112,6 @@ function projectOptions(selected = "") {
   return [h("option", { value: "" }, t("access.wholeCluster")), ...names.map((n) => h("option", { value: n, selected: n === selected }, n))];
 }
 
-const field = (label, el, hint) => h("label", { class: "field" }, h("span", { class: "field-label" }, label), el, hint ? h("span", { class: "hint" }, hint) : null);
-
 /** formModal shows a small form in a dialog; onSubmit may return content to show after success. */
 function formModal({ title, fields, submitLabel, onSubmit }) {
   const errors = h("div");
@@ -114,21 +123,16 @@ function formModal({ title, fields, submitLabel, onSubmit }) {
     actions: [
       { label: t("common.cancel"), onClick: (c) => c() },
       {
-        label: submitLabel, class: "primary", onClick: async (c) => {
-          if (finished) return c();
-          mount(errors);
-          try {
-            const after = await onSubmit();
-            load();
-            if (!after) return c();
-            finished = true;
-            mount(content, after);
-            const foot = content.closest(".modal-box")?.querySelector(".modal-foot");
-            if (foot) mount(foot, h("button", { class: "btn primary", type: "button", onclick: c }, t("access.done")));
-          } catch (e) {
-            mount(errors, errorBox(e));
-          }
-        },
+        label: submitLabel, class: "primary", onClick: (c, btn) => (finished ? c() : submitForm(btn, errors, async () => {
+          const after = await onSubmit();
+          load();
+          if (!after) return c();
+          finished = true;
+          mount(content, after);
+          const foot = content.closest(".modal-box")?.querySelector(".modal-foot");
+          if (foot) mount(foot, h("button", { class: "btn primary", type: "button", onclick: c }, t("access.done")));
+          return undefined;
+        })),
       },
     ],
   });
@@ -146,7 +150,7 @@ function meTab() {
   const me = state.me || { kind: "User", name: "?", grants: [] };
   const insecure = me.insecure;
   return h("div", { class: "grid-2" },
-    h("div", null,
+    h("div", { class: "stack" },
       h("div", { class: "card me-card" },
         h("div", { class: "me-head" }, avatar(me.name), h("div", null,
           h("h2", null, insecure ? t("access.noLogin") : me.name),
@@ -161,41 +165,38 @@ function meTab() {
         copyBox(`flotilla login --server ${location.origin}`),
         copyBox("flotilla auth whoami"),
         copyBox("flotilla auth can-i delete deployments"))),
-    me.kind === "User" && !insecure ? passwordCard() : null);
+    me.kind === "User" && !insecure ? (passwordForm ??= passwordCard()) : null);
 }
 
 function passwordCard() {
-  const current = h("input", { type: "password", autocomplete: "current-password", required: true });
-  const next = h("input", { type: "password", autocomplete: "new-password", required: true });
-  const repeat = h("input", { type: "password", autocomplete: "new-password", required: true });
+  const current = passwordInput({ autocomplete: "current-password" });
+  const next = passwordInput({ autocomplete: "new-password" });
+  const repeat = passwordInput({ autocomplete: "new-password" });
   const errors = h("div");
   const submit = h("button", { class: "btn primary", type: "submit" }, t("settings.changePassword"));
   const form = h("form", {
     class: "card form",
-    onsubmit: async (e) => {
+    onsubmit: (e) => {
       e.preventDefault();
       mount(errors);
-      if (next.value !== repeat.value) return mount(errors, errorBox(t("auth.mismatch")));
-      submit.disabled = true;
-      try {
-        await post("/api/auth/password", { current: current.value, new: next.value });
-        current.value = next.value = repeat.value = "";
+      if (next.input.value !== repeat.input.value) return mount(errors, errorBox(t("auth.mismatch")));
+      return submitForm(submit, errors, async () => {
+        await post("/api/auth/password", { current: current.input.value, new: next.input.value }).catch((err) => {
+          throw err.status === 401 ? new Error(t("settings.wrongCurrent")) : err;
+        });
+        current.input.value = next.input.value = repeat.input.value = "";
         toast(t("settings.passwordChanged"));
-      } catch (err) {
-        mount(errors, errorBox(err.status === 401 ? t("settings.wrongCurrent") : err));
-      } finally {
-        submit.disabled = false;
-      }
+      });
     },
   },
     h("h3", null, icon("key", 15), t("settings.changePassword")),
-    field(t("settings.currentPassword"), current),
-    field(t("auth.newPassword"), next),
-    field(t("auth.repeat"), repeat),
+    field(t("settings.currentPassword"), current.el),
+    field(t("auth.newPassword"), next.el),
+    field(t("auth.repeat"), repeat.el),
     errors,
     h("div", { class: "row" }, submit),
     h("p", { class: "hint", style: { marginTop: "10px" } }, t("settings.forgotHint")));
-  form._keep = true; // typed passwords survive live updates
+  form._keep = true;
   return form;
 }
 
@@ -222,28 +223,28 @@ function usersTab() {
           h("td", null, h("div", { class: "chips" }, bindingsOf("User", u.name).map((b) => roleChip(b, "User", u.name)),
             canBind ? h("button", { class: "chip-add", onclick: () => addRoleDialog("User", u.name) }, icon("plus", 11), t("access.addRole")) : null,
             !bindingsOf("User", u.name).length && !canBind ? h("span", { class: "faint" }, t("access.noRolesShort")) : null)),
-          h("td", { class: "faint" }, u.lastLogin ? age(u.lastLogin) : t("access.never")),
+          h("td", { class: "faint nowrap", title: dateTime(u.lastLogin) || undefined }, u.lastLogin ? age(u.lastLogin) : t("access.never")),
           h("td", null, status(u)),
-          h("td", { class: "right nowrap" },
-            canEdit ? iconButton("key", "", () => setPasswordDialog(u.name), "small icon-only") : null,
-            canEdit && !me ? iconButton(u.disabled ? "play" : "pause", "", (e) => busy(e.currentTarget, async () => {
+          h("td", null, h("div", { class: "row-actions" },
+            canEdit ? iconButton("key", t("ui.setPassword"), () => setPasswordDialog(u.name), "small icon-only") : null,
+            canEdit && !me ? iconButton(u.disabled ? "play" : "pause", t(u.disabled ? "ui.turnOn" : "ui.turnOff"), (e) => busy(e.currentTarget, async () => {
               await put(`/api/auth/users/${enc(u.name)}`, { disabled: !u.disabled });
               toast(u.disabled ? t("access.enabled") : t("access.disabledToast"));
               load();
             }), "small icon-only") : null,
-            canDelete && !me ? iconButton("trash", "", () => deleteUser(u.name), "small danger icon-only") : null));
+            canDelete && !me ? iconButton("trash", t("access.deleteUser"), () => deleteUser(u.name), "small danger icon-only") : null)));
       })))),
     data.invites.length ? h("div", { class: "card", style: { marginTop: "16px" } },
       h("h3", null, icon("send", 15), t("access.pendingInvites")),
       h("table", null, h("tbody", null, data.invites.map((inv) => h("tr", { "data-key": inv.id },
         h("td", null, h("span", { class: "tag" }, roleLabel(inv.role)), " ", h("span", { class: "faint" }, whereLabel(inv.project))),
-        h("td", { class: "faint" }, inv.createdBy ? t("access.invitedBy", { name: inv.createdBy }) : ""),
-        h("td", { class: "faint" }, t("access.expiresIn", { date: new Date(inv.expires).toLocaleString() })),
-        h("td", { class: "right" }, allow("delete", "invites", "") ? iconButton("x", t("access.revoke"), async (e) => busy(e.currentTarget, async () => {
+        h("td", { class: "faint" }, inv.createdBy && inv.createdBy !== "system" ? t("access.invitedBy", { name: inv.createdBy }) : ""),
+        h("td", { class: "faint" }, t("access.expiresIn", { date: dateTime(inv.expires) })),
+        h("td", null, h("div", { class: "row-actions" }, allow("delete", "invites", "") && iconButton("x", t("access.revoke"), (e) => busy(e.currentTarget, async () => {
           await del(`/api/auth/invites/${enc(inv.id)}`);
           toast(t("access.revoked"));
           load();
-        }), "small") : null)))))) : null);
+        }), "small")))))))) : null);
 }
 
 function inviteDialog() {
@@ -264,19 +265,18 @@ function inviteDialog() {
 
 function createUserDialog() {
   const name = h("input", { class: "mono", placeholder: "olena", autocapitalize: "none", required: true });
-  const pw = h("input", { type: "password", autocomplete: "new-password" });
+  const pw = passwordInput({ autocomplete: "new-password" });
   const role = h("select", null, roleOptions("view"));
   const project = h("select", null, projectOptions(state.project));
   formModal({
     title: t("access.addUser"),
-    fields: [field(t("auth.username"), name, t("auth.usernameHint")), field(t("access.tempPassword"), pw, t("access.tempPasswordHint")), field(t("access.role"), role), field(t("access.where"), project), roleHelp()],
+    fields: [field(t("auth.username"), name, t("auth.usernameHint")), field(t("access.tempPassword"), pw.el, t("access.tempPasswordHint")), field(t("access.role"), role), field(t("access.where"), project), roleHelp()],
     submitLabel: t("access.create"),
     onSubmit: async () => {
-      await post("/api/auth/users", { username: name.value.trim().toLowerCase(), password: pw.value, role: role.value, project: project.value });
-      toast(t("access.userCreated", { name: name.value }));
+      await post("/api/auth/users", { username: name.value.trim().toLowerCase(), password: pw.input.value, role: role.value, project: project.value });
+      toast(t("access.userCreated", { name: name.value.trim().toLowerCase() }));
     },
   });
-  setTimeout(() => name.focus(), 0);
 }
 
 function addRoleDialog(kind, name) {
@@ -294,17 +294,16 @@ function addRoleDialog(kind, name) {
 }
 
 function setPasswordDialog(name) {
-  const pw = h("input", { type: "password", autocomplete: "new-password", required: true });
+  const pw = passwordInput({ autocomplete: "new-password" });
   formModal({
     title: t("access.setPassword", { name }),
-    fields: [field(t("auth.newPassword"), pw, t("access.setPasswordHint"))],
+    fields: [field(t("auth.newPassword"), pw.el, t("access.setPasswordHint"))],
     submitLabel: t("common.save"),
     onSubmit: async () => {
-      await put(`/api/auth/users/${enc(name)}`, { password: pw.value });
+      await put(`/api/auth/users/${enc(name)}`, { password: pw.input.value });
       toast(t("settings.passwordChanged"));
     },
   });
-  setTimeout(() => pw.focus(), 0);
 }
 
 async function deleteUser(name) {
@@ -332,10 +331,10 @@ function serviceAccountsTab() {
         h("td", null, h("div", { class: "name-cell" }, icon("terminal", 16), h("div", null, h("b", { class: "mono" }, sa.name), sa.description ? h("div", { class: "faint small" }, sa.description) : null))),
         h("td", null, h("div", { class: "chips" }, bindingsOf("ServiceAccount", sa.name).map((b) => roleChip(b, "ServiceAccount", sa.name)),
           canBind ? h("button", { class: "chip-add", onclick: () => addRoleDialog("ServiceAccount", sa.name) }, icon("plus", 11), t("access.addRole")) : null)),
-        h("td", { class: "faint" }, age(sa.created)),
-        h("td", { class: "right nowrap" },
-          allow("update", "serviceaccounts", "") ? iconButton("refresh", t("access.newToken"), () => rotateToken(sa.name), "small") : null,
-          allow("delete", "serviceaccounts", "") ? iconButton("trash", "", () => deleteSA(sa.name), "small danger icon-only") : null)))))) :
+        h("td", { class: "faint nowrap", title: dateTime(sa.created) }, age(sa.created)),
+        h("td", null, h("div", { class: "row-actions" },
+          allow("update", "serviceaccounts", "") && iconButton("refresh", t("access.newToken"), () => rotateToken(sa.name), "small icon-only"),
+          allow("delete", "serviceaccounts", "") && iconButton("trash", t("access.deleteSA"), () => deleteSA(sa.name), "small danger icon-only")))))))) :
       emptyState("terminal", t("access.noSA"), t("access.noSAHint")));
 }
 
@@ -361,7 +360,6 @@ function createSADialog() {
       return tokenResult(res.name, res.token);
     },
   });
-  setTimeout(() => name.focus(), 0);
 }
 
 async function rotateToken(name) {
@@ -374,16 +372,9 @@ async function rotateToken(name) {
   }
 }
 
-async function deleteSA(name) {
-  if (!await confirmDialog({ title: t("access.deleteSA"), message: t("access.deleteSAConfirm", { name }), confirmLabel: t("common.delete"), danger: true })) return;
-  try {
-    await del(`/api/auth/serviceaccounts/${enc(name)}`);
-    toast(t("access.saDeleted", { name }));
-    load();
-  } catch (e) {
-    toast(e.message, "bad");
-  }
-}
+const deleteSA = (name) => askAndDelete({
+  title: t("access.deleteSA"), message: t("access.deleteSAConfirm", { name }), path: `/api/auth/serviceaccounts/${enc(name)}`, said: t("access.saDeleted", { name }),
+}).then((gone) => { if (gone) load(); });
 
 // ------------------------------------------------------------ roles
 
@@ -394,7 +385,7 @@ function rolesTab() {
     return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib) || a.metadata.name.localeCompare(b.metadata.name);
   });
   return h("div", null,
-    h("p", { class: "muted" }, t("access.rolesHint")),
+    h("p", { class: "muted", style: { marginTop: 0 } }, t("access.rolesHint")),
     h("div", { class: "cards" }, roles.map((r) => {
       const builtin = r.metadata.labels?.["flotilla.io/builtin"] === "true";
       const holders = data.bindings.filter((b) => b.spec.role === r.metadata.name).flatMap((b) => b.spec.subjects.map((s) => s.name + (b.spec.project ? ` · ${b.spec.project}` : "")));

@@ -1,38 +1,54 @@
 // Event log: what happened in the cluster, and who changed what.
 import { h, mount, patch, allow } from "../dom.js";
 import { t } from "../i18n.js";
-import { state } from "../state.js";
-import { pageHeader, eventsTable, auditTable, tabs } from "./common.js";
+import { state, watchAudit } from "../state.js";
+import { pageHeader, eventsTable, auditTable, tabs, urlTab, noMatches, tableSkeleton } from "./common.js";
+
+const KINDS = ["Deployment", "DaemonSet", "Pod", "Job", "CronJob", "Service", "Node", "ReplicaSet"];
 
 export function render(root) {
-  let query = "", type = "", kind = "";
-  let active = location.hash.includes("?audit") ? "audit" : "system";
+  let active = urlTab();
+  let stopAudit = null; // the audit log is only read while its tab is open
   const body = h("div");
-  const filters = h("div", { class: "toolbar" },
-    h("input", { type: "search", class: "search", placeholder: t("common.search"), oninput: (e) => { query = e.target.value.toLowerCase(); draw(); } }),
-    h("select", { class: "system-only", onchange: (e) => { type = e.target.value; draw(); } },
-      h("option", { value: "" }, t("events.allTypes")), h("option", { value: "Warning" }, t("events.onlyWarnings"))),
-    h("select", { class: "system-only", onchange: (e) => { kind = e.target.value; draw(); } },
-      h("option", { value: "" }, t("events.allObjects")),
-      ["Deployment", "DaemonSet", "Pod", "Job", "CronJob", "Service", "Node", "ReplicaSet"].map((k) => h("option", { value: k }, t("kind." + k, {}, k)))));
-  mount(root, pageHeader(t("nav.events"), t("events.subtitle")), filters, body);
+  mount(root, pageHeader(t("nav.events"), t("events.subtitle")), body);
+
+  // The filters stay as they are while the list below them changes.
+  const search = () => h("input", { type: "search", class: "search", placeholder: t("common.search"), "aria-label": t("common.search"), oninput: () => draw() });
+  const choice = (label, all, options) => h("select", { "aria-label": label, onchange: () => draw() }, h("option", { value: "" }, all), options.map(([v, l]) => h("option", { value: v }, l)));
+  const tools = (...controls) => {
+    const el = h("div", { class: "toolbar" }, controls);
+    el._keep = true;
+    return { el, clear: () => { for (const c of controls) c.value = ""; draw(); } };
+  };
+  const matches = (input, words) => words.toLowerCase().includes(input.value.trim().toLowerCase());
+  const eventSearch = search(), auditSearch = search();
+  const type = choice(t("events.type"), t("events.allTypes"), [["Warning", t("events.onlyWarnings")]]);
+  const kind = choice(t("events.object"), t("events.allObjects"), KINDS.map((k) => [k, t("kind." + k, {}, k)]));
+  const eventTools = tools(eventSearch, type, kind), auditTools = tools(auditSearch);
 
   function systemTab() {
-    const evs = state.events.filter((e) =>
-      (!type || e.type === type) && (!kind || e.involvedObject.kind === kind) &&
-      (!query || `${e.reason} ${e.message} ${e.involvedObject.name}`.toLowerCase().includes(query)));
-    return eventsTable(evs);
+    const list = state.events.filter((e) => (!type.value || e.type === type.value) && (!kind.value || e.involvedObject.kind === kind.value)
+      && matches(eventSearch, `${e.reason} ${e.message} ${e.involvedObject.name}`));
+    return [eventTools.el, state.events.length && !list.length ? noMatches(eventTools.clear) : eventsTable(list)];
   }
   function auditTab() {
-    const list = state.audit.filter((e) => !query || `${e.user} ${e.action} ${e.resource} ${e.name} ${e.project} ${e.detail}`.toLowerCase().includes(query));
-    return h("div", null, h("p", { class: "hint", style: { margin: "0 0 12px" } }, t("audit.hint")), auditTable(list));
+    const list = state.audit.filter((e) => matches(auditSearch, `${e.user} ${e.action} ${e.resource} ${e.name} ${e.project} ${e.detail}`));
+    return [
+      h("p", { class: "hint", style: { margin: "0 0 12px" } }, t("audit.hint")), auditTools.el,
+      !state.auditLoaded ? tableSkeleton(6) : state.audit.length && !list.length ? noMatches(auditTools.clear) : auditTable(list),
+    ];
   }
   function draw() {
     const items = [["system", t("events.tabSystem"), systemTab, "activity"]];
     if (allow("list", "audit", "")) items.push(["audit", t("events.tabAudit"), auditTab, "users"]);
-    filters.querySelectorAll(".system-only").forEach((el) => { el.hidden = active === "audit"; });
+    if (!items.some((i) => i[0] === active)) active = "system";
+    if (active === "audit") stopAudit ??= watchAudit();
+    else if (stopAudit) {
+      stopAudit();
+      stopAudit = null;
+    }
     patch(body, tabs(items, active, (k) => { active = k; draw(); }));
   }
   draw();
-  return { update: draw };
+  return { update: draw, destroy: () => stopAudit?.() };
 }

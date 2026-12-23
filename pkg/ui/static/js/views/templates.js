@@ -1,10 +1,10 @@
 // "New app" gallery: one-click templates for common programs.
 import { post, enc } from "../api.js";
-import { h, mount, busy, toast, splitCommand } from "../dom.js";
+import { h, mount, busy, toast, splitCommand, passwordInput } from "../dom.js";
 import { icon } from "../icons.js";
 import { t } from "../i18n.js";
 import { state, deployment, daemonset, cronjob, PROJECT_LABEL } from "../state.js";
-import { pageHeader, breadcrumb, errorBox } from "./common.js";
+import { pageHeader, breadcrumb, errorBox, field, submitForm } from "./common.js";
 import { setPreset } from "./appform.js";
 
 const py = () => (state.info.os === "windows" ? "python" : "python3");
@@ -105,7 +105,7 @@ export function render(root) {
     breadcrumb(h("a", { href: "#/apps" }, t("nav.apps")), t("apps.new")),
     pageHeader(t("templates.title"), t("templates.subtitle")),
     h("div", { class: "templates" }, TEMPLATES.map((tpl) => h("button", {
-      class: "template",
+      class: "template", type: "button",
       onclick: (e) => choose(tpl, e.currentTarget),
     },
       h("div", { class: "t-icon", style: { background: tpl.color } }, icon(tpl.icon, 18)),
@@ -144,7 +144,7 @@ async function choose(tpl, btn) {
 export function renderTemplate(root, { template }) {
   const tpl = TEMPLATES.find((x) => x.id === template && x.fields);
   if (!tpl) {
-    location.hash = "#/apps/new";
+    location.replace("#/apps/new");
     return {};
   }
   let name = tpl.name;
@@ -157,51 +157,43 @@ export function renderTemplate(root, { template }) {
     }
     if (type === "schedule") {
       values[key] = "@daily";
-      return h("label", { class: "field" }, h("span", { class: "field-label" }, t(`templates.f.${key}`)),
-        h("select", { onchange: (e) => { values[key] = e.target.value; } },
-          [["@hourly", t("cron.hourly")], ["@daily", t("cron.daily")], ["0 3 * * *", t("cron.dailyAt", { time: "03:00" })], ["@weekly", t("cron.weekly")]]
-            .map(([v, l]) => h("option", { value: v }, l))));
+      return field(t(`templates.f.${key}`), h("select", { onchange: (e) => { values[key] = e.target.value; } },
+        [["@hourly", t("cron.hourly")], ["@daily", t("cron.daily")], ["0 3 * * *", t("cron.dailyAt", { time: "03:00" })], ["@weekly", t("cron.weekly")]]
+          .map(([v, l]) => h("option", { value: v, selected: v === "@daily" }, l))));
     }
     if (placeholder && !["folder"].includes(placeholder) && !required && type !== "password") values[key] = placeholder;
-    const el = h("input", {
-      type: type || "text", required, class: type === "password" ? "" : "mono",
+    const attrs = {
+      required, value: values[key] || "", autofocus: key === tpl.fields[0][0],
       placeholder: placeholder === "folder" ? (state.info.os === "windows" ? "C:\\Users\\me\\my-site" : "/home/me/my-site") : placeholder,
-      value: values[key] || "",
       oninput: (e) => { values[key] = e.target.value; },
-    });
-    return h("label", { class: "field" }, h("span", { class: "field-label" }, t(`templates.f.${key}`)), el,
-      h("span", { class: "hint" }, t(`templates.h.${tpl.id}.${key}`, {}, t(`templates.h.${key}`, {}, ""))));
+    };
+    return field(t(`templates.f.${key}`), type === "password" ? passwordInput({ ...attrs, autocomplete: "off" }).el : h("input", { type: type || "text", class: "mono", ...attrs }),
+      t(`templates.h.${tpl.id}.${key}`, {}, t(`templates.h.${key}`, {}, "")));
   };
   const submit = h("button", { class: "btn primary", type: "submit" }, icon("rocket", 15), t("templates.create"));
   mount(root,
     breadcrumb(h("a", { href: "#/apps" }, t("nav.apps")), h("a", { href: "#/apps/new" }, t("apps.new")), t(`templates.${tpl.id}.title`)),
-    pageHeader([h("div", { class: "t-icon", style: { background: tpl.color, width: "34px", height: "34px", borderRadius: "9px", display: "flex", alignItems: "center", justifyContent: "center", color: "#fff" } }, icon(tpl.icon, 18)), h("h1", null, t(`templates.${tpl.id}.title`))],
+    pageHeader([h("div", { class: "t-icon", style: { background: tpl.color } }, icon(tpl.icon, 18)), h("h1", null, t(`templates.${tpl.id}.title`))],
       t(`templates.${tpl.id}.long`, {}, t(`templates.${tpl.id}.desc`))),
     h("form", {
       class: "form",
-      onsubmit: async (e) => {
+      onsubmit: (e) => {
         e.preventDefault();
         mount(errors);
         if (!/^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/.test(values.name)) return mount(errors, errorBox(t("form.errName")));
-        submit.disabled = true;
-        try {
+        return submitForm(submit, errors, async () => {
           const objs = tpl.build(values);
           for (const o of objs) {
             await post(`/api/v1/${o.resource}`, { apiVersion: "flotilla/v1", kind: o.kind, ...o.body });
           }
           toast(t("form.created", { name: values.name }));
           const main = objs.find((o) => o.kind === "Deployment" || o.kind === "CronJob");
-          location.hash = main.kind === "CronJob" ? `#/cronjobs/${enc(values.name)}` : `#/apps/${enc(values.name)}`;
-        } catch (err) {
-          mount(errors, errorBox(err));
-        } finally {
-          submit.disabled = false;
-        }
+          location.replace(main.kind === "CronJob" ? `#/cronjobs/${enc(values.name)}` : `#/apps/${enc(values.name)}`);
+        });
       },
     },
       h("section", { class: "card" },
-        h("label", { class: "field" }, h("span", { class: "field-label" }, t("form.name")),
-          h("input", { class: "mono", value: values.name, required: true, oninput: (e) => { values.name = e.target.value; } }), h("span", { class: "hint" }, t("form.nameHint"))),
+        field(t("form.name"), h("input", { class: "mono", value: values.name, required: true, oninput: (e) => { values.name = e.target.value; } }), t("form.nameHint")),
         tpl.fields.map(([key, placeholder, required, type]) => input(key, placeholder, required, type))),
       errors,
       h("div", { class: "form-actions" }, submit, h("a", { class: "btn", href: "#/apps/new" }, t("common.cancel")))));

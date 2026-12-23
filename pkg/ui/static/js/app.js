@@ -1,11 +1,15 @@
 // Entry point: authentication gate, layout, router, palette.
 import { get, post } from "./api.js";
-import { h, mount, patch, toast, setPermit, avatar } from "./dom.js";
+import { h, mount, patch, toast, setPermit, avatar, emptyState } from "./dom.js";
 import { initMotion, applyTheme, originOf, transition } from "./motion.js";
 import { icon, logo, shipLoader } from "./icons.js";
 import { t, lang, setLang, languages } from "./i18n.js";
-import { state, start, stop, subscribe, setProject, loadMe, can, canSomewhere, roleSummary, grantProjects } from "./state.js";
+import {
+  state, start, stop, subscribe, setProject, loadMe, can, canSomewhere, roleSummary, grantProjects, problems, reconnectNow, onReconnect,
+} from "./state.js";
 import { initPalette, showPalette } from "./palette.js";
+import { initTooltips } from "./tooltip.js";
+import { dropdown } from "./menu.js";
 import { renderAuth, renderJoin } from "./views/auth.js";
 import * as access from "./views/access.js";
 import * as clusterMap from "./views/map.js";
@@ -126,14 +130,23 @@ function switchLang(code) {
   return transition(() => { setLang(code); return boot(); });
 }
 
+/** What the command palette offers besides the objects of the cluster. */
+function paletteEntries() {
+  if (!document.getElementById("content")) return null; // not signed in
+  return { pages: palettePages(), actions: paletteActions() };
+}
+
+const palettePages = () => nav.flatMap(([, links]) => links).filter(([href]) => navVisible(href))
+  .map(([href, key, ico]) => ({ label: t(key), icon: ico, run: () => { location.hash = `#${href}`; } }));
+
 function paletteActions() {
   return [
     can("create", "deployments") && { label: t("apps.new"), icon: "plus", run: () => { location.hash = "#/apps/new"; } },
     can("create", "cronjobs") && { label: t("jobs.newCron"), icon: "calendar", run: () => { location.hash = "#/cronjobs/new"; } },
     can("create", "configmaps") && { label: t("config.new"), icon: "key", run: () => { location.hash = "#/config/new"; } },
     can("create", "ingresses") && { label: t("routes.new"), icon: "route", run: () => { location.hash = "#/routes/new"; } },
-    { label: t("nav.access"), icon: "shield", run: () => { location.hash = "#/access"; } },
-    { label: t("palette.toggleTheme"), icon: "sun", run: toggleTheme },
+    can("create", "services") && { label: t("services.newTitle"), icon: "globe", run: () => { location.hash = "#/services/new"; } },
+    { label: t("palette.toggleTheme"), icon: "sun", run: () => toggleTheme() },
     { label: t("palette.switchLang"), icon: "globe", run: () => switchLang(lang() === "uk" ? "en" : "uk") },
     { label: t("nav.logout"), icon: "logout", run: logout },
   ].filter(Boolean);
@@ -147,30 +160,28 @@ function projectChoices() {
 }
 
 function projectSwitcher() {
-  const wrap = h("div", { class: "menu-wrap" });
-  const label = () => {
-    const choice = projectChoices().find(([name]) => name === state.project);
-    return [h("span", { class: "project-dot", style: { background: choice?.[1] || "var(--faint)" } }), h("span", null, choice ? choice[0] : t("projects.all"))];
-  };
-  const btn = h("button", { class: "btn small", onclick: (e) => { e.stopPropagation(); toggle(); } }, label(), icon("chevronDown", 14));
-  let menu = null;
-  const close = () => { menu?.remove(); menu = null; btn.classList.remove("open"); document.removeEventListener("click", close); };
-  const toggle = () => {
-    if (menu) return close();
-    const item = (name, color, text) => h("button", { class: `menu-item ${state.project === name ? "active" : ""}`, onclick: () => { setProject(name); close(); mount(btn, label(), icon("chevronDown", 14)); } },
-      h("span", { class: "project-dot", style: { background: color } }), text, state.project === name ? icon("check", 14) : null);
-    menu = h("div", { class: "menu left" },
-      item("", "var(--faint)", t("projects.all")),
-      projectChoices().length ? h("div", { class: "menu-sep" }) : null,
-      projectChoices().map(([name, color]) => item(name, color, name)),
-      can("create", "projects", "") ? h("div", { class: "menu-sep" }) : null,
-      can("create", "projects", "") ? h("button", { class: "menu-item", onclick: () => { close(); location.hash = "#/settings?projects"; } }, icon("folder", 14), t("projects.manage")) : null);
-    wrap.appendChild(menu);
-    btn.classList.add("open");
-    setTimeout(() => document.addEventListener("click", close), 0);
-  };
-  wrap.appendChild(btn);
-  return wrap;
+  const dot = (color) => h("span", { class: "project-dot", style: { background: color } });
+  const pick = (name, color, label) => ({ label, lead: dot(color), active: state.project === name, run: () => setProject(name) });
+  return dropdown(h("button", { class: "btn small", id: "project-btn", type: "button" }), () => {
+    const projects = projectChoices();
+    return [
+      pick("", "var(--faint)", t("projects.all")),
+      ...(projects.length ? [null, ...projects.map(([name, color]) => pick(name, color, name))] : []),
+      ...(can("create", "projects", "") ? [null, { label: t("projects.manage"), lead: icon("folder", 14), run: () => { location.hash = "#/settings?projects"; } }] : []),
+    ];
+  }, { align: "left" });
+}
+
+function renderProject() {
+  const btn = document.getElementById("project-btn");
+  if (!btn) return;
+  const choice = projectChoices().find(([name]) => name === state.project);
+  patch(btn, h("span", { class: "project-dot", style: { background: choice?.[1] || "var(--faint)" } }), h("span", { class: "clip" }, choice ? choice[0] : t("projects.all")), icon("chevronDown", 14));
+}
+
+function langMenu() {
+  return dropdown(h("button", { class: "icon-btn lang-btn", type: "button", "aria-label": t("settings.language") }, icon("globe", 17), h("span", null, lang() === "uk" ? "УКР" : "ENG")),
+    () => languages.map(([code, label]) => ({ label, active: code === lang(), run: () => { if (code !== lang()) switchLang(code); } })));
 }
 
 /**
@@ -207,26 +218,35 @@ function sailingLogo(brand) {
 }
 
 function layout() {
-  const content = h("main", { class: "content", id: "content" });
+  const content = h("main", { class: "content", id: "content", tabindex: "-1" });
   const sidebar = h("aside", { class: "sidebar" },
     sailingLogo(h("a", { class: "brand", href: "#/" }, logo(22), "flotilla", h("span", { class: "version" }, state.info.version ? "v" + state.info.version.replace(/-dev$/, "") : ""))),
-    h("nav", { id: "nav" }),
+    h("nav", { id: "nav", class: "nav", "aria-label": t("ui.pages") }),
     h("div", { class: "sidebar-foot" },
       state.me && !state.me.insecure ? h("a", { class: "me-chip", href: "#/access", title: t("access.myAccess") },
         avatar(state.me.name), h("span", { class: "me-text" }, h("b", null, state.me.name), h("span", { class: "faint small" }, roleSummary()))) : null,
-      h("div", { class: "live", id: "live" }, h("span", { class: "dot" }), h("span", { id: "live-text" })),
-      h("div", { class: "faint small" }, h("kbd", null, "Ctrl"), " ", h("kbd", null, "K"), " ", t("palette.hint"))));
+      h("div", { class: "live", id: "live" }, h("span", { class: "dot" }), h("span", { id: "live-text" }))));
   const top = h("header", { class: "topbar" },
     projectSwitcher(),
-    h("button", { class: "search-btn", onclick: () => showPalette(paletteActions) }, icon("search", 15), h("span", null, t("palette.search")), h("kbd", null, "Ctrl K")),
+    h("button", { class: "search-btn", type: "button", onclick: () => showPalette(paletteEntries) }, icon("search", 15), h("span", null, t("palette.search")), h("kbd", null, "Ctrl K")),
     h("div", { class: "spacer" }),
-    h("button", { class: "icon-btn theme-btn", id: "theme-btn", title: t("palette.toggleTheme"), onclick: toggleTheme }, themeIcon()),
-    h("select", { class: "compact", "aria-label": t("settings.language"), onchange: (e) => switchLang(e.target.value) },
-      languages.map(([code, l]) => h("option", { value: code, selected: code === lang() }, l))),
-    h("button", { class: "icon-btn", title: t("nav.logout"), onclick: logout }, icon("logout", 17)));
-  mount(root, h("div", { class: "shell" }, sidebar, h("div", { class: "main" }, top, content)));
-  renderNav();
+    langMenu(),
+    h("button", { class: "icon-btn theme-btn", id: "theme-btn", type: "button", title: t("palette.toggleTheme"), onclick: toggleTheme }, themeIcon()),
+    state.me?.insecure ? null : h("button", { class: "icon-btn", type: "button", title: t("nav.logout"), onclick: logout }, icon("logout", 17)));
+  mount(root, h("div", { class: "shell" }, sidebar, h("div", { class: "main" }, top, h("div", { id: "offline" }), content)));
+  renderShell();
 }
+
+/** Everything around the page that follows the live state. */
+function renderShell() {
+  renderNav();
+  renderProject();
+  renderOffline();
+  renderTitle();
+}
+
+const inSection = (href, path) => (href === "/" ? path === "/" : path === href || path.startsWith(`${href}/`)
+  || (href === "/apps" && path.startsWith("/daemonsets")) || (href === "/jobs" && path.startsWith("/cronjobs")));
 
 function renderNav() {
   const el = document.getElementById("nav");
@@ -241,14 +261,13 @@ function renderNav() {
     "/config": state.configmaps.length + state.secrets.length,
     "/nodes": state.nodes.length,
   };
-  const problems = state.pods.filter((p) => ["CrashLoopBackOff", "Unschedulable", "StartError"].includes(p.status.reason)).length
-    + state.nodes.filter((n) => n.status.state !== "Ready").length;
+  const wrong = problems().length;
   patch(el, nav.filter(([, links]) => links.some(([href]) => navVisible(href))).map(([title, links]) => h("div", { class: "nav-section" },
     title ? h("div", { class: "nav-title" }, t(title)) : null,
     links.filter(([href]) => navVisible(href)).map(([href, key, ico]) => {
-      const active = href === "/" ? path === "/" : path.startsWith(href) || (href === "/apps" && path.startsWith("/daemonsets")) || (href === "/jobs" && path.startsWith("/cronjobs"));
-      const badge = href === "/" && problems ? h("span", { class: "badge bad" }, problems) : counts[href] ? h("span", { class: "badge" }, counts[href]) : null;
-      return h("a", { href: "#" + href, class: `nav-link ${active ? "active" : ""}` }, icon(ico, 16), h("span", null, t(key)), badge);
+      const active = inSection(href, path);
+      const badge = href === "/" && wrong ? h("span", { class: "badge bad" }, wrong) : counts[href] ? h("span", { class: "badge" }, counts[href]) : null;
+      return h("a", { href: "#" + href, class: `nav-link ${active ? "active" : ""}`, "aria-current": active ? "page" : undefined }, icon(ico, 16), h("span", null, t(key)), badge);
     }))));
   const live = document.getElementById("live");
   if (live) {
@@ -257,22 +276,78 @@ function renderNav() {
   }
 }
 
+// A short hiccup is nobody's business; after a moment say that what is on
+// screen may be out of date.
+const OFFLINE_AFTER = 2500;
+let offlineTimer = null;
+function renderOffline() {
+  const el = document.getElementById("offline");
+  if (!el) return;
+  clearTimeout(offlineTimer);
+  const down = !state.connected && state.offlineSince > 0;
+  const wait = state.offlineSince + OFFLINE_AFTER - Date.now();
+  if (down && wait > 0) offlineTimer = setTimeout(renderOffline, wait + 20);
+  patch(el, down && wait <= 0 ? h("div", { class: "offline", role: "status" }, icon("alert", 15), h("span", null, t("ui.offline")),
+    h("button", { class: "btn small", type: "button", onclick: reconnectNow }, t("ui.retryNow"))) : null);
+}
+
+// The browser tab says which page this is and how many problems there are, so
+// that a dashboard in a background tab is useful too.
+let pageName = "";
+function renderTitle() {
+  const wrong = problems().length;
+  document.title = `${wrong ? `(${wrong}) ` : ""}${pageName ? `${pageName} · ` : ""}flotilla`;
+}
+
+function nameOf(path, params) {
+  if (params.name) return params.name;
+  const link = nav.flatMap(([, links]) => links).find(([href]) => inSection(href, path));
+  return link ? t(link[1]) : "";
+}
+
+// "Back" returns to where the previous page was scrolled to.
+const scrolls = new Map();
+let entryKey = null;
+history.scrollRestoration = "manual";
+
 function route() {
   if (currentPath().startsWith("/join/")) return boot();
   const content = document.getElementById("content");
-  if (!content) return;
+  if (!content) return undefined;
+  if (entryKey) scrolls.set(entryKey, window.scrollY);
+  entryKey = window.navigation?.currentEntry?.key ?? null;
   current?.destroy?.();
   current = null;
-  const m = match(currentPath());
-  window.scrollTo(0, 0);
+  const path = currentPath();
+  const m = match(path);
   const page = h("div", { class: "page" });
   mount(content, page);
+  pageName = m ? nameOf(path, m.params) : "";
   if (!m) {
-    mount(page, h("div", { class: "empty" }, shipLoader(), h("h3", null, t("common.notFound")), h("a", { href: "#/" }, t("nav.overview"))));
-    return;
+    mount(page, h("div", { class: "empty" }, shipLoader(), h("h3", null, t("common.notFound")), h("a", { class: "btn", href: "#/" }, icon("home", 15), t("nav.overview"))));
+  } else {
+    try {
+      current = m.view(page, m.params) || {};
+    } catch (e) {
+      console.error(e);
+      mount(page, emptyState("alert", t("ui.pageBroken"), e.message, h("button", { class: "btn", type: "button", onclick: () => location.reload() }, icon("refresh", 15), t("ui.reload"))));
+    }
   }
-  current = m.view(page, m.params) || {};
-  renderNav();
+  window.scrollTo(0, (entryKey && scrolls.get(entryKey)) || 0);
+  (page.querySelector("[autofocus]") || content).focus({ preventScroll: true }); // the keyboard continues from the new page
+  renderShell();
+  return undefined;
+}
+
+// flotilla may have been upgraded while this page was open: it would then run
+// old scripts against a new server.
+const dashboardTag = () => fetch("/", { method: "HEAD", cache: "no-store" }).then((res) => (res.ok ? res.headers.get("ETag") : null), () => null);
+let loadedTag = null;
+async function checkVersion() {
+  const tag = await dashboardTag();
+  if (!tag || !loadedTag || tag === loadedTag) return;
+  loadedTag = tag; // say it once
+  toast(t("ui.newVersion"), "info", { timeout: 0, action: { label: t("ui.reload"), run: () => location.reload() } });
 }
 
 async function logout() {
@@ -319,15 +394,25 @@ async function boot() {
   await loadMe();
   if (!state.loaded) await start();
   hideBoot();
-  layout();
-  unsubscribe = subscribe(() => {
-    renderNav();
-    current?.update?.();
-  });
-  route();
+  const show = () => {
+    layout();
+    unsubscribe = subscribe(() => {
+      if (document.hidden) { renderTitle(); return; } // the rest is drawn when somebody looks
+      renderShell();
+      current?.update?.();
+    });
+    route();
+  };
+  if (root.querySelector(".auth")) await transition(show); // the sign-in page fades into the dashboard
+  else show();
 }
 
 window.addEventListener("hashchange", route);
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden || !document.getElementById("content") || !state.loaded) return;
+  renderShell();
+  current?.update?.();
+});
 // settings page asks for these without importing the app shell
 window.addEventListener("flotilla:theme", (e) => setTheme(e.detail.theme, e.detail.origin));
 window.addEventListener("flotilla:lang", (e) => switchLang(e.detail.lang));
@@ -336,6 +421,9 @@ window.addEventListener("flotilla:unauthorized", () => {
   stop();
   boot();
 });
-initPalette(paletteActions);
+onReconnect(checkVersion);
+dashboardTag().then((tag) => { loadedTag = tag; });
+initPalette(paletteEntries);
+initTooltips();
 initMotion(root);
 boot();
