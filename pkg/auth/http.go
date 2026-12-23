@@ -223,13 +223,21 @@ func (h *HTTP) StillValid(r *http.Request) bool {
 // setupAllowed: the first account (and a password after a reset) may only
 // be set from this computer, so nobody on the network can claim a freshly
 // started server.
+//
+// The address in the URL must be local as well. Otherwise the request may
+// come from the network through a proxy on this computer, or from a website
+// that let its own name point here (DNS rebinding).
 func setupAllowed(r *http.Request) bool {
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	return isLocal(r.RemoteAddr) && isLocal(r.Host)
+}
+
+func isLocal(hostport string) bool {
+	host, _, err := net.SplitHostPort(hostport)
 	if err != nil {
-		return false
+		host = strings.Trim(hostport, "[]") // no port
 	}
 	ip := net.ParseIP(host)
-	return ip != nil && ip.IsLoopback()
+	return strings.EqualFold(host, "localhost") || ip != nil && ip.IsLoopback()
 }
 
 // ---------------------------------------------------------------- public

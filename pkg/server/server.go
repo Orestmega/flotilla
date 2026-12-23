@@ -246,13 +246,28 @@ func (cp *ControlPlane) Handler() http.Handler {
 		})
 		mux.HandleFunc("GET /ca.crt", cp.serveCA)
 		mux.Handle("/", api)
-		return securityHeaders(cp.requireTLSFromNetwork(cp.auditRequests(mux)))
+		return securityHeaders(cp.requireTLSFromNetwork(refuseWebsites(cp.auditRequests(mux))))
 	}
 	mux := http.NewServeMux()
 	mux.Handle("/api/auth/", h.Handler())
 	mux.HandleFunc("GET /ca.crt", cp.serveCA)
 	mux.Handle("/", h.Middleware(api))
-	return securityHeaders(cp.requireTLSFromNetwork(cp.auditRequests(mux)))
+	return securityHeaders(cp.requireTLSFromNetwork(refuseWebsites(cp.auditRequests(mux))))
+}
+
+// refuseWebsites rejects changes that another website, open in a browser on
+// this computer or in this network, tries to make. A session cookie is
+// protected anyway (see auth.RequestHeader), but some requests need no
+// session: creating the first account, and all of them with
+// --insecure-no-auth.
+func refuseWebsites(next http.Handler) http.Handler {
+	guard := http.NewCrossOriginProtection()
+	guard.SetDenyHandler(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = io.WriteString(w, `{"kind":"Status","code":403,"reason":"Forbidden","message":"requests from other websites are not accepted"}`)
+	}))
+	return guard.Handler(next)
 }
 
 // access returns the RBAC checker for the caller of a request.

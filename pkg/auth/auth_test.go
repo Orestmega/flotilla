@@ -302,7 +302,7 @@ type tester struct {
 
 func (x tester) do(method, path, body string, mutate ...func(*http.Request)) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(method, path, strings.NewReader(body))
-	req.RemoteAddr = "127.0.0.1:5555"
+	req.RemoteAddr, req.Host = "127.0.0.1:5555", "127.0.0.1:7070"
 	for _, m := range mutate {
 		m(req)
 	}
