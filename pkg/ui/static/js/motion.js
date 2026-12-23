@@ -192,6 +192,13 @@ export function originOf(e) {
   return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
 }
 
+/** One heartbeat of a dot: a ring leaves it. It means that fresh data arrived. */
+export function beat(dot, delay = 0) {
+  if (reduced() || document.hidden || !dot?.animate) return;
+  dot.animate([{ transform: "scale(1)", opacity: 0.55 }, { transform: "scale(2.9)", opacity: 0 }],
+    { duration: 1200, delay, easing: "cubic-bezier(0, 0, .2, 1)", pseudoElement: "::after" });
+}
+
 /** A short "no": the element shakes its head. */
 export function shake(el) {
   if (reduced() || !el?.animate) return;

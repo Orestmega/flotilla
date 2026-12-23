@@ -5,6 +5,7 @@
 // moves left, and when the scale changes, the curve and its gridlines
 // stretch together.
 import { niceScale, timeTicks, splitGaps, smoothLine, glide, nearest } from "./chartmath.js";
+import { beat } from "./motion.js";
 
 const NS = "http://www.w3.org/2000/svg";
 const W = 600; // drawing units; the browser stretches them to the real width
@@ -137,6 +138,7 @@ export function liveChart({ tone, label, format, axis = format, units, floor = 0
     end.style.left = `${px(last[0])}%`;
     end.style.top = `${py(last[1])}%`;
     root.classList.toggle("live", live);
+    if (live && before) beat(end, 250);
     headNow.textContent = live ? format(last[1]) : "—";
     headPeak.textContent = words.peak ? `${words.peak} ${format(peak)}` : "";
     root.setAttribute("aria-label", `${label}: ${headNow.textContent}. ${headPeak.textContent}`);

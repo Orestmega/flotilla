@@ -128,7 +128,6 @@ kbd { font-family: var(--mono); font-size: 11px; color: var(--muted); border: 1p
 @keyframes fade-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
 @keyframes pop-in { from { opacity: 0; transform: scale(.97) translateY(6px); } to { opacity: 1; transform: none; } }
 @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
-@keyframes ring { 0% { box-shadow: 0 0 0 0 currentColor; } 70%, 100% { box-shadow: 0 0 0 6px transparent; } }
 @keyframes shimmer { from { background-position: -400px 0; } to { background-position: 400px 0; } }
 @keyframes bob { 0%, 100% { transform: translateY(0) rotate(-2.5deg); } 50% { transform: translateY(-4px) rotate(2.5deg); } }
 @keyframes spin { to { transform: rotate(360deg); } }
@@ -176,8 +175,10 @@ kbd { font-family: var(--mono); font-size: 11px; color: var(--muted); border: 1p
 .badge.bad { color: #fff; background: var(--bad); border-radius: 9px; padding: 0 6px; font-family: var(--font); font-weight: 600; }
 .sidebar-foot { padding: 12px 18px 14px; border-top: 1px solid var(--border); display: flex; flex-direction: column; gap: 8px; }
 .live { display: flex; align-items: center; gap: 7px; color: var(--muted); font-size: 12px; }
-.live .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--warn); animation: pulse 1.2s infinite; }
-.live.on .dot { background: var(--ok); color: rgba(34, 197, 94, .5); animation: ring 2s infinite; }
+.live .dot { position: relative; width: 7px; height: 7px; border-radius: 50%; background: var(--warn); animation: pulse 1.2s infinite; }
+.live.on .dot { background: var(--ok); animation: none; }
+/* the ring that beat() in js/motion.js sends out when fresh data arrives */
+.live .dot::after, .chart-end::after { content: ""; position: absolute; inset: 0; border-radius: 50%; background: inherit; opacity: 0; }
 .main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .topbar {
   display: flex; align-items: center; gap: 8px; padding: 10px max(32px, (100% - var(--page)) / 2); border-bottom: 1px solid var(--border);
@@ -398,8 +399,6 @@ dl.info dd > code:only-child { display: inline-block; max-width: 100%; padding: 
 .chart-end, .chart-mark { width: 8px; height: 8px; margin: -4px 0 0 -4px; border-radius: 50%; background: var(--c); box-shadow: 0 0 0 2px var(--panel); }
 .chart-end { transition: top var(--glide); opacity: 0; }
 .chart.live .chart-end { opacity: 1; }
-.chart.live .chart-end::after { content: ""; position: absolute; inset: 0; border-radius: 50%; background: var(--c); animation: ping 2.5s cubic-bezier(0, 0, .2, 1) infinite; }
-@keyframes ping { 0% { transform: scale(1); opacity: .5; } 60%, 100% { transform: scale(2.8); opacity: 0; } }
 @keyframes fade { from { opacity: 0; } }
 .chart-cursor { top: 0; bottom: 0; width: 1px; background: var(--faint); }
 .chart-cursor, .chart-mark, .chart-tip { opacity: 0; transition: opacity .12s; }
@@ -716,7 +715,7 @@ button.tag:hover { border-color: var(--border-2); color: var(--text); }
 /* ---------------------------------------------------------------- cluster map */
 .map { position: relative; border: 1px solid var(--border); border-radius: var(--radius); background:
   radial-gradient(circle, color-mix(in srgb, var(--text) 9%, transparent) 1px, transparent 1.3px) 0 0 / 20px 20px, var(--bg-2); padding: 18px; min-height: 360px; }
-.map-links { position: absolute; inset: 0; pointer-events: none; overflow: visible; z-index: 3; }
+.map-links { position: absolute; inset: 0; pointer-events: none; overflow: visible; z-index: 3; will-change: transform; /* a layer of its own: redrawing the lines redraws nothing else */ }
 .map-cols { position: relative; display: grid; grid-template-columns: minmax(200px, 260px) 1fr; gap: 90px; align-items: start; }
 .map-col { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .map-title { display: flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--faint); margin-bottom: 2px; }
@@ -758,9 +757,8 @@ button.tag:hover { border-color: var(--border-2); color: var(--text); }
 @keyframes map-pop { from { transform: scale(0); opacity: 0; } to { transform: scale(1); opacity: 1; } }
 @keyframes map-breathe { 50% { opacity: .45; } }
 @keyframes map-ring { from { transform: scale(1); opacity: .9; } to { transform: scale(2.6); opacity: 0; } }
-.map-link { fill: none; stroke: color-mix(in srgb, var(--accent) 45%, transparent); stroke-width: 1.4; stroke-dasharray: 5 7; animation: map-flow 1.2s linear infinite; transition: stroke .2s, opacity .2s, stroke-width .2s; }
+.map-link { fill: none; stroke: color-mix(in srgb, var(--accent) 45%, transparent); stroke-width: 1.4; stroke-dasharray: 5 7; transition: stroke .2s, opacity .2s, stroke-width .2s; } /* js/views/map.js makes the dashes flow */
 .map-link.lit { stroke: var(--accent-2); stroke-width: 2; }
-@keyframes map-flow { to { stroke-dashoffset: -12; } }
 .map.focused .map-link:not(.lit) { opacity: .12; }
 .map.focused .map-svc:not(.lit) { opacity: .5; }
 .map.focused .map-pod:not(.lit) { opacity: .35; }
@@ -768,7 +766,6 @@ button.tag:hover { border-color: var(--border-2); color: var(--text); }
 .map-legend { display: flex; flex-wrap: wrap; gap: 8px 18px; margin-top: 12px; color: var(--muted); }
 .map-legend-line { width: 22px; height: 0; border-top: 2px dashed color-mix(in srgb, var(--accent) 60%, transparent); }
 @media (max-width: 860px) { .map-cols { grid-template-columns: 1fr; gap: 24px; } .map-links { display: none; } }
-@media (prefers-reduced-motion: reduce) { .map-link { animation: none; } }
 .map-node-head { border-radius: calc(var(--radius) - 1px) calc(var(--radius) - 1px) 0 0; }
 .map-svc, .map-svc:hover, .map-svc * { text-decoration: none; }
 
@@ -868,11 +865,12 @@ tbody tr.clickable:hover td:first-child { box-shadow: inset 2px 0 0 var(--accent
 .avatar { transition: transform .2s var(--ease-out); }
 tr:hover .avatar, .name-cell:hover .avatar { transform: rotate(-6deg) scale(1.05); }
 
-/* status pills: a fresh status settles in, a working one breathes softly */
+/* Status pills: a fresh status rings once, a failure blinks a few times. Nothing
+   here may run forever: an open dashboard would keep the computer busy. */
 .pill { transition: background .3s, color .3s; }
-.pill.ok::before { animation: soft-ring 3s ease-out infinite; }
+.pill.ok::before { animation: soft-ring 1.4s .3s ease-out; }
 @keyframes soft-ring { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, currentColor 45%, transparent); } 70%, 100% { box-shadow: 0 0 0 5px transparent; } }
-.pill.bad::before { animation: pulse 1.6s ease-in-out infinite; }
+.pill.bad::before { animation: pulse 1.4s ease-in-out 3; }
 
 /* buttons */
 .btn { transition: background .12s, border-color .12s, color .12s, transform .12s var(--ease-out), opacity .15s; }

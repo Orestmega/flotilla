@@ -213,10 +213,15 @@ export function render(root) {
     if (focus) setFocus(focus);
   }
 
+  // The dashes flow towards the instances. Moving them redraws the whole
+  // picture, so they move 30 times a second and not with every screen frame.
+  const flow = setInterval(() => {
+    if (links.size && !document.hidden && !matchMedia("(prefers-reduced-motion: reduce)").matches) svg.style.strokeDashoffset = String(-((performance.now() / 100) % 12));
+  }, 33);
   const resize = new ResizeObserver(() => drawLinks());
   resize.observe(map);
   draw();
-  return { update: draw, destroy: () => resize.disconnect() };
+  return { update: draw, destroy: () => { clearInterval(flow); resize.disconnect(); } };
 }
 
 function legend() {

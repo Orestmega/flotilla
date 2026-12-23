@@ -1,7 +1,7 @@
 // Entry point: authentication gate, layout, router, palette.
 import { get, post } from "./api.js";
 import { h, mount, patch, toast, setPermit, avatar, emptyState } from "./dom.js";
-import { initMotion, applyTheme, originOf, transition } from "./motion.js";
+import { initMotion, applyTheme, originOf, transition, beat } from "./motion.js";
 import { icon, logo, shipLoader } from "./icons.js";
 import { t, lang, setLang, languages } from "./i18n.js";
 import {
@@ -276,6 +276,14 @@ function renderNav() {
   }
 }
 
+// The dot next to "live" beats whenever something new arrives.
+let lastBeat = 0;
+function heartbeat() {
+  if (!state.connected || performance.now() - lastBeat < 1500) return;
+  lastBeat = performance.now();
+  beat(document.querySelector("#live .dot"));
+}
+
 // A short hiccup is nobody's business; after a moment say that what is on
 // screen may be out of date.
 const OFFLINE_AFTER = 2500;
@@ -399,6 +407,7 @@ async function boot() {
     unsubscribe = subscribe(() => {
       if (document.hidden) { renderTitle(); return; } // the rest is drawn when somebody looks
       renderShell();
+      heartbeat();
       current?.update?.();
     });
     route();
