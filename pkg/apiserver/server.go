@@ -29,6 +29,7 @@ import (
 	"github.com/Orestmega/flotilla/internal/version"
 	"github.com/Orestmega/flotilla/pkg/api"
 	"github.com/Orestmega/flotilla/pkg/audit"
+	"github.com/Orestmega/flotilla/pkg/auth"
 	"github.com/Orestmega/flotilla/pkg/events"
 	"github.com/Orestmega/flotilla/pkg/metrics"
 	"github.com/Orestmega/flotilla/pkg/secretbox"
@@ -64,6 +65,10 @@ type Options struct {
 	// StillValid reports whether the account behind an open request may
 	// still be used. Nil means always.
 	StillValid func(r *http.Request) bool
+	// KeepAdmin runs change, which replaces the role or role binding with
+	// this name by next (nil = deletes it), unless that would take the last
+	// cluster admin away. Nil runs every change.
+	KeepAdmin func(kind, name string, next api.Object, change func() error) error
 }
 
 // Server is the HTTP API of the control plane.
@@ -361,7 +366,7 @@ func (s *Server) updateObject(obj api.Object) (api.Object, bool, error) {
 			meta.Generation++
 		}
 		s.seal(obj)
-		err := s.store.Update(obj)
+		err := s.keepAdmin(ri.Kind, meta.Name, obj, func() error { return s.store.Update(obj) })
 		_ = s.open(obj)
 		if err == nil {
 			return obj, true, nil
@@ -461,7 +466,7 @@ func (s *Server) handleDelete(w http.ResponseWriter, r *http.Request) {
 	if ri.Kind == api.KindPod && !force {
 		err = terminatePod(s.store, name)
 	} else {
-		err = s.store.Delete(ri.Kind, name)
+		err = s.keepAdmin(ri.Kind, name, nil, func() error { return s.store.Delete(ri.Kind, name) })
 	}
 	if err != nil {
 		writeStoreError(w, err)
@@ -600,6 +605,8 @@ func writeStoreError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusNotFound, "NotFound", err.Error())
 	case errors.Is(err, store.ErrAlreadyExists):
 		writeError(w, http.StatusConflict, "AlreadyExists", err.Error())
+	case errors.Is(err, auth.ErrLastAdmin):
+		writeError(w, http.StatusConflict, "LastAdmin", err.Error())
 	case errors.Is(err, store.ErrConflict):
 		writeError(w, http.StatusConflict, "Conflict", err.Error())
 	case api.IsValidationError(err):

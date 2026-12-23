@@ -122,6 +122,15 @@ func protectBuiltin(cur api.Object) error {
 	return nil
 }
 
+// keepAdmin runs change, which replaces an object by next (nil = deletes it).
+// Roles and role bindings must leave somebody who can manage the cluster.
+func (s *Server) keepAdmin(kind, name string, next api.Object, change func() error) error {
+	if s.opts.KeepAdmin == nil || (kind != api.KindRole && kind != api.KindRoleBinding) {
+		return change()
+	}
+	return s.opts.KeepAdmin(kind, name, next, change)
+}
+
 // errEscalation is returned for roles and bindings that would give somebody
 // more rights than the caller has.
 var errEscalation = errors.New("forbidden: this would give more rights than you have yourself")

@@ -242,15 +242,27 @@ func (a *Authorizer) RoleExists(name string) bool {
 
 // ClusterAdmins implements auth.Access: users bound cluster-wide to a role
 // that allows everything.
-func (a *Authorizer) ClusterAdmins() []string {
+func (a *Authorizer) ClusterAdmins() []string { return a.ClusterAdminsAfter("", "", nil) }
+
+// ClusterAdminsAfter returns who the cluster admins would be if next
+// replaced the role or role binding with this name, or if that were deleted
+// (next == nil).
+func (a *Authorizer) ClusterAdminsAfter(kind, name string, next api.Object) []string {
+	roles, _ := store.List[api.Role](a.Store)
 	bindings, _ := store.List[api.RoleBinding](a.Store)
+	switch kind {
+	case api.KindRole:
+		roles = replace(roles, name, next)
+	case api.KindRoleBinding:
+		bindings = replace(bindings, name, next)
+	}
+	full := map[string]bool{}
+	for _, r := range roles {
+		full[r.Metadata.Name] = allowsEverything(r)
+	}
 	set := map[string]bool{}
 	for _, b := range bindings {
-		if b.Spec.Project != "" {
-			continue
-		}
-		var r api.Role
-		if a.Store.Get(api.KindRole, b.Spec.Role, &r) != nil || !allowsEverything(&r) {
+		if b.Spec.Project != "" || !full[b.Spec.Role] {
 			continue
 		}
 		for _, s := range b.Spec.Subjects {
@@ -265,6 +277,15 @@ func (a *Authorizer) ClusterAdmins() []string {
 	}
 	sort.Strings(names)
 	return names
+}
+
+// replace returns list with next instead of the object called name.
+func replace[T api.Object](list []T, name string, next api.Object) []T {
+	list = slices.DeleteFunc(list, func(o T) bool { return o.GetObjectMeta().Name == name })
+	if o, ok := next.(T); ok {
+		list = append(list, o)
+	}
+	return list
 }
 
 func allowsEverything(r *api.Role) bool {

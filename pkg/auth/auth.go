@@ -69,6 +69,7 @@ var (
 	ErrNotFound         = errors.New("not found")
 	ErrInviteInvalid    = errors.New("this invite link is invalid, used or expired")
 	ErrDisabled         = errors.New("this account is disabled")
+	ErrLastAdmin        = errors.New("this is the last cluster admin; give someone else the cluster-admin role first")
 )
 
 // Kinds of identities.

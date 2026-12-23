@@ -3,6 +3,7 @@ package auth
 import (
 	"errors"
 	"net/http"
+	"sync"
 	"testing"
 )
 
@@ -35,5 +36,33 @@ func TestDeletingAnAccountCanBeRepeated(t *testing.T) {
 	}
 	if rec := x.do("DELETE", "/api/auth/users/nobody", "", asUser(s, "boss")); rec.Code != http.StatusNotFound {
 		t.Errorf("unknown account: %d", rec.Code)
+	}
+}
+
+// Two admins who remove each other at the same moment must not leave a
+// cluster that nobody can manage.
+func TestAdminsCannotRemoveEachOther(t *testing.T) {
+	s, _ := newStore(t)
+	_, _ = s.Setup("anna", "correct horse")
+	_ = s.CreateUser("bohdan", "password1")
+	access := &fakeAccess{roles: map[string]string{"anna": "cluster-admin", "bohdan": "cluster-admin"}}
+	x := tester{t, NewHTTP(s, access).Handler()}
+	for range 50 { // it takes some luck to meet at the wrong moment
+		var wg sync.WaitGroup
+		start := make(chan struct{})
+		for me, other := range map[string]string{"anna": "bohdan", "bohdan": "anna"} {
+			session := asUser(s, me)
+			wg.Go(func() {
+				<-start
+				x.do("PUT", "/api/auth/users/"+other, `{"disabled":true}`, session)
+			})
+		}
+		close(start)
+		wg.Wait()
+		if !s.Active(Identity{KindUser, "anna"}) && !s.Active(Identity{KindUser, "bohdan"}) {
+			t.Fatal("no admin is left")
+		}
+		_ = s.SetDisabled("anna", false)
+		_ = s.SetDisabled("bohdan", false)
 	}
 }

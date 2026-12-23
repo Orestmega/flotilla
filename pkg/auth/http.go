@@ -6,8 +6,10 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Orestmega/flotilla/pkg/api"
@@ -62,6 +64,7 @@ type HTTP struct {
 	Store   *Store
 	Access  Access
 	limiter limiter
+	admins  sync.Mutex // held by KeepAdmin
 }
 
 // NewHTTP creates the HTTP layer for a store.
@@ -506,26 +509,31 @@ func (h *HTTP) createUser(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, map[string]string{"name": name})
 }
 
-// lastAdmin reports whether removing name would leave nobody able to
-// manage the cluster.
-func (h *HTTP) lastAdmin(name string) bool {
-	if h.Access == nil {
-		return false
+// KeepAdmin runs change unless it would leave nobody who can sign in and
+// manage the cluster. admins returns who the cluster admins would be after
+// the change. The check and the change happen under one lock, or two admins
+// could remove each other at the same moment.
+func (h *HTTP) KeepAdmin(admins func() []string, change func() error) error {
+	h.admins.Lock()
+	defer h.admins.Unlock()
+	if h.Access != nil && h.anyActive(h.Access.ClusterAdmins()) && !h.anyActive(admins()) {
+		return ErrLastAdmin
 	}
-	admins := h.Access.ClusterAdmins()
-	active := 0
-	isAdmin := false
-	for _, u := range h.Store.Users() {
-		for _, a := range admins {
-			if a == u.Name && !u.Disabled && !u.PasswordReset {
-				active++
-				if a == name {
-					isAdmin = true
-				}
-			}
-		}
-	}
-	return isAdmin && active <= 1
+	return change()
+}
+
+func (h *HTTP) anyActive(names []string) bool {
+	return slices.ContainsFunc(h.Store.Users(), func(u UserInfo) bool {
+		return !u.Disabled && !u.PasswordReset && slices.Contains(names, u.Name)
+	})
+}
+
+// removeUser runs change, which turns off or deletes the account name,
+// unless it belongs to the last admin.
+func (h *HTTP) removeUser(name string, change func() error) error {
+	return h.KeepAdmin(func() []string {
+		return slices.DeleteFunc(h.Access.ClusterAdmins(), func(n string) bool { return n == name })
+	}, change)
 }
 
 func (h *HTTP) updateUser(w http.ResponseWriter, r *http.Request) {
@@ -555,11 +563,14 @@ func (h *HTTP) updateUser(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusConflict, "Conflict", "you cannot disable your own account")
 			return
 		}
-		if *req.Disabled && h.lastAdmin(name) {
-			writeErr(w, http.StatusConflict, "LastAdmin", "this is the last cluster admin; give someone else the cluster-admin role first")
-			return
+		change := func() error { return h.Store.SetDisabled(name, *req.Disabled) }
+		var err error
+		if *req.Disabled {
+			err = h.removeUser(name, change)
+		} else {
+			err = change()
 		}
-		if err := h.Store.SetDisabled(name, *req.Disabled); err != nil {
+		if err != nil {
 			h.storeError(w, err)
 			return
 		}
@@ -580,11 +591,9 @@ func (h *HTTP) deleteUser(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusConflict, "Conflict", "you cannot delete your own account")
 		return
 	}
-	if h.lastAdmin(name) {
-		writeErr(w, http.StatusConflict, "LastAdmin", "this is the last cluster admin; give someone else the cluster-admin role first")
-		return
-	}
-	if err := h.deleteAccount(Identity{Kind: KindUser, Name: name}, h.Store.DeleteUser); err != nil {
+	if err := h.removeUser(name, func() error {
+		return h.deleteAccount(Identity{Kind: KindUser, Name: name}, h.Store.DeleteUser)
+	}); err != nil {
 		h.storeError(w, err)
 		return
 	}
@@ -751,6 +760,8 @@ func (h *HTTP) storeError(w http.ResponseWriter, err error) {
 		writeErr(w, http.StatusUnprocessableEntity, "BadName", err.Error())
 	case errors.Is(err, ErrExists):
 		writeErr(w, http.StatusConflict, "AlreadyExists", err.Error())
+	case errors.Is(err, ErrLastAdmin):
+		writeErr(w, http.StatusConflict, "LastAdmin", err.Error())
 	case errors.Is(err, ErrConfigured):
 		writeErr(w, http.StatusConflict, "AlreadyConfigured", err.Error())
 	case errors.Is(err, ErrNotFound):

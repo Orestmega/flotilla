@@ -228,7 +228,10 @@ func (cp *ControlPlane) Handler() http.Handler {
 		NotifyTest:  cp.notifier.Test,
 		Access:      cp.access,
 		StillValid:  stillValid,
-		Audit:       cp.audit,
+		KeepAdmin: func(kind, name string, next api.Object, change func() error) error {
+			return h.KeepAdmin(func() []string { return cp.authz.ClusterAdminsAfter(kind, name, next) }, change)
+		},
+		Audit: cp.audit,
 	})
 	if cp.cfg.DisableAuth {
 		// The dashboard asks whether a login is needed: it is not.
