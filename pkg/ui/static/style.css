@@ -11,7 +11,7 @@
   --border-2: #2e2e33;
   --text: #ededed;
   --muted: #a1a1a1;
-  --faint: #85858c;
+  --faint: #8b8b93;
   --accent: #3b82f6;
   --accent-2: #60a5fa;
   --accent-bg: rgba(59, 130, 246, .12);
@@ -50,16 +50,16 @@
   --border-2: #d9d9de;
   --text: #111113;
   --muted: #52525b;
-  --faint: #71717a;
+  --faint: #6b6b74;
   --accent: #2563eb;
   --accent-2: #1d4ed8;
   --accent-bg: rgba(37, 99, 235, .08);
   --ok: #16a34a;
   --ok-bg: rgba(22, 163, 74, .1);
-  --ok-fg: #15803d;
+  --ok-fg: #137638;
   --warn: #d97706;
   --warn-bg: rgba(217, 119, 6, .1);
-  --warn-fg: #b45309;
+  --warn-fg: #a84c08;
   --bad: #dc2626;
   --bad-bg: rgba(220, 38, 38, .08);
   --bad-fg: #b91c1c;
@@ -172,7 +172,7 @@ kbd { font-family: var(--mono); font-size: 11px; color: var(--muted); border: 1p
 .nav-link.active::before { content: ""; position: absolute; left: -10px; top: 7px; bottom: 7px; width: 2px; border-radius: 2px; background: var(--accent); }
 .nav-link:focus-visible { outline-offset: -2px; }
 .badge { margin-left: auto; font-size: 11px; font-family: var(--mono); color: var(--faint); }
-.badge.bad { color: #fff; background: var(--bad); border-radius: 9px; padding: 0 6px; font-family: var(--font); font-weight: 600; }
+.badge.bad { color: #fff; background: #dc2626; border-radius: 9px; padding: 0 6px; font-family: var(--font); font-weight: 600; }
 .sidebar-foot { padding: 12px 18px 14px; border-top: 1px solid var(--border); display: flex; flex-direction: column; gap: 8px; }
 .live { display: flex; align-items: center; gap: 7px; color: var(--muted); font-size: 12px; }
 .live .dot { position: relative; width: 7px; height: 7px; border-radius: 50%; background: var(--warn); animation: pulse 1.2s infinite; }
@@ -496,9 +496,12 @@ input:-webkit-autofill, input:-webkit-autofill:focus { -webkit-box-shadow: 0 0 0
 .field input, .field select, .field textarea { width: 100%; }
 .field > .segmented { align-self: flex-start; }
 .field input[type=checkbox], .field input[type=radio] { width: auto; flex-shrink: 0; }
-.card:not(details) > :is(.field:last-child, .field:has(+ .hidden:last-child), .grid-2:last-child > .field) { margin-bottom: 0; }
+.card:not(details) > .field:is(:last-child, :has(+ .hidden:last-child)),
+.card:not(details) > :last-child > .field:is(:last-child, :has(+ .hidden:last-child)),
+.card:not(details) > .grid-2:last-child > .field { margin-bottom: 0; }
 .field-label { font-weight: 500; font-size: 13px; }
 .hint { color: var(--faint); font-size: 12px; margin: 0; }
+.card > p.hint:not(:last-child, :has(+ .hidden:last-child)) { margin-bottom: 14px; }
 .check { display: flex; align-items: center; gap: 9px; cursor: pointer; margin: 6px 0; }
 .check:has(> input:disabled) { opacity: .55; cursor: not-allowed; }
 .form-actions { display: flex; gap: 10px; margin-top: 8px; position: sticky; bottom: 0; padding: 14px 0; background: linear-gradient(transparent, var(--bg) 30%); }
