@@ -2,6 +2,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { tokenize, tokenizeLine, outline, documents, check, plainType, toYAML, START } from "../static/js/yaml.js";
+import { indent, outdent, backspace, toggleComment, newline, replacement } from "../static/js/textedit.js";
+import { explain } from "../static/js/yamlerrors.js";
 
 const lines = (...l) => l.join("\n");
 
@@ -159,8 +161,10 @@ test("outline goes on after a mistake", () => {
 });
 
 test("documents are counted like the server counts them", () => {
-  assert.deepEqual(documents(MANIFEST), [{ start: 0, first: 1 }, { start: 22, first: 23 }]);
-  assert.deepEqual(documents("---\n# nothing\n--- \na: 1\n--- # no separator\nb: 1"), [{ start: 0, first: -1 }, { start: 0, first: -1 }, { start: 2, first: 3 }]);
+  assert.deepEqual(documents(MANIFEST), [{ start: 0, first: 1, end: 21 }, { start: 22, first: 23, end: 29 }]);
+  assert.deepEqual(documents("---\n# nothing\n--- \na: 1\n--- # no separator\nb: 1"), [
+    { start: 0, first: -1, end: 0 }, { start: 0, first: -1, end: 2 }, { start: 2, first: 3, end: 6 },
+  ]);
   assert.deepEqual(outline("a: 1\n--- # no separator\nb: 1\n---\nc: 1").map((e) => e.doc), [1, -1, 2], "the server never reads b");
 });
 
@@ -223,4 +227,172 @@ test("a line that is still being typed is not a mistake", () => {
   for (const line of ["  re", "  replicas", '  "a', "  [", "re"]) {
     assert.equal(check(`spec:\n  kind: x\n${line}`), null, line);
   }
+});
+
+// ------------------------------------------------------------ keys
+
+// press(newline, "a:¦") → "a:\n  ¦". The caret is ¦, a selection is «…».
+function press(key, marked) {
+  const start = marked.search(/[¦«]/);
+  const end = marked.includes("»") ? marked.indexOf("»") - 1 : start;
+  const r = key({ text: marked.replace(/[¦«»]/g, ""), start, end });
+  if (!r) return null;
+  return r.text.slice(0, r.start) + (r.start === r.end ? "¦" : `«${r.text.slice(r.start, r.end)}»`) + r.text.slice(r.end);
+}
+
+test("Tab goes to the next even column, or moves the selected lines", () => {
+  assert.equal(press(indent, "¦a: 1"), "  ¦a: 1");
+  assert.equal(press(indent, "a: b¦c"), "a: b  ¦c");
+  assert.equal(press(indent, "a: ¦"), "a:  ¦");
+  assert.equal(press(indent, "a:\n«b: 1\n\nc: 2\n»d: 3"), "a:\n«  b: 1\n\n  c: 2\n»d: 3", "not the empty line, and not the one after the selection");
+  assert.equal(press(indent, "a«b»c"), "  a«b»c");
+  assert.equal(press(indent, "a\n«\n»b"), null);
+});
+
+test("Shift+Tab moves lines back, as far as they go", () => {
+  assert.equal(press(outdent, "    a: ¦1"), "  a: ¦1");
+  assert.equal(press(outdent, " ¦   a"), "¦  a");
+  assert.equal(press(outdent, "«    a\n   b\n c\nd\n\te»"), "«  a\n b\nc\nd\ne»");
+  assert.equal(press(outdent, "a¦"), null);
+});
+
+test("Backspace in the indentation goes one level back", () => {
+  assert.equal(press(backspace, "      ¦a"), "    ¦a");
+  assert.equal(press(backspace, "a:\n     ¦"), "a:\n    ¦");
+  for (const text of ["  a¦", "¦  a", " ¦a", "«  »a", "a:\n¦b", "\t\t¦a"]) assert.equal(press(backspace, text), null, "left to the browser: " + text);
+});
+
+test("Ctrl+/ comments lines out and in", () => {
+  assert.equal(press(toggleComment, "  a: 1¦"), "  # a: 1¦");
+  assert.equal(press(toggleComment, "  # a: ¦1"), "  a: ¦1");
+  assert.equal(press(toggleComment, "  #a: 1¦"), "  a: 1¦");
+  assert.equal(press(toggleComment, "«  a:\n    b: 1\n\n  # c\n»d"), "«  # a:\n  #   b: 1\n\n  # # c\n»d", "in one column, comments too");
+  assert.equal(press(toggleComment, "«  # a:\n  #   b: 1\n\n  # # c\n»d"), "«  a:\n    b: 1\n\n  # c\n»d", "and exactly back");
+  assert.equal(press(toggleComment, "a\n  ¦"), "a\n  # ¦");
+});
+
+test("Enter starts the new line where the next key goes", () => {
+  const cases = [
+    ["a: 1¦", "a: 1\n¦"],
+    ["  a: 1¦\nb: 2", "  a: 1\n  ¦\nb: 2"],
+    ["  a:¦", "  a:\n    ¦"],
+    ["  a:   # note¦", "  a:   # note\n    ¦"],
+    ["a: &x¦", "a: &x\n  ¦"],
+    ["a: |¦", "a: |\n  ¦"],
+    ["- name: http¦", "- name: http\n  ¦"],
+    ["  - a:¦", "  - a:\n      ¦"],
+    ["  - text¦", "  - text\n  ¦"],
+    ["- - a¦", "- - a\n  ¦"],
+    ["a: [¦", "a: [\n  ¦"],
+    ["a: [\n  1,¦", "a: [\n  1,\n  ¦"],
+    ["    deep: 1\n  # comment¦", "    deep: 1\n  # comment\n  ¦"],
+    ["a: 1¦  # note", "a: 1\n¦# note"],
+    ["a: x¦ y", "a: x\n¦y"],
+    ["a: «x»y", "a: \n  ¦y"],
+  ];
+  for (const [before, after] of cases) assert.equal(press(newline, before), after);
+});
+
+test("Enter in front of a line moves it down, without leaving blanks behind", () => {
+  assert.equal(press(newline, "a:\n  ¦b: 1"), "a:\n\n  ¦b: 1");
+  assert.equal(press(newline, "a:\n    ¦"), "a:\n\n    ¦");
+  assert.equal(press(newline, "¦a"), "\n¦a");
+});
+
+test("Enter keeps block texts and quotes as they are", () => {
+  assert.equal(press(newline, "a: |\n  if x:¦"), "a: |\n  if x:\n  ¦");
+  assert.equal(press(newline, "a: |\n  one¦  two"), "a: |\n  one\n  ¦  two");
+  assert.equal(press(newline, 'a: "x\n   y:¦"'), 'a: "x\n   y:\n   ¦"');
+});
+
+test("only what changed is replaced, so that undo works in small steps", () => {
+  assert.deepEqual(replacement("a: 1\nb: 2", "a: 1\n  b: 2"), { from: 5, to: 5, insert: "  " });
+  assert.deepEqual(replacement("aaa", "aa"), { from: 2, to: 3, insert: "" });
+  assert.deepEqual(replacement("same", "same"), { from: 4, to: 4, insert: "" });
+});
+
+// ------------------------------------------------------------ answers of the server
+
+const APP = lines(
+  "apiVersion: flotilla/v1", "kind: Deployment", "metadata:", "  name: web", "spec:", "  replicas: 0", "  template:", "    spec:",
+  '      command: ["node", "-v"]', "      env:", "        - name: A", '          value: "1"', "        - name: B", '          value: "2"',
+  "      ports:", "        - name: http", "      readinessProbe:", "        tcpSocket: {port: http}", "");
+const SERVICE = lines("---", "", "kind: Service", "metadata:", "  name: web", "spec:", "  ports:", "    - port: 99999", "");
+
+// The messages below are real answers, with the line (from 1) a person would point at.
+test("YAML mistakes are found where they were made", () => {
+  const cases = [
+    [6, "tab", "  replicas", "\treplicas", "line 6: found character that cannot start any token"],
+    [7, "indent", "  template:", "    template:", "line 7: mapping values are not allowed in this context"],
+    [7, "indent", "  template:", " template:", "line 6: did not find expected key"],
+    [13, "indent", "        - name: B", "       - name: B", "line 12: did not find expected key"],
+    [6, "colon", "replicas: 0", "replicas 0", "line 7: mapping values are not allowed in this context"],
+    [3, "colon", "metadata:", "metadata", "line 4: could not find expected ':'"],
+    [6, "space", "replicas: 0", "replicas:0", "line 7: mapping values are not allowed in this context"],
+    [19, "dash", "http}\n", "http}\n-x\n", "line 20: could not find expected ':'"],
+    [9, "bracket", '"-v"]', '"-v"', "line 9: did not find expected ',' or ']'"],
+    [10, "comma", '["node", "-v"]', '["node"\n  "-v"]', "line 9: did not find expected ',' or ']'"],
+    [9, "structure", '"-v"]', '"-v"]]', "line 8: did not find expected key"],
+    [12, "quote", '"1"', '"1', "line 13: did not find expected key"],
+    [12, "colonInText", '"1"', "a: b", "line 12: mapping values are not allowed in this context"],
+    [12, "start", '"1"', "@a", "line 12: found character that cannot start any token"],
+    [12, "start", '"1"', "*abc", "unknown anchor 'abc' referenced"],
+    [12, "escape", '"1"', '"C:\\web"', "line 12: found unknown escape character"],
+  ];
+  for (const [line, hint, a, b, message] of cases) {
+    const [p, ...more] = explain(APP.replace(a, () => b), { message: `document 1: yaml: ${message}` });
+    assert.deepEqual([p.line + 1, p.hint, more.length], [line, hint, 0], message);
+    assert.equal(p.message, message.replace(/^line \d+: /, ""), "without the server's line number, which may be another one");
+  }
+});
+
+test("fields are found by their name or path", () => {
+  const type = (got, field, want) => `json: cannot unmarshal ${got} into Go struct field Deployment.${field} of type ${want}`;
+  const cases = [
+    [6, "unknownField", "replicas", "replica", 'json: unknown field "replica"'],
+    [14, "text", '"2"', "2", type("number", "spec.template.spec.env.1.value", "string")],
+    [14, "text", '"2"', "yes", type("bool", "spec.template.spec.env.value", "string")],
+    [6, "number", "replicas: 0", "replicas: two", type("string", "spec.replicas", "int")],
+    [9, "list", '["node", "-v"]', "node -v", type("string", "spec.template.spec.command", "[]string")],
+    [18, "map", "{port: http}", "[http]", type("array", "spec.template.spec.readinessProbe.tcpSocket", "api.TCPSocketAction")],
+    [4, "single", "name: web", "name: {a: b}", type("object", "metadata.name", "string")],
+    [19, "memory", "http}\n", "http}\n      resources: {limits: {memory: 512Mb}}\n", 'invalid memory quantity "512Mb"'],
+  ];
+  for (const [line, hint, a, b, message] of cases) {
+    const [p] = explain(APP.replace(a, () => b), { message: `document 1 (Deployment): ${message}` });
+    assert.deepEqual([p.line + 1, p.hint], [line, hint], message);
+  }
+  assert.deepEqual(explain(APP.replace('"2"', "2"), { message: `document 1 (Deployment): ${cases[1][4]}` })[0].vars, { name: "value", value: "2" });
+  assert.deepEqual(explain(APP, { message: 'document 1: unknown kind "Deployment"' }).map((p) => [p.line, p.hint]), [[1, "unknownKind"]]);
+  assert.deepEqual(explain("# x\n\na: 1", { message: "document 1: missing kind" }).map((p) => [p.line, p.hint]), [[2, "missingKind"]]);
+});
+
+test("lines of later documents are counted from the top", () => {
+  const text = APP + SERVICE;
+  assert.deepEqual(explain(text.replace("spec:\n  ports:", "spec:\n  ports"), { message: "document 2: yaml: line 7: mapping values are not allowed in this context" }).map((p) => [p.line + 1, p.hint]), [[25, "colon"]]);
+  assert.equal(explain(text, { message: 'document 2 (Service): json: unknown field "port"' })[0].line + 1, 26);
+});
+
+test("each object has its own result", () => {
+  const results = [
+    { kind: "Deployment", name: "web", action: "failed", error: 'invalid object: spec.replicas: must not be negative; spec.template.spec.readinessProbe: port "http" is not declared in spec.ports; spec.template.spec.workingDir: required' },
+    { kind: "Service", name: "web", action: "failed", error: "invalid object: spec.ports[0].port: must be between 1 and 65535" },
+    { kind: "Role", name: "x", action: "created" },
+  ];
+  const problems = explain(`# only a comment\n---\n${APP}${SERVICE}---\nkind: Role`, { body: { results } });
+  assert.deepEqual(problems.map((p) => [p.line + 1, p.hint, p.object, p.action]), [
+    [8, "", "Deployment web", undefined],
+    [20, "", "Deployment web", undefined], // the line with the port, not the one with "readinessProbe:"
+    [10, "required", "Deployment web", undefined], // missing: the line of what it belongs to
+    [28, "", "Service web", undefined],
+    [0, undefined, "Role x", "created"],
+  ]);
+  assert.equal(problems[2].vars.name, "workingDir");
+  const [denied] = explain(APP, { body: { results: [{ kind: "Deployment", name: "web", action: "failed", error: "forbidden: you may not update deployments in the cluster" }] } });
+  assert.deepEqual([denied.line + 1, denied.hint], [4, "forbidden"]);
+});
+
+test("other errors have no line", () => {
+  assert.deepEqual(explain(APP, { message: "Cannot reach flotilla" }), [{ line: -1, message: "Cannot reach flotilla", hint: "" }]);
+  assert.equal(explain("# x", { message: "the manifest is empty" })[0].hint, "empty");
 });

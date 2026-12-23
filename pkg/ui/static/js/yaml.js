@@ -208,20 +208,22 @@ export function tokenize(text) {
 // ------------------------------------------------------------ structure
 
 /**
- * documents(text) → [{ start, first }] in the order in which the server counts
- * them. "line 3" in a message about a document is the line start + 2 of the
- * whole text (counted from 0); first is its first line with content, or -1.
+ * documents(text) → [{ start, first, end }] in the order in which the server
+ * counts them. "line 3" in a message about a document is the line start + 2 of
+ * the whole text (counted from 0); first is its first line with content, or -1,
+ * and end the line after its last one.
  */
 export function documents(text) {
-  const docs = [{ start: 0, first: -1 }];
   const lines = text.split("\n");
+  const docs = [{ start: 0, first: -1, end: lines.length }];
   lines.forEach((line, n) => {
     const doc = docs[docs.length - 1];
     if (SEPARATOR.test(line)) {
       // The server's separator also swallows the empty lines that follow it.
       let start = n;
       while (start + 1 < lines.length && /^[\t\f\r ]*$/.test(lines[start + 1])) start++;
-      docs.push({ start, first: -1 });
+      doc.end = n;
+      docs.push({ start, first: -1, end: lines.length });
     } else if (doc.first < 0 && /^\s*[^\s#]/.test(line)) {
       doc.first = n;
     }
