@@ -176,3 +176,21 @@ func TestTemplateEncodingIsStable(t *testing.T) {
 		t.Fatalf("template encoding changed:\n got  %s\n want %s", b, want)
 	}
 }
+
+func TestSchedules(t *testing.T) {
+	for s, ok := range map[string]bool{
+		"*/5 * * * *":  true,
+		"@daily":       true,
+		"@every 10m":   true,
+		"0 0 29 2 *":   true, // comes every four years
+		"0 0 31 * *":   true, // is left out in short months
+		"":             false,
+		"hourly":       false,
+		"0 0 30 2 *":   false,
+		"0 0 31 4,6 *": false,
+	} {
+		if _, err := ParseSchedule(s); (err == nil) != ok {
+			t.Errorf("%q: %v", s, err)
+		}
+	}
+}

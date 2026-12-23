@@ -3,6 +3,7 @@ package api
 import (
 	"errors"
 	"strings"
+	"time"
 
 	"github.com/robfig/cron/v3"
 )
@@ -15,5 +16,9 @@ func ParseSchedule(s string) (cron.Schedule, error) {
 	if s == "" {
 		return nil, errors.New("required")
 	}
-	return cron.ParseStandard(s)
+	sched, err := cron.ParseStandard(s)
+	if err == nil && sched.Next(time.Now()).IsZero() { // 30 February
+		return nil, errors.New("there is no such date")
+	}
+	return sched, err
 }

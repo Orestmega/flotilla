@@ -91,6 +91,7 @@ func (c *CronJobController) reconcile(cj *api.CronJob, jobs []*api.Job) error {
 	sched, err := api.ParseSchedule(cj.Spec.Schedule)
 	if err != nil {
 		st.Message = "invalid schedule: " + err.Error()
+		st.NextScheduleTime = nil
 		return c.saveStatus(cj, st)
 	}
 	if cj.Spec.Suspend {
@@ -100,7 +101,7 @@ func (c *CronJobController) reconcile(cj *api.CronJob, jobs []*api.Job) error {
 
 	last := cj.Metadata.CreationTimestamp
 	if st.LastScheduleTime != nil {
-		last = *st.LastScheduleTime
+		last = maxTime(last, *st.LastScheduleTime)
 	}
 	next := sched.Next(last)
 	if !now.Before(next) {
