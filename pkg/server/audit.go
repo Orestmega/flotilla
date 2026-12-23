@@ -26,6 +26,14 @@ func (cp *ControlPlane) auditRequests(next http.Handler) http.Handler {
 		if e.UserKind == auth.KindSystem && strings.HasPrefix(r.UserAgent(), agent.AgentUserAgent) {
 			return // an agent doing its routine work
 		}
+		if action == "apply" {
+			// One manifest can change many objects, and it can fail halfway.
+			// Each change belongs to the history of its object.
+			for _, part := range e.Parts() {
+				cp.audit.Record(part)
+			}
+			return
+		}
 		e.Code = rec.code
 		e.Allowed = rec.code != http.StatusForbidden
 		switch {

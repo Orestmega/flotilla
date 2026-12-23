@@ -41,6 +41,26 @@ type Entry struct {
 	Code     int       `json:"code"`             // HTTP status of the request
 	Allowed  bool      `json:"allowed"`          // false when the role did not allow it
 	IP       string    `json:"ip,omitempty"`
+
+	parts []Entry
+}
+
+// AddPart notes what a request that changes many objects did to one of
+// them. It does nothing if the request is not being recorded (e is nil).
+func (e *Entry) AddPart(p Entry) {
+	if e != nil {
+		e.parts = append(e.parts, p)
+	}
+}
+
+// Parts returns an entry for every object noted with AddPart.
+func (e *Entry) Parts() []Entry {
+	out := make([]Entry, len(e.parts))
+	for i, p := range e.parts {
+		p.UserKind, p.User, p.Action, p.IP = e.UserKind, e.User, e.Action, e.IP
+		out[i] = p
+	}
+	return out
 }
 
 // limit shortens the texts callers can choose. The log has a maximum size,

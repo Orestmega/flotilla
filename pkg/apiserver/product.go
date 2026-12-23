@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"runtime"
 	"strconv"
-	"strings"
 
 	"github.com/Orestmega/flotilla/internal/version"
 	"github.com/Orestmega/flotilla/pkg/api"
@@ -45,18 +44,18 @@ func (s *Server) handleApply(w http.ResponseWriter, r *http.Request) {
 	failed := false
 	for _, obj := range objs {
 		res := ApplyResult{Kind: obj.GetKind(), Name: obj.GetObjectMeta().Name}
-		res.Action, err = s.applyObject(access, obj)
+		var change string
+		res.Action, change, err = s.applyObject(access, obj)
+		denied := errors.Is(err, errForbidden)
 		if err != nil {
 			failed = true
 			res.Action, res.Error = "failed", err.Error()
 		}
 		results = append(results, res)
+		if denied || err == nil && res.Action != "unchanged" {
+			noteApplied(r, obj, change, !denied)
+		}
 	}
-	summary := make([]string, 0, len(results))
-	for _, res := range results {
-		summary = append(summary, strings.ToLower(res.Kind)+"/"+res.Name+" "+res.Action)
-	}
-	note(r, "", "", strings.Join(summary, ", "))
 	code := http.StatusOK
 	if failed {
 		code = http.StatusUnprocessableEntity
@@ -64,44 +63,52 @@ func (s *Server) handleApply(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, code, map[string]any{"results": results})
 }
 
+// errForbidden is part of every error that means a missing permission.
+var errForbidden = errors.New("forbidden")
+
 // errDenied describes a refused part of an apply.
 func errDenied(verb, resource, project string) error {
 	where := "in the cluster"
 	if project != "" {
 		where = "in project " + project
 	}
-	return fmt.Errorf("forbidden: you may not %s %s %s", verb, resource, where)
+	return fmt.Errorf("%w: you may not %s %s %s", errForbidden, verb, resource, where)
 }
 
-func (s *Server) applyObject(access Checker, obj api.Object) (string, error) {
+// applyObject creates or updates obj. It returns what it did and, for an
+// update, a description of the change.
+func (s *Server) applyObject(access Checker, obj api.Object) (action, change string, err error) {
 	ri, _ := api.LookupResource(obj.GetKind())
 	project := api.ProjectOf(obj.GetObjectMeta())
 	cur := ri.New()
-	err := s.store.Get(ri.Kind, obj.GetObjectMeta().Name, cur)
+	err = s.store.Get(ri.Kind, obj.GetObjectMeta().Name, cur)
 	if errors.Is(err, store.ErrNotFound) {
 		if !access.Allowed("create", ri.Plural, project) {
-			return "", errDenied("create", ri.Plural, project)
+			return "", "", errDenied("create", ri.Plural, project)
 		}
 		if err := s.admit(access, obj); err != nil {
-			return "", err
+			return "", "", err
 		}
-		return "created", s.createObject(obj)
+		return "created", "", s.createObject(obj)
 	}
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	if old := api.ProjectOf(cur.GetObjectMeta()); !access.Allowed("update", ri.Plural, old) || !access.Allowed("update", ri.Plural, project) {
-		return "", errDenied("update", ri.Plural, project)
+		return "", "", errDenied("update", ri.Plural, project)
 	}
 	if err := s.admit(access, obj); err != nil {
-		return "", err
+		return "", "", err
+	}
+	if err := s.open(cur); err != nil {
+		return "", "", err
 	}
 	obj.GetObjectMeta().ResourceVersion = 0 // last write wins
 	_, changed, err := s.updateObject(obj)
 	if !changed {
-		return "unchanged", err
+		return "unchanged", "", err
 	}
-	return "configured", err
+	return "configured", describeChange(cur, obj), err
 }
 
 // DemoName is the name of the deployment and service created by POST /api/v1/demo.
@@ -165,7 +172,7 @@ func (s *Server) handleDemo(w http.ResponseWriter, r *http.Request) {
 		writeStoreError(w, err)
 		return
 	}
-	if _, err := s.applyObject(allowAll{}, svc); err != nil {
+	if _, _, err := s.applyObject(allowAll{}, svc); err != nil {
 		writeStoreError(w, err)
 		return
 	}

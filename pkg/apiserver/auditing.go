@@ -31,6 +31,19 @@ func note(r *http.Request, name, project, detail string) {
 	}
 }
 
+// noteApplied adds what an apply did to one object of its manifest.
+func noteApplied(r *http.Request, obj api.Object, change string, allowed bool) {
+	ri, _ := api.LookupResource(obj.GetKind())
+	meta := obj.GetObjectMeta()
+	code := http.StatusOK
+	if !allowed {
+		code = http.StatusForbidden
+	}
+	audit.From(r.Context()).AddPart(audit.Entry{
+		Resource: ri.Plural, Name: meta.Name, Project: api.ProjectOf(meta), Detail: change, Code: code, Allowed: allowed,
+	})
+}
+
 // handleAudit lists the audit log: GET /api/v1/audit?user=&resource=&name=&limit=
 func (s *Server) handleAudit(w http.ResponseWriter, r *http.Request) {
 	if !s.authorize(w, r, "list", "audit", "") {

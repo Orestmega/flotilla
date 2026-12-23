@@ -2,13 +2,17 @@ package server
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/Orestmega/flotilla/pkg/api"
 	"github.com/Orestmega/flotilla/pkg/audit"
+	"github.com/Orestmega/flotilla/pkg/auth"
 	"github.com/Orestmega/flotilla/pkg/client"
 )
 
@@ -67,5 +71,71 @@ func TestAuditLogHasNoMistypedPasswords(t *testing.T) {
 	}
 	if strings.Contains(p.auditFile(), "hunter2") {
 		t.Error("the log contains what was typed")
+	}
+}
+
+// apply sends a manifest the way the YAML editor does.
+func (p *people) apply(user, manifest string) int {
+	p.t.Helper()
+	req, err := http.NewRequest(http.MethodPost, p.base+"/api/v1/apply", strings.NewReader(manifest))
+	p.must(err)
+	bearer(p.token(user))(req)
+	resp, err := http.DefaultClient.Do(req)
+	p.must(err)
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, resp.Body)
+	return resp.StatusCode
+}
+
+// A manifest can change many objects. Each has to be in the log, also if
+// another part of the manifest fails: otherwise one invalid document at the
+// end would hide all the changes before it.
+func TestAuditRecordsEveryAppliedObject(t *testing.T) {
+	p := newPeople(t)
+	p.add("dev", api.RoleEdit, "shop")
+	const (
+		web = "kind: Deployment\nmetadata: {name: web, labels: {flotilla.io/project: shop}}\n" +
+			"spec: {replicas: 1, template: {spec: {command: [sleep, '9']}}}\n---\n"
+		same   = "kind: ConfigMap\nmetadata: {name: same, labels: {flotilla.io/project: shop}}\ndata: {a: b}\n---\n"
+		secret = "kind: Secret\nmetadata: {name: db, labels: {flotilla.io/project: shop}}\ndata: {password: hunter2}\n---\n"
+	)
+	if code := p.apply("dev", web+same+secret); code != http.StatusOK {
+		t.Fatalf("first apply: %d", code)
+	}
+	code := p.apply("dev", strings.Replace(web, "replicas: 1", "replicas: 3", 1)+same+
+		strings.Replace(secret, "hunter2", "hunter3", 1)+
+		"kind: ConfigMap\nmetadata: {name: other, labels: {flotilla.io/project: bank}}\ndata: {a: b}\n---\n"+
+		"kind: Service\nmetadata: {name: broken, labels: {flotilla.io/project: shop}}\nspec: {ports: []}\n")
+	if code != http.StatusUnprocessableEntity {
+		t.Fatalf("second apply: %d", code)
+	}
+
+	type line struct {
+		what, project, detail string
+		code                  int
+	}
+	want := []line{ // newest first
+		{"configmaps/other", "bank", "", http.StatusForbidden},
+		{"secrets/db", "shop", "password changed", http.StatusOK},
+		{"deployments/web", "shop", "replicas: 1 → 3", http.StatusOK},
+		{"secrets/db", "shop", "", http.StatusOK},
+		{"configmaps/same", "shop", "", http.StatusOK},
+		{"deployments/web", "shop", "", http.StatusOK},
+	}
+	var got []line
+	for _, e := range p.audited(audit.Query{User: "dev"}) {
+		if e.Action != "apply" {
+			continue
+		}
+		if e.Allowed != (e.Code != http.StatusForbidden) || e.IP == "" || e.UserKind != auth.KindUser {
+			t.Errorf("incomplete entry %+v", e)
+		}
+		got = append(got, line{e.Resource + "/" + e.Name, e.Project, e.Detail, e.Code})
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("got\n%v\nwant\n%v", got, want)
+	}
+	if strings.Contains(p.auditFile(), "hunter") {
+		t.Error("the log contains the value of a secret")
 	}
 }

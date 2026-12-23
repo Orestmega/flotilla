@@ -611,7 +611,7 @@ func writeStoreError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusConflict, "Conflict", err.Error())
 	case api.IsValidationError(err):
 		writeError(w, http.StatusUnprocessableEntity, "Invalid", err.Error())
-	case errors.Is(err, errBuiltin), errors.Is(err, errEscalation):
+	case errors.Is(err, errBuiltin), errors.Is(err, errForbidden):
 		writeError(w, http.StatusForbidden, "Forbidden", err.Error())
 	default:
 		writeError(w, http.StatusInternalServerError, "InternalError", err.Error())

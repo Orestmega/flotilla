@@ -133,7 +133,7 @@ func (s *Server) keepAdmin(kind, name string, next api.Object, change func() err
 
 // errEscalation is returned for roles and bindings that would give somebody
 // more rights than the caller has.
-var errEscalation = errors.New("forbidden: this would give more rights than you have yourself")
+var errEscalation = fmt.Errorf("%w: this would give more rights than you have yourself", errForbidden)
 
 // admit looks at the content of an object that the caller may create or
 // update as such. It removes or refuses what the caller has no right to.
