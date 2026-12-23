@@ -27,7 +27,7 @@ export function render(root) {
   };
   const eventSearch = search(), auditSearch = search();
   const type = choice(t("events.type"), t("events.allTypes"), [["Warning", t("events.onlyWarnings")]]);
-  const kind = choice(t("events.object"), t("events.allObjects"), KINDS.map((k) => [k, t("kind." + k, {}, k)]));
+  const kind = choice(t("events.object"), t("events.allObjects"), KINDS.map((k) => [k, k === "DaemonSet" ? t("events.kindDaemon") : t("kind." + k, {}, k)]));
   const eventTools = tools(eventSearch, type, kind), auditTools = tools(auditSearch);
 
   function systemTab() {

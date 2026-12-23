@@ -18,6 +18,14 @@ test("schedules are described in words", () => {
     ["30 9 * * 1-5", "у будні о 09:30", "on weekdays at 09:30"],
     ["0 9 * * 1", "щопонеділка о 09:00", "every Monday at 09:00"],
     ["0 9 * * 5", "щоп'ятниці о 09:00", "every Friday at 09:00"],
+    ["0 9 * * 1,3", "щопонеділка та щосереди о 09:00", "every Monday and Wednesday at 09:00"],
+    ["0 9 * * 5,1,3", "щопонеділка, щосереди та щоп'ятниці о 09:00", "every Monday, Wednesday and Friday at 09:00"],
+    ["0 10 * * 0,6", "щосуботи та щонеділі о 10:00", "every Saturday and Sunday at 10:00"],
+    ["0 10 * * tue-thu", "щовівторка, щосереди та щочетверга о 10:00", "every Tuesday, Wednesday and Thursday at 10:00"],
+    ["0 9 * * MON-FRI", "у будні о 09:00", "on weekdays at 09:00"],
+    ["0 9 * * 0-6", "щодня о 09:00", "every day at 09:00"],
+    ["30 20,8 * * *", "щодня о 08:30 та 20:30", "every day at 08:30 and 20:30"],
+    ["0 8,20 * * 1-5", "у будні о 08:00 та 20:00", "on weekdays at 08:00 and 20:00"],
     ["0 0 1 * *", "1-го числа щомісяця о 00:00", "on day 1 of every month at 00:00"],
     ["@daily", "щодня опівночі", "every day at midnight"],
     ["@every 1m", "щохвилини", "every minute"],
@@ -30,7 +38,11 @@ test("schedules are described in words", () => {
 });
 
 test("a schedule that has no simple description is shown as it is", () => {
-  for (const cron of ["0 9 * * 1,3", "0 9 1 * 1", "75 * * * *", "0 25 * * *", "0 9 * * 7", "0 0 0 * *", "0 0 1 6 *", "daily", ""]) {
+  const odd = [
+    "0 9 1 * 1", "75 * * * *", "0 25 * * *", "0 9 * * 7", "0 9 * * 1,8", "0 9 * * fri-mon", "0 9 * * day", "0 9 * * 1-2-3", "0 9 * * 1,", "0 8,25 * * *",
+    "0 9-17 * * *", "0 1,2,3,4,5 * * *", "0 0 0 * *", "0 0 1,15 * *", "0 0 1 6 *", "daily", "",
+  ];
+  for (const cron of odd) {
     assert.equal(describeSchedule(cron), cron);
   }
   assert.equal(describeSchedule(undefined), "");

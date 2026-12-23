@@ -68,7 +68,7 @@ export const extra = {
     "cron.everyMinute": "every minute", "cron.everyNMinutes": "every {n} {n|minute|minutes}", "cron.everyNHours": "every {n} {n|hour|hours}", "cron.hourly": "every hour",
     "cron.hourlyAt": "every hour at minute {n}", "cron.daily": "every day at midnight", "cron.dailyAt": "every day at {time}", "cron.weekdaysAt": "on weekdays at {time}",
     "cron.weeklyAt": "every {day} at {time}", "cron.weekly": "every week", "cron.monthly": "every month", "cron.yearly": "every year",
-    "cron.monthlyAt": "on day {day} of every month at {time}", "cron.every": "every {d}",
+    "cron.monthlyAt": "on day {day} of every month at {time}", "cron.every": "every {d}", "cron.and": " and ",
     "cron.day0": "Sunday", "cron.day1": "Monday", "cron.day2": "Tuesday", "cron.day3": "Wednesday", "cron.day4": "Thursday", "cron.day5": "Friday", "cron.day6": "Saturday",
 
     "jobs.subtitle": "Scripts that run once or on a schedule: backups, reports, imports, reminders…",
@@ -209,7 +209,7 @@ export const extra = {
     "cron.everyMinute": "щохвилини", "cron.everyNMinutes": "{n|кожну|кожні|кожні} {n} {n|хвилину|хвилини|хвилин}", "cron.everyNHours": "{n|кожну|кожні|кожні} {n} {n|годину|години|годин}", "cron.hourly": "щогодини",
     "cron.hourlyAt": "щогодини на {n}-й хвилині", "cron.daily": "щодня опівночі", "cron.dailyAt": "щодня о {time}", "cron.weekdaysAt": "у будні о {time}",
     "cron.weeklyAt": "{day} о {time}", "cron.weekly": "щотижня", "cron.monthly": "щомісяця", "cron.yearly": "щороку",
-    "cron.monthlyAt": "{day}-го числа щомісяця о {time}", "cron.every": "раз на {d}",
+    "cron.monthlyAt": "{day}-го числа щомісяця о {time}", "cron.every": "раз на {d}", "cron.and": " та ",
     "cron.day0": "щонеділі", "cron.day1": "щопонеділка", "cron.day2": "щовівторка", "cron.day3": "щосереди", "cron.day4": "щочетверга", "cron.day5": "щоп'ятниці", "cron.day6": "щосуботи",
 
     "jobs.subtitle": "Скрипти, що виконуються один раз або за розкладом: резервні копії, звіти, імпорт даних, нагадування…",

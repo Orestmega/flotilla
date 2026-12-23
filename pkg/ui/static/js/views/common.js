@@ -349,6 +349,22 @@ export async function askAndDelete({ title, message, path, said, to }) {
 /** Where a service can be opened, as a link in a new tab. */
 export const addressLink = (port) => h("a", { href: serviceURL(port), target: "_blank", rel: "noopener", class: "ext" }, `${location.hostname}:${port}`, icon("external", 12));
 
+const WEEKDAYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
+
+/** "1,3" or "mon-wed" → numbers of the days, Monday first; undefined when it is something else. */
+function cronWeekdays(text) {
+  const days = new Set();
+  for (const part of text.toLowerCase().split(",")) {
+    const [, from, to = from] = /^([0-6]|[a-z]{3})(?:-([0-6]|[a-z]{3}))?$/.exec(part) || [];
+    const [first, last] = [from, to].map((d) => (/^\d$/.test(d) ? Number(d) : WEEKDAYS.indexOf(d)));
+    if (first < 0 || last < first) return undefined;
+    for (let d = first; d <= last; d++) days.add(d);
+  }
+  return [...days].sort((a, b) => ((a + 6) % 7) - ((b + 6) % 7));
+}
+
+const inWords = (list) => (list.length > 1 ? list.slice(0, -1).join(", ") + t("cron.and") : "") + list.slice(-1);
+
 /** Human description of common cron schedules; any other one is shown as it is. */
 export function describeSchedule(s) {
   s = (s || "").trim();
@@ -373,13 +389,16 @@ export function describeSchedule(s) {
   }
   if (!number(min, 0, 59) || mon !== "*") return s;
   if (anyDay && step(hour)) return step(hour) === 1 ? t("cron.hourly") : t("cron.everyNHours", { n: step(hour) });
-  if (!number(hour, 0, 23)) return s;
-  const time = `${hour.padStart(2, "0")}:${min.padStart(2, "0")}`;
+  const hours = [...new Set(hour.split(","))];
+  if (hours.length > 4 || !hours.every((v) => number(v, 0, 23))) return s;
+  const time = inWords(hours.sort((a, b) => a - b).map((v) => `${v.padStart(2, "0")}:${min.padStart(2, "0")}`));
   if (anyDay) return t("cron.dailyAt", { time });
-  if (dom === "*" && dow === "1-5") return t("cron.weekdaysAt", { time });
-  if (dom === "*" && number(dow, 0, 6)) return t("cron.weeklyAt", { day: t("cron.day" + Number(dow)), time });
-  if (dow === "*" && number(dom, 1, 31)) return t("cron.monthlyAt", { day: Number(dom), time });
-  return s;
+  if (dow === "*") return number(dom, 1, 31) ? t("cron.monthlyAt", { day: Number(dom), time }) : s;
+  const days = dom === "*" && cronWeekdays(dow);
+  if (!days) return s;
+  if (days.length === 7) return t("cron.dailyAt", { time });
+  if (String(days) === "1,2,3,4,5") return t("cron.weekdaysAt", { time });
+  return t("cron.weeklyAt", { day: inWords(days.map((d) => t("cron.day" + d))), time });
 }
 
 // ------------------------------------------------------------ audit log

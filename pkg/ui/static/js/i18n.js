@@ -53,7 +53,7 @@ export const dict = {
     "events.none": "No events yet.", "events.when": "When", "events.type": "Type", "events.reason": "What happened",
     "events.object": "Object", "events.message": "Details", "events.warning": "Warning", "events.normal": "Info",
     "events.subtitle": "Everything that happened recently: starts, restarts, failures, rollouts.",
-    "events.allTypes": "All types", "events.onlyWarnings": "Only warnings", "events.allObjects": "All objects",
+    "events.allTypes": "All types", "events.onlyWarnings": "Only warnings", "events.allObjects": "All objects", "events.kindDaemon": "App (on every computer)",
 
     "kind.Deployment": "App", "kind.Pod": "Instance", "kind.Service": "Service", "kind.Node": "Computer", "kind.ReplicaSet": "Version",
 
@@ -266,7 +266,7 @@ export const dict = {
     "events.none": "Подій поки немає.", "events.when": "Коли", "events.type": "Тип", "events.reason": "Що сталося",
     "events.object": "Об'єкт", "events.message": "Деталі", "events.warning": "Попередження", "events.normal": "Інфо",
     "events.subtitle": "Усе, що відбувалося нещодавно: запуски, перезапуски, збої, оновлення.",
-    "events.allTypes": "Усі типи", "events.onlyWarnings": "Лише попередження", "events.allObjects": "Усі об'єкти",
+    "events.allTypes": "Усі типи", "events.onlyWarnings": "Лише попередження", "events.allObjects": "Усі об'єкти", "events.kindDaemon": "Застосунок (на кожному комп'ютері)",
 
     "kind.Deployment": "Застосунок", "kind.Pod": "Екземпляр", "kind.Service": "Сервіс", "kind.Node": "Комп'ютер", "kind.ReplicaSet": "Версія",
 
