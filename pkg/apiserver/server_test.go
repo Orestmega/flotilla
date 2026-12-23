@@ -162,6 +162,51 @@ func TestNodeHeartbeat(t *testing.T) {
 	}
 }
 
+func TestNodeMachineTotals(t *testing.T) {
+	c, _ := setup(t)
+	ctx := context.Background()
+	machine := api.ResourceList{CPU: 16000, Memory: 32 << 30}
+	node := &api.Node{Metadata: api.ObjectMeta{Name: "n1"}, Status: api.NodeStatus{
+		Capacity: api.ResourceList{CPU: 2000, Memory: 4 << 30}, Machine: machine,
+	}}
+	if err := c.Create(ctx, "nodes", node, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.UpdateStatus(ctx, "nodes", "n1", node, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	// Editing the node (labels, cordon) must not lose what the agent said.
+	var got api.Node
+	if err := c.Get(ctx, "nodes", "n1", &got); err != nil {
+		t.Fatal(err)
+	}
+	got.Spec.Unschedulable = true
+	got.Status = api.NodeStatus{}
+	if err := c.Update(ctx, "nodes", "n1", &got, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Status.Machine != machine {
+		t.Fatalf("machine = %+v after an update, want %+v", got.Status.Machine, machine)
+	}
+
+	// The dashboard falls back to the capacity when the field is missing,
+	// so an agent that does not know it must leave it out, not send zeros.
+	node.Status.Machine = api.ResourceList{}
+	var raw struct{ Status map[string]any }
+	if err := c.UpdateStatus(ctx, "nodes", "n1", node, &raw); err != nil {
+		t.Fatal(err)
+	}
+	if v, ok := raw.Status["machine"]; ok || raw.Status["capacity"] == nil {
+		t.Fatalf("machine = %v (present: %v) in %v", v, ok, raw.Status)
+	}
+
+	node.Status.Machine.CPU = -1
+	if err := c.UpdateStatus(ctx, "nodes", "n1", node, nil); err == nil {
+		t.Error("a negative total was accepted")
+	}
+}
+
 func TestScaleRestartRollback(t *testing.T) {
 	c, s := setup(t)
 	ctx := context.Background()

@@ -56,6 +56,9 @@ func Validate(obj Object) error {
 		if o.Status.Capacity.CPU < 0 || o.Status.Capacity.Memory < 0 {
 			v.addf("status.capacity: must not be negative")
 		}
+		if o.Status.Machine.CPU < 0 || o.Status.Machine.Memory < 0 {
+			v.addf("status.machine: must not be negative")
+		}
 	case *Pod:
 		validatePodSpec(v, "spec", &o.Spec)
 	case *ReplicaSet:

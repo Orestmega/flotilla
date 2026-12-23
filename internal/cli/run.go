@@ -132,7 +132,7 @@ func newAgentCommand() *cobra.Command {
 	f.StringVar(&name, "name", sanitizeNodeName(hostname), "node name")
 	f.StringVar(&labels, "labels", "", "node labels, e.g. zone=a,disk=ssd")
 	f.StringVar(&cpu, "cpu", "", "CPU available to apps, e.g. 2 or 1500m (default: all cores)")
-	f.StringVar(&memory, "memory", "4Gi", "memory available to apps")
+	f.StringVar(&memory, "memory", "", "memory available to apps, e.g. 8Gi (default: all memory)")
 	f.StringVar(&hostIP, "host-ip", "", "IP address the apps are reachable on (default: detected)")
 	f.StringVar(&listen, "listen", "", "address of the agent API (default: <host-ip>:<random port>)")
 	f.StringVar(&dataDir, "data-dir", "", "directory for app logs (default: temp dir)")

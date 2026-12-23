@@ -73,7 +73,10 @@ func describe(cmd *cobra.Command, c *client.Client, w io.Writer, obj api.Object)
 		kv(w, "OS/Arch", o.Status.OS+"/"+o.Status.Arch)
 		kv(w, "Agent Version", o.Status.AgentVersion)
 		kv(w, "Last Heartbeat", humanAge(o.Status.LastHeartbeat)+" ago")
-		kv(w, "Capacity", fmt.Sprintf("cpu=%s memory=%s", o.Status.Capacity.CPU, o.Status.Capacity.Memory))
+		if total := o.Status.Machine; total != (api.ResourceList{}) { // older agents don't report it
+			kv(w, "Machine", fmt.Sprintf("cpu=%s memory=%s", total.CPU, total.Memory.HumanString()))
+		}
+		kv(w, "Capacity", fmt.Sprintf("cpu=%s memory=%s (offered to apps)", o.Status.Capacity.CPU, o.Status.Capacity.Memory.HumanString()))
 		pods, _ := listPods(cmd, c, client.ListOptions{NodeName: m.Name})
 		var used api.ResourceList
 		fmt.Fprintln(w, "Pods:")

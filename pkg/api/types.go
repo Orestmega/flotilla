@@ -110,7 +110,11 @@ type NodeStatus struct {
 	// (reported over the already authenticated, encrypted connection).
 	APICertSHA256 string       `json:"apiCertSHA256,omitempty"`
 	HostIP        string       `json:"hostIP,omitempty"` // address workloads are reachable on
-	Capacity      ResourceList `json:"capacity"`
+	Capacity      ResourceList `json:"capacity"`         // offered to apps
+	// Machine is everything the computer has. Capacity can be limited to a
+	// part of it, but usage is measured for the whole computer, so that is
+	// what it must be compared with. Missing when an older agent reports.
+	Machine       ResourceList `json:"machine,omitzero"`
 	LastHeartbeat time.Time    `json:"lastHeartbeat"`
 	AgentVersion  string       `json:"agentVersion,omitempty"`
 	OS            string       `json:"os,omitempty"`

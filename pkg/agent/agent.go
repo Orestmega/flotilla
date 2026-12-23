@@ -20,6 +20,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Orestmega/flotilla/internal/sysinfo"
 	"github.com/Orestmega/flotilla/internal/version"
 	"github.com/Orestmega/flotilla/pkg/api"
 	"github.com/Orestmega/flotilla/pkg/client"
@@ -31,10 +32,10 @@ type Config struct {
 	Server            string
 	NodeName          string
 	Labels            map[string]string
-	CPU               api.CPU
-	Memory            api.Memory
-	HostIP            string // address the workloads are reachable on
-	ListenAddr        string // agent API (logs); port 0 picks a free port
+	CPU               api.CPU    // offered to apps; 0 = all cores
+	Memory            api.Memory // offered to apps; 0 = all memory
+	HostIP            string     // address the workloads are reachable on
+	ListenAddr        string     // agent API (logs); port 0 picks a free port
 	DataDir           string
 	PortRangeStart    int
 	PortRangeEnd      int
@@ -72,12 +73,22 @@ func (c *Config) setDefaults() {
 	if c.ResyncInterval == 0 {
 		c.ResyncInterval = 5 * time.Second
 	}
+	machine := machineResources()
 	if c.CPU == 0 {
-		c.CPU = api.CPU(runtime.NumCPU() * 1000)
+		c.CPU = machine.CPU
 	}
 	if c.Memory == 0 {
-		c.Memory = 4 << 30
+		c.Memory = machine.Memory
 	}
+	if c.Memory == 0 {
+		c.Memory = 4 << 30 // this system does not tell how much it has
+	}
+}
+
+// machineResources returns what the whole computer has. The memory is 0 if
+// it cannot be determined.
+func machineResources() api.ResourceList {
+	return api.ResourceList{CPU: api.CPU(runtime.NumCPU() * 1000), Memory: api.Memory(sysinfo.TotalMemory())}
 }
 
 // Agent runs pods on one node.
@@ -202,6 +213,7 @@ func (a *Agent) nodeStatus() api.NodeStatus {
 		APICertSHA256: a.certFP,
 		HostIP:        a.cfg.HostIP,
 		Capacity:      api.ResourceList{CPU: a.cfg.CPU, Memory: a.cfg.Memory},
+		Machine:       machineResources(),
 		AgentVersion:  version.Version,
 		OS:            runtime.GOOS,
 		Arch:          runtime.GOARCH,

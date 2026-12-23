@@ -19,7 +19,6 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/Orestmega/flotilla/internal/logging"
-	"github.com/Orestmega/flotilla/internal/sysinfo"
 	"github.com/Orestmega/flotilla/internal/version"
 	"github.com/Orestmega/flotilla/pkg/agent"
 	"github.com/Orestmega/flotilla/pkg/api"
@@ -178,24 +177,14 @@ func localNodeConfig(o *upOptions, cp *server.ControlPlane) (agent.Config, error
 		h, _ := os.Hostname()
 		name = sanitizeNodeName(h)
 	}
-	cpu := api.CPU(runtime.NumCPU() * 1000)
-	if o.cpu != "" {
-		v, err := api.ParseCPU(o.cpu)
-		if err != nil {
-			return agent.Config{}, err
-		}
-		cpu = v
+	// Not set = 0 = everything the computer has.
+	cpu, err := api.ParseCPU(o.cpu)
+	if err != nil {
+		return agent.Config{}, err
 	}
-	mem := api.Memory(sysinfo.TotalMemory())
-	if o.memory != "" {
-		v, err := api.ParseMemory(o.memory)
-		if err != nil {
-			return agent.Config{}, err
-		}
-		mem = v
-	}
-	if mem == 0 {
-		mem = 4 << 30
+	mem, err := api.ParseMemory(o.memory)
+	if err != nil {
+		return agent.Config{}, err
 	}
 	hostIP := "127.0.0.1"
 	if o.remote {
