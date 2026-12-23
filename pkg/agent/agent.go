@@ -61,9 +61,6 @@ func (c *Config) setDefaults() {
 	if c.Token == nil {
 		c.Token = func() string { return "" }
 	}
-	if c.DataDir == "" {
-		c.DataDir = filepath.Join(os.TempDir(), "flotilla-agent-"+c.NodeName)
-	}
 	if c.PortRangeStart == 0 {
 		c.PortRangeStart, c.PortRangeEnd = 20000, 29999
 	}
@@ -118,6 +115,9 @@ func New(cfg Config, log *slog.Logger) (*Agent, error) {
 	if cfg.Server == "" {
 		return nil, errors.New("server address is required")
 	}
+	if cfg.DataDir == "" {
+		return nil, errors.New("data directory is required")
+	}
 	cfg.setDefaults()
 	logDir := filepath.Join(cfg.DataDir, "logs")
 	if err := os.MkdirAll(logDir, 0o755); err != nil {
@@ -165,7 +165,7 @@ func (a *Agent) Run(ctx context.Context) error {
 	defer srv.Close()
 
 	a.log.Info("agent starting", "node", a.cfg.NodeName, "server", a.cfg.Server, "api", a.addr,
-		"cpu", a.cfg.CPU.String(), "memory", a.cfg.Memory.String())
+		"cpu", a.cfg.CPU.String(), "memory", a.cfg.Memory.String(), "data", a.cfg.DataDir)
 
 	if err := a.register(ctx); err != nil {
 		return err

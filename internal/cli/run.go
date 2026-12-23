@@ -128,6 +128,9 @@ func newAgentCommand() *cobra.Command {
 				tok, _ = auth.TokenFile(localDataDir())
 			}
 			cfg.Token = func() string { return tok }
+			if cfg.DataDir == "" {
+				cfg.DataDir = agentDataDir(name, log)
+			}
 			a, err := agent.New(cfg, log)
 			if err != nil {
 				return err
@@ -150,7 +153,7 @@ func newAgentCommand() *cobra.Command {
 	f.StringVar(&memory, "memory", "", "memory available to apps, e.g. 8Gi (default: all memory)")
 	f.StringVar(&hostIP, "host-ip", "", "IP address the apps are reachable on (default: detected)")
 	f.StringVar(&listen, "listen", "", "address of the agent API (default: <host-ip>:<random port>)")
-	f.StringVar(&dataDir, "data-dir", "", "directory for app logs (default: temp dir)")
+	f.StringVar(&dataDir, "data-dir", "", "directory for the logs and persistent folders of apps (default: in flotilla's data directory)")
 	f.StringVar(&portRange, "port-range", "20000-29999", "range of ports given to apps")
 	f.StringVar(&logLevel, "log-level", "info", "log level: debug, info, warn, error")
 	// --server and --token are also persistent root flags; the local ones win.
