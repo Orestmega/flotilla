@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -309,12 +310,22 @@ func buildCommand(pod *api.Pod, env workerEnv, prep *preparation) (*exec.Cmd, er
 		return nil, cmd.Err
 	}
 	cmd.Dir = workDir
-	cmd.Env = os.Environ()
+	cmd.Env = inheritedEnv()
 	for k, v := range vars {
 		cmd.Env = append(cmd.Env, k+"="+v)
 	}
 	setProcAttrs(cmd)
 	return cmd, nil
+}
+
+// inheritedEnv is what programs get from the agent's own environment:
+// everything but its token. That one opens the whole cluster, and apps show
+// their environment on error pages and in logs.
+func inheritedEnv() []string {
+	return slices.DeleteFunc(os.Environ(), func(kv string) bool {
+		name, _, _ := strings.Cut(kv, "=")
+		return strings.EqualFold(name, "FLOTILLA_TOKEN") // case does not matter on Windows
+	})
 }
 
 // shownCommand is the command for the log, as it was written: with $(NAME)

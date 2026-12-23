@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -86,4 +87,48 @@ func TestLogDoesNotShowTheTokenOfARepository(t *testing.T) {
 	if !strings.Contains(log.String(), "127.0.0.1:1/app.git") {
 		t.Errorf("the log does not say which repository was fetched:\n%s", log.String())
 	}
+}
+
+// The agent's token opens the whole cluster. Apps print their environment on
+// error pages and into logs, and they never need this token.
+func TestAppsDoNotGetTheClusterToken(t *testing.T) {
+	t.Setenv("FLOTILLA_TOKEN", "flt_cluster")
+	t.Setenv("OTHER_SETTING", "is-inherited")
+
+	t.Run("app", func(t *testing.T) {
+		a, s := testAgent(t)
+		log := runPod(t, a, s, "env", nil)
+		if strings.Contains(log, "flt_cluster") {
+			t.Error("the app got the cluster token in its environment")
+		}
+		if !strings.Contains(log, "OTHER_SETTING=is-inherited") {
+			t.Error("the app did not get the rest of the environment")
+		}
+	})
+	t.Run("app with a token of its own", func(t *testing.T) {
+		a, s := testAgent(t)
+		log := runPod(t, a, s, "env", func(spec *api.PodSpec) {
+			spec.Env = append(spec.Env, api.EnvVar{Name: "FLOTILLA_TOKEN", Value: "flu_own"})
+		})
+		if !strings.Contains(log, "FLOTILLA_TOKEN=flu_own") {
+			t.Error("a token from the app's own settings must reach it")
+		}
+	})
+	t.Run("build command", func(t *testing.T) {
+		a, _ := testAgent(t)
+		show := "env"
+		if runtime.GOOS == "windows" {
+			show = "set"
+		}
+		var log bytes.Buffer
+		if err := a.build(context.Background(), t.TempDir(), &api.GitSource{Build: show}, &log); err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(log.String(), "flt_cluster") {
+			t.Error("the build command got the cluster token in its environment")
+		}
+		if !strings.Contains(log.String(), "OTHER_SETTING=is-inherited") {
+			t.Error("the build command did not get the rest of the environment")
+		}
+	})
 }

@@ -120,7 +120,7 @@ func runProbe(ctx context.Context, p *api.Probe, ports map[string]int, dir strin
 		return conn.Close()
 	case p.Exec != nil:
 		cmd := exec.CommandContext(ctx, p.Exec.Command[0], p.Exec.Command[1:]...)
-		cmd.Dir = dir
+		cmd.Dir, cmd.Env = dir, inheritedEnv()
 		if out, err := cmd.CombinedOutput(); err != nil {
 			return fmt.Errorf("exec %v: %v: %s", p.Exec.Command, err, text.Shorten(string(out), 200))
 		}

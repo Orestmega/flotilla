@@ -217,7 +217,7 @@ func runLogged(ctx context.Context, logw io.Writer, dir string, name string, arg
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Dir = dir
 	cmd.Stdout, cmd.Stderr = logw, logw
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+	cmd.Env = append(inheritedEnv(), "GIT_TERMINAL_PROMPT=0")
 	if err := cmd.Run(); err != nil {
 		if _, lookErr := exec.LookPath(name); lookErr != nil {
 			return fmt.Errorf("%s is not installed on computer %s", name, hostnameOr("this computer"))
