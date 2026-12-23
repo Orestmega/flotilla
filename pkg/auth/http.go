@@ -253,10 +253,17 @@ type statusResponse struct {
 func (h *HTTP) status(w http.ResponseWriter, r *http.Request) {
 	_, _, ok := h.authenticate(r)
 	needed, user := h.Store.SetupState()
+	local := setupAllowed(r)
+	if !local {
+		// A reset password can only be replaced on the computer running
+		// flotilla. Nobody else needs to know whose it is, and all others
+		// must be able to sign in meanwhile.
+		needed, user = needed && !h.Store.canSignIn(), ""
+	}
 	writeJSON(w, http.StatusOK, statusResponse{
 		Configured:    !needed,
 		Authenticated: ok,
-		SetupAllowed:  setupAllowed(r),
+		SetupAllowed:  local,
 		SetupUser:     user,
 		MinLength:     MinPasswordLength,
 	})

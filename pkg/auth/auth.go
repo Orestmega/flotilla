@@ -407,6 +407,16 @@ func (s *Store) SetupState() (needed bool, user string) {
 	return false, ""
 }
 
+// canSignIn reports whether somebody has a password and may use it.
+func (s *Store) canSignIn() bool {
+	for _, u := range s.load().Users {
+		if u.PasswordHash != "" && !u.Disabled {
+			return true
+		}
+	}
+	return false
+}
+
 // Configured reports whether at least one account can log in.
 func (s *Store) Configured() bool {
 	needed, user := s.SetupState()
