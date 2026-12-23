@@ -38,6 +38,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/Orestmega/flotilla/internal/atomicfile"
 )
 
 const (
@@ -188,9 +190,18 @@ func (r *inviteRecord) info() InviteInfo {
 // Store manages accounts, sessions and tokens.
 type Store struct {
 	path     string
-	mu       sync.Mutex
 	now      func() time.Time
 	migrated bool
+
+	mu   sync.Mutex
+	data *fileData // the file as it was last read; shared, so never changed in place
+	seen fileState // the state of the file at that time; zero = read it again
+}
+
+// fileState tells whether a file changed.
+type fileState struct {
+	modified time.Time
+	size     int64
 }
 
 // Open loads (or creates) the auth file in dataDir.
@@ -280,41 +291,64 @@ func userNames(d *fileData) []string {
 	return names
 }
 
-func (s *Store) read() (fileData, error) {
-	var d fileData
+func (s *Store) read() (*fileData, error) {
+	d := &fileData{}
 	b, err := os.ReadFile(s.path)
 	if errors.Is(err, os.ErrNotExist) {
 		return d, nil
 	}
 	if err != nil {
-		return d, err
+		return nil, err
 	}
-	if err := json.Unmarshal(b, &d); err != nil {
-		return d, fmt.Errorf("parse %s: %w", s.path, err)
+	if err := json.Unmarshal(b, d); err != nil {
+		return nil, fmt.Errorf("parse %s: %w", s.path, err)
 	}
 	return d, nil
 }
 
-func (s *Store) write(d fileData) error {
+func (s *Store) write(d *fileData) error {
 	b, err := json.MarshalIndent(d, "", "  ")
 	if err != nil {
 		return err
 	}
-	tmp := s.path + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, s.path)
+	return atomicfile.Write(s.path, b, 0o600)
 }
 
-func (s *Store) load() fileData {
+// load returns the content of the auth file for reading only. Every request
+// needs it, so the file is read again only when it changed: another process
+// may do that while the server is running ("flotilla reset-password", or
+// somebody with an editor).
+//
+// If the file cannot be read, the last known content stays in use. Taking
+// it for empty would sign out every person and every computer.
+func (s *Store) load() *fileData {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	d, _ := s.read()
-	return d
+	var state fileState
+	if st, err := os.Stat(s.path); err == nil {
+		state = fileState{modified: st.ModTime(), size: st.Size()}
+	}
+	if s.data != nil && state == s.seen && state != (fileState{}) {
+		return s.data
+	}
+	d, err := s.read()
+	if err != nil {
+		if s.data == nil {
+			s.data = &fileData{}
+		}
+		return s.data
+	}
+	s.data, s.seen = d, state
+	if time.Since(state.modified) < 3*time.Second {
+		// File times are coarse (two seconds on a USB stick), so another
+		// change right now could go unnoticed. Look again next time.
+		s.seen = fileState{}
+	}
+	return s.data
 }
 
 // update reads the file, applies fn and writes the result if fn succeeds.
+// It always starts from the file, never from what load remembers.
 func (s *Store) update(fn func(*fileData) error) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -328,10 +362,14 @@ func (s *Store) update(fn func(*fileData) error) error {
 	if d.ServiceAccounts == nil {
 		d.ServiceAccounts = map[string]*serviceAccount{}
 	}
-	if err := fn(&d); err != nil {
+	if err := fn(d); err != nil {
 		return err
 	}
-	return s.write(d)
+	if err := s.write(d); err != nil {
+		return err
+	}
+	s.data, s.seen = d, fileState{}
+	return nil
 }
 
 // ---------------------------------------------------------------- setup
@@ -343,7 +381,7 @@ func (s *Store) SetupState() (needed bool, user string) {
 	if len(d.Users) == 0 {
 		return true, ""
 	}
-	for _, n := range userNames(&d) {
+	for _, n := range userNames(d) {
 		if d.Users[n].PasswordHash == "" {
 			return true, n
 		}
@@ -364,13 +402,14 @@ func (s *Store) Setup(name, password string) (created bool, err error) {
 	if len(password) < MinPasswordLength {
 		return false, ErrPasswordTooShort
 	}
+	hash := hashPassword(password)
 	err = s.update(func(d *fileData) error {
 		if len(d.Users) == 0 {
 			if !ValidName(name) {
 				return ErrBadName
 			}
 			now := s.now().UTC()
-			d.Users[name] = &userRecord{PasswordHash: hashPassword(password), Created: now, LastLogin: &now}
+			d.Users[name] = &userRecord{PasswordHash: hash, Created: now, LastLogin: &now}
 			created = true
 			return nil
 		}
@@ -378,7 +417,7 @@ func (s *Store) Setup(name, password string) (created bool, err error) {
 		if u == nil || u.PasswordHash != "" {
 			return ErrConfigured
 		}
-		u.PasswordHash = hashPassword(password)
+		u.PasswordHash = hash
 		return nil
 	})
 	return created, err
@@ -413,7 +452,7 @@ func (s *Store) Login(name, password string) error {
 func (s *Store) Users() []UserInfo {
 	d := s.load()
 	out := make([]UserInfo, 0, len(d.Users))
-	for _, n := range userNames(&d) {
+	for _, n := range userNames(d) {
 		u := d.Users[n]
 		out = append(out, UserInfo{Name: n, Created: u.Created, LastLogin: u.LastLogin, Disabled: u.Disabled, PasswordReset: u.PasswordHash == ""})
 	}
@@ -434,11 +473,12 @@ func (s *Store) CreateUser(name, password string) error {
 	if len(password) < MinPasswordLength {
 		return ErrPasswordTooShort
 	}
+	hash := hashPassword(password)
 	return s.update(func(d *fileData) error {
 		if d.Users[name] != nil {
 			return ErrExists
 		}
-		d.Users[name] = &userRecord{PasswordHash: hashPassword(password), Created: s.now().UTC()}
+		d.Users[name] = &userRecord{PasswordHash: hash, Created: s.now().UTC()}
 		return nil
 	})
 }
@@ -449,12 +489,13 @@ func (s *Store) SetPassword(name, password string) error {
 	if len(password) < MinPasswordLength {
 		return ErrPasswordTooShort
 	}
+	hash := hashPassword(password)
 	return s.update(func(d *fileData) error {
 		u := d.Users[name]
 		if u == nil {
 			return ErrNotFound
 		}
-		u.PasswordHash = hashPassword(password)
+		u.PasswordHash = hash
 		return nil
 	})
 }
@@ -462,15 +503,23 @@ func (s *Store) SetPassword(name, password string) error {
 // ChangePassword replaces a user's own password after checking the
 // current one.
 func (s *Store) ChangePassword(name, current, next string) error {
+	before := ""
+	if u := s.load().Users[name]; u != nil {
+		before = u.PasswordHash
+	}
+	if !verifyPassword(before, current) {
+		return ErrWrongPassword
+	}
+	if len(next) < MinPasswordLength {
+		return ErrPasswordTooShort
+	}
+	hash := hashPassword(next)
 	return s.update(func(d *fileData) error {
 		u := d.Users[name]
-		if u == nil || !verifyPassword(u.PasswordHash, current) {
-			return ErrWrongPassword
+		if u == nil || u.PasswordHash != before {
+			return ErrWrongPassword // changed by somebody else in the meantime
 		}
-		if len(next) < MinPasswordLength {
-			return ErrPasswordTooShort
-		}
-		u.PasswordHash = hashPassword(next)
+		u.PasswordHash = hash
 		return nil
 	})
 }
@@ -718,6 +767,10 @@ func (s *Store) AcceptInvite(tok, name, password string) (InviteInfo, error) {
 	if len(password) < MinPasswordLength {
 		return InviteInfo{}, ErrPasswordTooShort
 	}
+	if _, ok := s.LookupInvite(tok); !ok {
+		return InviteInfo{}, ErrInviteInvalid // before the expensive part
+	}
+	hash := hashPassword(password)
 	var info InviteInfo
 	err := s.update(func(d *fileData) error {
 		r := findInvite(d.Invites, tok, s.now())
@@ -727,7 +780,7 @@ func (s *Store) AcceptInvite(tok, name, password string) (InviteInfo, error) {
 		if d.Users[name] != nil {
 			return ErrExists
 		}
-		d.Users[name] = &userRecord{PasswordHash: hashPassword(password), Created: s.now().UTC()}
+		d.Users[name] = &userRecord{PasswordHash: hash, Created: s.now().UTC()}
 		info = r.info()
 		out := d.Invites[:0]
 		for _, x := range d.Invites {
@@ -752,7 +805,7 @@ func findInvite(list []*inviteRecord, tok string, now time.Time) *inviteRecord {
 }
 
 func pruneInvites(list []*inviteRecord, now time.Time) []*inviteRecord {
-	out := list[:0]
+	var out []*inviteRecord // a new list: the given one may be shared, see load
 	for _, r := range list {
 		if now.Before(r.Expires) {
 			out = append(out, r)
@@ -815,6 +868,8 @@ func sign(key, payload, passwordHash string) string {
 
 // ---------------------------------------------------------------- helpers
 
+// hashPassword takes about a tenth of a second on purpose, to slow down
+// guessing. Do not call it while holding Store.mu, which every request needs.
 func hashPassword(password string) string {
 	salt := make([]byte, 16)
 	_, _ = rand.Read(salt)
