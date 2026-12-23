@@ -25,6 +25,7 @@ export const dict = {
     "common.delete": "Delete",
 
     "time.s": "{n}s ago", "time.m": "{n} min ago", "time.h": "{n} h ago", "time.d": "{n} d ago",
+    "dur.s": "{n} s", "dur.m": "{n} min", "dur.h": "{n} h", "dur.d": "{n} {n|day|days}",
 
     "nav.overview": "Overview", "nav.apps": "Apps", "nav.pods": "Instances", "nav.services": "Services",
     "nav.nodes": "Computers", "nav.events": "Events", "nav.settings": "Settings", "nav.logout": "Log out",
@@ -242,6 +243,7 @@ export const dict = {
     "common.delete": "Видалити",
 
     "time.s": "{n} с тому", "time.m": "{n} хв тому", "time.h": "{n} год тому", "time.d": "{n} дн тому",
+    "dur.s": "{n} с", "dur.m": "{n} хв", "dur.h": "{n} год", "dur.d": "{n} {n|день|дні|днів}",
 
     "nav.overview": "Огляд", "nav.apps": "Застосунки", "nav.pods": "Екземпляри", "nav.services": "Сервіси",
     "nav.nodes": "Комп'ютери", "nav.events": "Події", "nav.settings": "Налаштування", "nav.logout": "Вийти",
@@ -493,4 +495,27 @@ function plural(value, forms, code) {
   const rule = Number.isFinite(n) ? pluralRules[code].select(n) : "many"; // "?" or "…" instead of a number
   if (code === "en") return rule === "one" ? forms[0] : forms[forms.length - 1];
   return forms[{ one: 0, few: 1, many: 2, other: 3 }[rule]] ?? forms[1] ?? forms[0];
+}
+
+const UNITS = [["d", 86400], ["h", 3600], ["m", 60], ["s", 1]];
+
+/** fmtDuration(192) → "3 хв 12 с": the largest unit and, if it is not zero, the next one. */
+export function fmtDuration(seconds) {
+  const s = Math.max(0, Math.round(seconds));
+  const i = UNITS.findIndex(([, size]) => s >= size);
+  if (i < 0) return t("dur.s", { n: 0 });
+  const [unit, size] = UNITS[i];
+  const [nextUnit, nextSize] = UNITS[i + 1] || [];
+  const rest = nextUnit ? Math.floor((s % size) / nextSize) : 0;
+  return t(`dur.${unit}`, { n: Math.floor(s / size) }) + (rest ? " " + t(`dur.${nextUnit}`, { n: rest }) : "");
+}
+
+const GO_UNITS = { h: 3600, m: 60, s: 1, ms: 1e-3, us: 1e-6, "µs": 1e-6, ns: 1e-9 };
+
+/** goDuration("1m30s") → "1 хв 30 с"; text that is not a Go duration stays as it is. */
+export function goDuration(text) {
+  if (!/^(?:\d+(?:\.\d+)?(?:h|ms|m|s|us|µs|ns))+$/.test(text)) return text;
+  let seconds = 0;
+  for (const [, n, unit] of text.matchAll(/([\d.]+)(h|ms|m|s|us|µs|ns)/g)) seconds += n * GO_UNITS[unit];
+  return fmtDuration(seconds);
 }

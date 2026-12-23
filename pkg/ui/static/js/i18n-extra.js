@@ -9,7 +9,8 @@ export const extra = {
 
     "status.job.Pending": "Waiting", "status.job.Running": "Running", "status.job.Complete": "Done", "status.job.Failed": "Failed",
     "status.pod.Preparing": "Preparing", "status.pod.OOMKilled": "Out of memory",
-    "kind.DaemonSet": "App", "kind.Job": "Job", "kind.CronJob": "Schedule",
+    "kind.DaemonSet": "App", "kind.Job": "Job", "kind.CronJob": "Schedule", "kind.Secret": "Secret", "kind.ConfigMap": "Config", "kind.Ingress": "Route",
+    "kind.Autoscaler": "Autoscaling", "kind.NotificationChannel": "Notification channel", "kind.Project": "Project", "kind.Role": "Role", "kind.RoleBinding": "Role binding",
 
     "overview.templates": "Templates", "overview.cpuUsed": "CPU in use", "overview.memUsed": "Memory in use", "overview.cpuChart": "CPU usage",
     "overview.memChart": "Memory usage", "overview.cores": "{n} {n|core|cores}", "overview.jobFailed": "Job {name} failed. Open it to see the logs.",
@@ -149,7 +150,8 @@ export const extra = {
 
     "status.job.Pending": "Очікує", "status.job.Running": "Виконується", "status.job.Complete": "Готово", "status.job.Failed": "Збій",
     "status.pod.Preparing": "Готується", "status.pod.OOMKilled": "Забракло пам'яті",
-    "kind.DaemonSet": "Застосунок", "kind.Job": "Завдання", "kind.CronJob": "Розклад",
+    "kind.DaemonSet": "Застосунок", "kind.Job": "Завдання", "kind.CronJob": "Розклад", "kind.Secret": "Секрет", "kind.ConfigMap": "Конфіг", "kind.Ingress": "Маршрут",
+    "kind.Autoscaler": "Автомасштабування", "kind.NotificationChannel": "Канал сповіщень", "kind.Project": "Проєкт", "kind.Role": "Роль", "kind.RoleBinding": "Надання ролі",
 
     "overview.templates": "Шаблони", "overview.cpuUsed": "Використано CPU", "overview.memUsed": "Використано пам'яті", "overview.cpuChart": "Навантаження CPU",
     "overview.memChart": "Використання пам'яті", "overview.cores": "{n} {n|ядро|ядра|ядер}", "overview.jobFailed": "Завдання {name} завершилось зі збоєм. Відкрийте його, щоб побачити логи.",
