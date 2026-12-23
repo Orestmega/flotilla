@@ -274,7 +274,7 @@ func ResetPassword(dataDir, name string) (string, error) {
 		if u == nil {
 			return fmt.Errorf("no account named %q (accounts: %s)", name, strings.Join(userNames(d), ", "))
 		}
-		u.PasswordHash = ""
+		u.setPassword(d, name, "")
 		u.Disabled = false
 		d.SessionKey = randomString(32) // log out every session
 		return nil
@@ -483,8 +483,17 @@ func (s *Store) CreateUser(name, password string) error {
 	})
 }
 
-// SetPassword replaces a user's password (by an admin). The user's
-// sessions end because they are bound to the password.
+// setPassword replaces the password and ends everything that was obtained
+// with the old one: sessions, which are bound to it, and the personal tokens
+// of "flotilla login". Nothing lists those tokens, so this is how somebody
+// locks out a lost laptop.
+func (u *userRecord) setPassword(d *fileData, name, hash string) {
+	u.PasswordHash = hash
+	d.Tokens = dropTokens(d.Tokens, KindUser, name)
+}
+
+// SetPassword replaces a user's password (by an admin) and signs the user
+// out everywhere.
 func (s *Store) SetPassword(name, password string) error {
 	if len(password) < MinPasswordLength {
 		return ErrPasswordTooShort
@@ -495,13 +504,13 @@ func (s *Store) SetPassword(name, password string) error {
 		if u == nil {
 			return ErrNotFound
 		}
-		u.PasswordHash = hash
+		u.setPassword(d, name, hash)
 		return nil
 	})
 }
 
 // ChangePassword replaces a user's own password after checking the
-// current one.
+// current one. It signs the user out everywhere.
 func (s *Store) ChangePassword(name, current, next string) error {
 	before := ""
 	if u := s.load().Users[name]; u != nil {
@@ -519,7 +528,7 @@ func (s *Store) ChangePassword(name, current, next string) error {
 		if u == nil || u.PasswordHash != before {
 			return ErrWrongPassword // changed by somebody else in the meantime
 		}
-		u.PasswordHash = hash
+		u.setPassword(d, name, hash)
 		return nil
 	})
 }

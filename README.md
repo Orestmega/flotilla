@@ -191,7 +191,8 @@ namespaces).
   join through a **one-time invite link** that carries a role.
 - **Service accounts** get API tokens for scripts and CI.
 - `flotilla login` gives the CLI a personal token, so commands run with your
-  role. On the flotilla computer itself the CLI still uses the cluster token.
+  role. A new password revokes it. On the flotilla computer itself the CLI
+  still uses the cluster token.
 - Custom roles are plain YAML:
 
 ```yaml
@@ -429,7 +430,8 @@ CI runs everything on Linux, macOS and Windows.
 - **Auth without a database, RBAC like Kubernetes.** Accounts live in a small
   JSON file (passwords hashed with PBKDF2-SHA256, tokens stored as SHA-256).
   Sessions are HMAC-signed cookies bound to the user's password hash, so a
-  password change logs that user out. Mutating requests from cookies need a
+  password change logs that user out (and revokes the user's CLI tokens).
+  Mutating requests from cookies need a
   custom header (CSRF). Roles and bindings are normal API objects, so they can
   be applied from YAML; the dashboard hides what a role cannot do, but every
   check happens on the server.
