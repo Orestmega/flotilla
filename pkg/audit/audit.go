@@ -16,6 +16,8 @@ import (
 	"path/filepath"
 	"sync"
 	"time"
+
+	"github.com/Orestmega/flotilla/internal/text"
 )
 
 const (
@@ -39,6 +41,15 @@ type Entry struct {
 	Code     int       `json:"code"`             // HTTP status of the request
 	Allowed  bool      `json:"allowed"`          // false when the role did not allow it
 	IP       string    `json:"ip,omitempty"`
+}
+
+// limit shortens the texts callers can choose. The log has a maximum size,
+// so a few requests with huge names could push everything else out of it.
+func (e *Entry) limit() {
+	for _, s := range []*string{&e.User, &e.Action, &e.Resource, &e.Name, &e.Project} {
+		*s = text.Shorten(*s, 253) // the longest valid name
+	}
+	e.Detail = text.Shorten(e.Detail, 1000)
 }
 
 // Log is the audit log.
@@ -99,6 +110,7 @@ func (l *Log) Record(e Entry) {
 	if e.Time.IsZero() {
 		e.Time = time.Now().UTC()
 	}
+	e.limit()
 	b, err := json.Marshal(e)
 	if err != nil {
 		return

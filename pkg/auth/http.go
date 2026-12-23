@@ -338,7 +338,7 @@ func (h *HTTP) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name := strings.TrimSpace(strings.ToLower(req.Username))
-	noteActor(r, KindUser, name, "")
+	h.noteSignIn(r, name)
 	if !h.attempt(w, r, name, func() error { return h.Store.Login(name, req.Password) }) {
 		return
 	}
@@ -359,7 +359,7 @@ func (h *HTTP) createUserToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name := strings.TrimSpace(strings.ToLower(req.Username))
-	noteActor(r, KindUser, name, "")
+	h.noteSignIn(r, name)
 	var tok string
 	if !h.attempt(w, r, name, func() (err error) {
 		tok, err = h.Store.CreateUserToken(name, req.Password, req.Label)
@@ -807,6 +807,16 @@ func noteActor(r *http.Request, kind, name, object string) {
 		if object != "" {
 			e.Name = object
 		}
+	}
+}
+
+// noteSignIn records who tries to sign in. If there is no such account, the
+// name is left out: sooner or later somebody types their password there.
+func (h *HTTP) noteSignIn(r *http.Request, name string) {
+	if h.Store.Exists(Identity{Kind: KindUser, Name: name}) {
+		noteActor(r, KindUser, name, "")
+	} else if e := audit.From(r.Context()); e != nil {
+		e.User, e.Detail = "unknown", "no account with this name"
 	}
 }
 

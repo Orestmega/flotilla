@@ -30,8 +30,10 @@ func (cp *ControlPlane) auditRequests(next http.Handler) http.Handler {
 		e.Allowed = rec.code != http.StatusForbidden
 		switch {
 		case rec.code < 300, rec.code == http.StatusForbidden:
-		case action == "login" && (rec.code == http.StatusUnauthorized || rec.code == http.StatusTooManyRequests):
-			// failed sign-ins are worth knowing about
+		case action == "login" && rec.code == http.StatusUnauthorized:
+			// Failed sign-ins are worth knowing about. Those that were
+			// refused unchecked (429) are not: there can be any number of
+			// them, and they would push everything else out of the log.
 		default:
 			return // nothing changed (bad input, conflict, not signed in...)
 		}
