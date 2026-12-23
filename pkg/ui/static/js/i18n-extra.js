@@ -4,7 +4,7 @@ export const extra = {
     "nav.workloads": "Programs", "nav.network": "Network", "nav.configuration": "Configuration", "nav.cluster": "Cluster",
     "nav.jobs": "Jobs", "nav.routes": "Routes", "nav.config": "Config & secrets",
 
-    "palette.actions": "Actions", "palette.hint": "to search", "palette.nothing": "Nothing found", "palette.placeholder": "Search apps, instances, pages or actions…",
+    "palette.actions": "Actions", "palette.nothing": "Nothing found", "palette.placeholder": "Search apps, instances, pages or actions…",
     "palette.search": "Search…", "palette.switchLang": "Switch language", "palette.toggleTheme": "Toggle light / dark theme",
 
     "status.job.Pending": "Waiting", "status.job.Running": "Running", "status.job.Complete": "Done", "status.job.Failed": "Failed",
@@ -13,7 +13,7 @@ export const extra = {
     "kind.Autoscaler": "Autoscaling", "kind.NotificationChannel": "Notification channel", "kind.Project": "Project", "kind.Role": "Role", "kind.RoleBinding": "Role binding",
 
     "overview.templates": "Templates", "overview.cpuUsed": "CPU in use", "overview.memUsed": "Memory in use", "overview.cpuChart": "CPU usage",
-    "overview.memChart": "Memory usage", "overview.cores": "{n} {n|core|cores}", "overview.jobFailed": "Job {name} failed. Open it to see the logs.",
+    "overview.memChart": "Memory usage",
 
     "metrics.usage": "Usage", "metrics.memory": "Memory", "metrics.last30": "last 30 minutes", "metrics.waiting": "Collecting data… the chart appears in a few seconds",
     "metrics.appUsage": "Resource usage (all instances)", "metrics.podUsage": "Resource usage", "metrics.nodeUsage": "Computer load",
@@ -105,7 +105,6 @@ export const extra = {
     "routes.subtitle": "Open apps by name and path through one address, e.g. /api → API, / → website.",
     "routes.new": "New route", "routes.create": "Create routes", "routes.empty": "No routes yet",
     "routes.emptyHint": "Routes let several apps share one address. Publish your apps as services first.",
-    "routes.gatewayOn": "The gateway listens on {addr}: open http://localhost (or the computer's address) to use the routes.",
     "routes.gatewayOff": "The HTTP gateway is not running (ports 80 and 8000 were busy).",
     "routes.host": "Host name", "routes.path": "Path", "routes.service": "Service", "routes.strip": "strip path", "routes.anyHost": "any host",
     "routes.stripHint": "Remove the path before forwarding (/api/users → /users).", "routes.addRoute": "Add route", "routes.rules": "Rules",
@@ -145,7 +144,7 @@ export const extra = {
     "nav.workloads": "Програми", "nav.network": "Мережа", "nav.configuration": "Конфігурація", "nav.cluster": "Кластер",
     "nav.jobs": "Завдання", "nav.routes": "Маршрути", "nav.config": "Конфіги й секрети",
 
-    "palette.actions": "Дії", "palette.hint": "— пошук", "palette.nothing": "Нічого не знайдено", "palette.placeholder": "Пошук застосунків, екземплярів, сторінок і дій…",
+    "palette.actions": "Дії", "palette.nothing": "Нічого не знайдено", "palette.placeholder": "Пошук застосунків, екземплярів, сторінок і дій…",
     "palette.search": "Пошук…", "palette.switchLang": "Змінити мову", "palette.toggleTheme": "Світла / темна тема",
 
     "status.job.Pending": "Очікує", "status.job.Running": "Виконується", "status.job.Complete": "Готово", "status.job.Failed": "Збій",
@@ -154,7 +153,7 @@ export const extra = {
     "kind.Autoscaler": "Автомасштабування", "kind.NotificationChannel": "Канал сповіщень", "kind.Project": "Проєкт", "kind.Role": "Роль", "kind.RoleBinding": "Надання ролі",
 
     "overview.templates": "Шаблони", "overview.cpuUsed": "Використано процесора", "overview.memUsed": "Використано пам'яті", "overview.cpuChart": "Навантаження процесора",
-    "overview.memChart": "Використання пам'яті", "overview.cores": "{n} {n|ядро|ядра|ядер}", "overview.jobFailed": "Завдання {name} завершилося збоєм. Відкрийте його, щоб побачити логи.",
+    "overview.memChart": "Використання пам'яті",
 
     "metrics.usage": "Використання", "metrics.memory": "Пам'ять", "metrics.last30": "останні 30 хвилин", "metrics.waiting": "Збирання даних… графік з'явиться за кілька секунд",
     "metrics.appUsage": "Використання ресурсів (усі екземпляри)", "metrics.podUsage": "Використання ресурсів", "metrics.nodeUsage": "Навантаження комп'ютера",
@@ -246,7 +245,6 @@ export const extra = {
     "routes.subtitle": "Відкривайте застосунки за доменом і шляхом через одну адресу: /api → API, / → сайт.",
     "routes.new": "Новий маршрут", "routes.create": "Створити маршрути", "routes.empty": "Маршрутів поки немає",
     "routes.emptyHint": "Завдяки маршрутам кілька застосунків можуть мати одну адресу. Спершу опублікуйте застосунки як сервіси.",
-    "routes.gatewayOn": "Шлюз працює на {addr}: відкрийте http://localhost (або адресу комп'ютера), щоб скористатися маршрутами.",
     "routes.gatewayOff": "HTTP-шлюз не запущено (порти 80 і 8000 зайняті).",
     "routes.host": "Домен", "routes.path": "Шлях", "routes.service": "Сервіс", "routes.strip": "прибрати шлях", "routes.anyHost": "будь-який домен",
     "routes.stripHint": "Прибрати шлях перед пересиланням (/api/users → /users).", "routes.addRoute": "Додати маршрут", "routes.rules": "Правила",
