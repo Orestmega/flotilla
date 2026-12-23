@@ -155,6 +155,26 @@ func TestLastLines(t *testing.T) {
 	}
 }
 
+func TestHugeLogStartsAtAWholeLine(t *testing.T) {
+	line := strings.Repeat("x", 99) + "\n"
+	path := filepath.Join(t.TempDir(), "huge.log")
+	if err := os.WriteFile(path, []byte(strings.Repeat(line, maxTailBytes/len(line)+10)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	var out strings.Builder
+	if _, err := writeTail(&out, f, -1); err != nil {
+		t.Fatal(err)
+	}
+	if first, _, _ := strings.Cut(out.String(), "\n"); first+"\n" != line || out.Len() < maxTailBytes-len(line) {
+		t.Errorf("the first of %d bytes is a line of %d bytes, want %d", out.Len(), len(first)+1, len(line))
+	}
+}
+
 func TestPortAllocator(t *testing.T) {
 	a := newPortAllocator(32000, 32001)
 	p1, err1 := a.allocate()

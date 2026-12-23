@@ -109,6 +109,9 @@ func writeTail(w io.Writer, f *os.File, n int) (int64, error) {
 	if _, err := f.ReadAt(data, start); err != nil && err != io.EOF {
 		return 0, err
 	}
+	if start > 0 { // cut somewhere inside a line: begin with the next whole one
+		data = data[bytes.IndexByte(data, '\n')+1:]
+	}
 	if n >= 0 {
 		data = lastLines(data, n)
 	}
