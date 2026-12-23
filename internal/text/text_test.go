@@ -22,3 +22,19 @@ func TestShorten(t *testing.T) {
 		}
 	}
 }
+
+func TestHideCredentials(t *testing.T) {
+	for in, want := range map[string]string{
+		"https://me:s3cret@github.com/a/b":              "https://***@github.com/a/b",
+		"https://token@github.com/a/b":                  "https://***@github.com/a/b",
+		"postgres://u:p@ss@db/shop":                     "postgres://***@db/shop", // not encoded, but common
+		"failed: 'https://u:p@h/x' and 'http://u:p@h/'": "failed: 'https://***@h/x' and 'http://***@h/'",
+		"https://github.com/@someone/x":                 "https://github.com/@someone/x",
+		"git@github.com:a/b.git":                        "git@github.com:a/b.git",
+		"write to me@example.com":                       "write to me@example.com",
+	} {
+		if got := HideCredentials(in); got != want {
+			t.Errorf("HideCredentials(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

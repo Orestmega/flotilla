@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -68,6 +69,20 @@ func sensitive(obj api.Object) bool {
 	return false
 }
 
+// secretName matches the usual names of variables with a password or token.
+var secretName = regexp.MustCompile(`(?i)passw|secret|token|credential|api_?key|(^|[^a-z])(key|pass|pwd)([^a-z]|$)`)
+
+// holdsSecret guesses whether the changed value at path is a password that
+// somebody put into a plain variable instead of a Secret.
+func holdsSecret(obj api.Object, path string) bool {
+	_, name, isVariable := strings.Cut(path, "env ")
+	if _, isConfig := obj.(*api.ConfigMap); isConfig {
+		name, isVariable = path, true
+	}
+	// "env X.valueFrom.secretKeyRef.name" only says where the secret is.
+	return isVariable && !strings.Contains(name, ".valueFrom.") && secretName.MatchString(name)
+}
+
 // describeChange summarises how next differs from cur, e.g.
 // "replicas: 2 → 3, env VERSION: v1 → v2".
 func describeChange(cur, next api.Object) string {
@@ -101,7 +116,7 @@ func describeChange(cur, next api.Object) string {
 			parts = append(parts, fmt.Sprintf("+%d more", len(changed)-show))
 			break
 		}
-		if hide {
+		if hide || holdsSecret(next, k) {
 			parts = append(parts, k+" changed")
 			continue
 		}
@@ -161,5 +176,5 @@ func short(s string) string {
 	if s == "" {
 		return "—"
 	}
-	return text.Shorten(s, 40)
+	return text.Shorten(text.HideCredentials(s), 40)
 }

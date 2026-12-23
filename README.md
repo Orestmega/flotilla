@@ -218,7 +218,8 @@ who may invite people but only `view` apps can invite viewers, not admins.
 
 Every change made through the API is recorded in an **audit log**
 (`audit.log` in the data directory): who, what, which object, what changed
-(values of secrets are never written) and whether the role allowed it. Admins
+(but never the values of secrets, or of variables with names like
+`DB_PASSWORD`) and whether the role allowed it. Admins
 read it under *Events → People's actions*, on each app's timeline or with
 `flotilla audit`.
 
