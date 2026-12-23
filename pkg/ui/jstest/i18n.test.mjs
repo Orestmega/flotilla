@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
 import { i18n, inLang } from "./i18n-setup.mjs";
 
 const { dict, fill, t } = i18n;
@@ -97,6 +98,32 @@ const names = (text) => [...new Set(placeholders(text).map((m) => m[1]))].sort()
 
 test("both languages have the same keys", () => {
   assert.deepEqual(Object.keys(dict.uk).sort(), Object.keys(dict.en).sort());
+});
+
+test("every key is defined once", () => {
+  // the files are merged, so a second definition would silently replace the first
+  const base = new URL("../static/js/", import.meta.url);
+  const seen = new Map();
+  for (const file of readdirSync(base).filter((f) => /^i18n.*\.js$/.test(f))) {
+    const [en, uk = ""] = readFileSync(new URL(file, base), "utf8").split(/\n {2}uk: \{/);
+    for (const [code, source] of [["en", en], ["uk", uk]]) {
+      for (const [, key] of source.matchAll(/"([\w-]+(?:\.[\w-]+)+)": "/g)) {
+        assert.ok(!seen.has(`${code} ${key}`), `${code} ${key} is in ${seen.get(`${code} ${key}`)} and in ${file}`);
+        seen.set(`${code} ${key}`, file);
+      }
+    }
+  }
+  assert.ok(seen.size > 1000, "the pattern no longer finds the keys");
+});
+
+test("Ukrainian texts use one apostrophe, «these quotes» and no letters of another alphabet", () => {
+  for (const [key, text] of Object.entries(dict.uk)) {
+    assert.doesNotMatch(text, /[’ʼ‘`"]/, key);
+    assert.doesNotMatch(text, /[ыэъё]/i, key);
+    for (const [word] of text.matchAll(/[\p{L}']+/gu)) {
+      assert.ok(!/\p{Script=Cyrillic}/u.test(word) || !/\p{Script=Latin}/u.test(word), `${key}: ${word}`);
+    }
+  }
 });
 
 test("both languages use the same placeholders", () => {
