@@ -148,6 +148,10 @@ func (s *Server) workloadLog(kind string) http.HandlerFunc {
 				out.add(api.LogEntry{Event: api.LogPing})
 			case e, ok := <-m.out:
 				if !ok {
+					if ctx.Err() == nil { // nothing is missing, so the client need not come back
+						out.add(api.LogEntry{Event: api.LogEnd})
+						_ = out.flush()
+					}
 					return
 				}
 				out.add(e)

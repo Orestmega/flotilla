@@ -7,7 +7,10 @@ type LogEvent string
 // know, so that more can be added.
 const (
 	LogStart LogEvent = "start" // the lines of this instance follow
-	LogEnd   LogEvent = "end"   // it finished or was removed (see Message); no more lines
+	// LogEnd says that the instance finished or was removed (see Message) and
+	// has no more lines. Without a pod it is the last entry of a stream that
+	// is complete: one that stops without it was cut off and is worth reopening.
+	LogEnd   LogEvent = "end"
 	LogError LogEvent = "error" // its log cannot be read right now (see Message)
 	LogPing  LogEvent = "ping"  // keep-alive; concerns no instance
 )

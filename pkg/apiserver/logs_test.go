@@ -232,12 +232,13 @@ func (c *logCluster) follow(resource, name string, tail int) *followed {
 	return f
 }
 
-// show formats an entry for comparisons: "pod: line" or "pod event (message)".
+// show formats an entry for comparisons: "pod: line", "pod event (message)",
+// or just "event" if it is not about an instance.
 func show(e api.LogEntry) string {
 	if e.Line != nil {
 		return e.Pod + ": " + *e.Line
 	}
-	return strings.TrimSuffix(fmt.Sprintf("%s %s (%s)", e.Pod, e.Event, e.Message), " ()")
+	return strings.TrimSpace(strings.TrimSuffix(fmt.Sprintf("%s %s (%s)", e.Pod, e.Event, e.Message), " ()"))
 }
 
 // expect waits for exactly these entries, in this order.
@@ -293,8 +294,10 @@ func (f *followed) silent(d time.Duration) {
 	}
 }
 
+// ended waits for the announced end of the stream.
 func (f *followed) ended() {
 	f.t.Helper()
+	f.expect("end")
 	select {
 	case e, ok := <-f.entries:
 		if ok {
@@ -359,8 +362,11 @@ func TestWorkloadLogMergesInstances(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if last := got[len(got)-1]; last != "end" {
+		t.Errorf("a complete log must say so at the end, but the last entry is %q", last)
+	}
 	slices.Sort(got)
-	if want := []string{"web-a end", "web-a start", "web-a: 10:00:03 three", "web-a: no end yet",
+	if want := []string{"end", "web-a end", "web-a start", "web-a: 10:00:03 three", "web-a: no end yet",
 		"web-b end", "web-b start", "web-b: \x1b[2m10:00:02\x1b[0m two"}; !slices.Equal(got, want) {
 		t.Errorf("as JSON: %q\nwant %q", got, want)
 	}
