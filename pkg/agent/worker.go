@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -111,37 +112,39 @@ func (w *podWorker) run() {
 		}
 
 		started := time.Now()
-		exitCode, reason, stopped := w.runOnce()
-		if stopped {
+		end := w.runOnce()
+		if end.stopped {
 			return
 		}
 
-		code := exitCode
 		policy := w.pod.Spec.RestartPolicy
-		restart := policy == api.RestartAlways || (policy == api.RestartOnFailure && code != 0)
+		restart := policy == api.RestartAlways || (policy == api.RestartOnFailure && end.code != 0)
 		if !restart {
 			phase := api.PodSucceeded
-			if code != 0 {
+			if end.code != 0 {
 				phase = api.PodFailed
 			}
 			w.update(func(st *api.PodStatus) {
 				st.Phase, st.Ready, st.PID = phase, false, 0
-				st.LastExitCode = &code
-				st.Reason, st.Message = "", fmt.Sprintf("process exited with code %d", code)
+				st.LastExitCode = &end.code
+				st.Reason, st.Message = "", cmp.Or(end.problem, fmt.Sprintf("process exited with code %d", end.code))
 			})
-			w.env.log.Info("pod finished", "phase", phase, "exitCode", code)
+			w.env.log.Info("pod finished", "phase", phase, "exitCode", end.code)
 			return
 		}
 
 		if time.Since(started) > stableRun {
 			backoff = initialBackoff
 		}
-		w.env.event(api.EventWarning, "BackOff", fmt.Sprintf("Process exited (%s, code %d), restarting in %s", reason, code, backoff))
+		w.env.event(api.EventWarning, "BackOff", fmt.Sprintf("Process exited (%s, code %d), restarting in %s", end.reason, end.code, backoff))
 		w.update(func(st *api.PodStatus) {
 			st.Ready, st.PID = false, 0
-			st.LastExitCode = &code
+			st.LastExitCode = &end.code
 			st.Reason = "CrashLoopBackOff"
-			st.Message = fmt.Sprintf("back-off %s restarting process (%s, exit code %d)", backoff, reason, code)
+			st.Message = fmt.Sprintf("back-off %s restarting process (%s, exit code %d)", backoff, end.reason, end.code)
+			if end.problem != "" {
+				st.Reason, st.Message = "StartError", fmt.Sprintf("%s; next attempt in %s", end.problem, backoff)
+			}
 		})
 		select {
 		case <-w.stopCh:
@@ -153,13 +156,24 @@ func (w *podWorker) run() {
 	}
 }
 
-// runOnce starts the process and waits for it to exit. It returns the exit
-// code, a short reason and whether the worker was asked to stop.
-func (w *podWorker) runOnce() (exitCode int, reason string, stopped bool) {
+// outcome is how one run of the process has ended.
+type outcome struct {
+	code    int
+	reason  string // Exited, OOMKilled, LivenessProbeFailed or StartError
+	problem string // why the process could not even start
+	stopped bool   // the worker was asked to stop
+}
+
+// runOnce starts the process and waits for it to exit.
+func (w *podWorker) runOnce() outcome {
+	notStarted := func(err error) outcome {
+		w.env.event(api.EventWarning, "FailedStart", err.Error())
+		return outcome{code: -1, reason: "StartError", problem: err.Error()}
+	}
 	logf, err := os.OpenFile(w.env.logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
 	if err != nil {
 		w.env.log.Error("open log file", "err", err)
-		return -1, "LogFileError", false
+		return notStarted(fmt.Errorf("the log file cannot be written: %w", err))
 	}
 	defer logf.Close()
 
@@ -180,12 +194,11 @@ func (w *podWorker) runOnce() (exitCode int, reason string, stopped bool) {
 		if err != nil {
 			select {
 			case <-w.stopCh:
-				return 0, "Stopped", true
+				return outcome{stopped: true}
 			default:
 			}
 			fmt.Fprintf(logf, "[flotilla] cannot prepare the process: %v\n", err)
-			w.env.event(api.EventWarning, "FailedStart", err.Error())
-			return -1, "StartError", false
+			return notStarted(err)
 		}
 	}
 
@@ -199,8 +212,7 @@ func (w *podWorker) runOnce() (exitCode int, reason string, stopped bool) {
 	if err != nil {
 		fmt.Fprintf(logf, "[flotilla] failed to start process: %v\n", err)
 		w.env.log.Warn("failed to start process", "err", err)
-		w.env.event(api.EventWarning, "FailedStart", err.Error())
-		return -1, "StartError", false
+		return notStarted(err)
 	}
 
 	now := time.Now().UTC()
@@ -231,7 +243,7 @@ func (w *podWorker) runOnce() (exitCode int, reason string, stopped bool) {
 	case <-w.oomCh:
 	default:
 	}
-	reason = "Exited"
+	reason := "Exited"
 	select {
 	case <-exited:
 	case msg := <-w.oomCh:
@@ -252,12 +264,12 @@ func (w *podWorker) runOnce() (exitCode int, reason string, stopped bool) {
 		<-exited
 		fmt.Fprintf(logf, "[flotilla] %s process stopped\n", time.Now().Format(time.RFC3339))
 		w.env.event(api.EventNormal, "Killing", "Stopped process")
-		return 0, "Stopped", true
+		return outcome{stopped: true}
 	}
 	cancelProbes()
-	exitCode = exitCodeOf(waitErr)
-	fmt.Fprintf(logf, "[flotilla] %s process exited with code %d\n", time.Now().Format(time.RFC3339), exitCode)
-	return exitCode, reason, false
+	code := exitCodeOf(waitErr)
+	fmt.Fprintf(logf, "[flotilla] %s process exited with code %d\n", time.Now().Format(time.RFC3339), code)
+	return outcome{code: code, reason: reason}
 }
 
 func exitCodeOf(err error) int {

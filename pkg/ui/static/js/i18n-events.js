@@ -39,6 +39,7 @@ function translate(rules, text) {
 const inner = {
   d: goDuration, // 1m30s
   why: (text) => translate(reasons, text) ?? text, // the reason inside a longer message
+  start: (text) => translate(startProblems, text) ?? text, // why a process could not start
   kind: (kind) => t(`kind.${kind}`, {}, kind), // Deployment
   role: (role) => t(`role.${role}`, {}, role), // cluster-admin
   type: (type) => t(`notify.type.${type}`, {}, type), // telegram
@@ -49,13 +50,35 @@ const inner = {
       OOMKilled: ["The process went over its memory limit", "Процес перевищив ліміт пам'яті"],
       LivenessProbeFailed: ["The process stopped responding", "Процес перестав відповідати"],
       StartError: ["The process could not start", "Не вдалося запустити процес"],
-      LogFileError: ["The log file could not be written", "Не вдалося записати файл логу"],
     }[end] || ["The process exited with code {code}", "Процес завершився з кодом {code}"];
     return fill(local(...texts), { code });
   },
 };
 
 // ------------------------------------------------------------ events
+
+// Why a process could not start: in an event and in the status of the instance.
+const startProblems = [
+  [/^exec: "(?<cmd>[^"]*)": executable file not found/, "There is no program called {cmd} on the computer", "На комп'ютері немає програми {cmd}"],
+  [/^exec: "(?<cmd>[^"]*)": (?:.*: )?(?:file does not exist|no such file)/, "There is no file {cmd}", "Немає файлу {cmd}"],
+  [/^chdir (?<path>.+?): /, "The working folder {path} cannot be opened", "Не вдалося відкрити робочу теку {path}"],
+  [/^fork\/exec .+: The directory name is invalid/, "The working folder does not exist", "Робочої теки не існує"],
+  [/^fork\/exec (?<path>.+?): (?:The system cannot find|no such file)/, "There is no file {path}", "Немає файлу {path}"],
+  [/^fork\/exec (?<path>.+?): (?:Access is denied|permission denied)/, "No permission to run {path}", "Немає дозволу запустити {path}"],
+  [/^fork\/exec (?<path>.+?): (?:%1 is not a valid|This version of %1|exec format error)/, "{path} is not a program for this system", "{path} — не програма для цієї системи"],
+  [/^host port (?<port>\d+) is already in use$/, "Port {port} on the computer is already taken", "Порт {port} на комп'ютері вже зайнятий"],
+  [/^no free ports in range (?<from>\d+)-(?<to>\d+)$/, "No free port between {from} and {to}", "Немає вільного порту між {from} і {to}"],
+  [/^secret "(?<name>[^"]*)": Secret "[^"]*" not found$/, "There is no secret {name}", "Немає секрету {name}"],
+  [/^config map "(?<name>[^"]*)": ConfigMap "[^"]*" not found$/, "There is no config {name}", "Немає конфігу {name}"],
+  [/^key "(?<key>[^"]*)" not found in secret "(?<name>[^"]*)"$/, "Secret {name} has no key {key}", "У секреті {name} немає ключа {key}"],
+  [/^key "(?<key>[^"]*)" not found in configmap "(?<name>[^"]*)"$/, "Config {name} has no key {key}", "У конфігу {name} немає ключа {key}"],
+  [/^volume "(?<name>[^"]*)": host path: \w+ (?<path>.+?): (?:The system cannot find|no such file)/, "There is no folder {path} (volume {name})", "Немає теки {path} (том {name})"],
+  [/^volume "(?<name>[^"]*)": host path (?<path>.+) is not a directory$/, "{path} is a file, not a folder (volume {name})", "{path} — це файл, а не тека (том {name})"],
+  [/^(?<program>\S+) is not installed on computer (?<node>\S+)$/, "{program} is not installed on computer {node}", "На комп'ютері {node} не встановлено {program}"],
+  [/^git (?:clone|pull|fetch|checkout) failed/, "Could not get the code from Git, see the logs", "Не вдалося отримати код із Git, подробиці в логах"],
+  [/^build command failed: .*exit status (?<code>\d+)$/, "The build command ended with code {code}, see the logs", "Команда збирання завершилася з кодом {code}, подробиці в логах"],
+  [/^the log file cannot be written: (?<why>[\s\S]+)$/, "The log file cannot be written: {why}", "Не вдалося записати файл логу: {why}"],
+];
 
 // By reason: [English title, Ukrainian title, ...rules for the message].
 // Messages without a rule here may still have one in `messages` below.
@@ -78,25 +101,7 @@ const events = {
     [/^Out of memory: memory usage (?<used>\S+) exceeded the limit (?<limit>\S+); restarting$/, "Used {used} of memory with a limit of {limit}, restarting", "Використано {used} пам'яті за ліміту {limit}, перезапуск"]],
   Evicted: ["Computer offline", "Комп'ютер офлайн",
     [/^Evicted from unreachable node (?<node>\S+)$/, "Removed because computer {node} is offline", "Екземпляр прибрано, бо комп'ютер {node} офлайн"]],
-  FailedStart: ["Could not start", "Не вдалося запустити",
-    [/^exec: "(?<cmd>[^"]*)": executable file not found/, "There is no program called {cmd} on the computer", "На комп'ютері немає програми {cmd}"],
-    [/^exec: "(?<cmd>[^"]*)": (?:.*: )?(?:file does not exist|no such file)/, "There is no file {cmd}", "Немає файлу {cmd}"],
-    [/^chdir (?<path>.+?): /, "The working folder {path} cannot be opened", "Не вдалося відкрити робочу теку {path}"],
-    [/^fork\/exec .+: The directory name is invalid/, "The working folder does not exist", "Робочої теки не існує"],
-    [/^fork\/exec (?<path>.+?): (?:The system cannot find|no such file)/, "There is no file {path}", "Немає файлу {path}"],
-    [/^fork\/exec (?<path>.+?): (?:Access is denied|permission denied)/, "No permission to run {path}", "Немає дозволу запустити {path}"],
-    [/^fork\/exec (?<path>.+?): (?:%1 is not a valid|This version of %1|exec format error)/, "{path} is not a program for this system", "{path} — не програма для цієї системи"],
-    [/^host port (?<port>\d+) is already in use$/, "Port {port} on the computer is already taken", "Порт {port} на комп'ютері вже зайнятий"],
-    [/^no free ports in range (?<from>\d+)-(?<to>\d+)$/, "No free port between {from} and {to}", "Немає вільного порту між {from} і {to}"],
-    [/^secret "(?<name>[^"]*)": Secret "[^"]*" not found$/, "There is no secret {name}", "Немає секрету {name}"],
-    [/^config map "(?<name>[^"]*)": ConfigMap "[^"]*" not found$/, "There is no config {name}", "Немає конфігу {name}"],
-    [/^key "(?<key>[^"]*)" not found in secret "(?<name>[^"]*)"$/, "Secret {name} has no key {key}", "У секреті {name} немає ключа {key}"],
-    [/^key "(?<key>[^"]*)" not found in configmap "(?<name>[^"]*)"$/, "Config {name} has no key {key}", "У конфігу {name} немає ключа {key}"],
-    [/^volume "(?<name>[^"]*)": host path: \w+ (?<path>.+?): (?:The system cannot find|no such file)/, "There is no folder {path} (volume {name})", "Немає теки {path} (том {name})"],
-    [/^volume "(?<name>[^"]*)": host path (?<path>.+) is not a directory$/, "{path} is a file, not a folder (volume {name})", "{path} — це файл, а не тека (том {name})"],
-    [/^(?<program>\S+) is not installed on computer (?<node>\S+)$/, "{program} is not installed on computer {node}", "На комп'ютері {node} не встановлено {program}"],
-    [/^git (?:clone|pull|fetch|checkout) failed/, "Could not get the code from Git, see the logs", "Не вдалося отримати код із Git, подробиці в логах"],
-    [/^build command failed: .*exit status (?<code>\d+)$/, "The build command ended with code {code}, see the logs", "Команда збирання завершилася з кодом {code}, подробиці в логах"]],
+  FailedStart: ["Could not start", "Не вдалося запустити", ...startProblems],
 
   // apps
   Scaled: ["Scaled", "Змінено кількість",
@@ -229,6 +234,8 @@ const messages = [
   [/^process exited with code 0$/, "The process finished successfully", "Процес успішно завершився"],
   [/^process exited with code (?<code>-?\d+)$/, "The process exited with code {code}", "Процес завершився з кодом {code}"],
   [/^back-off (?<d>\S+) restarting process \((?<end>\w+), exit code (?<code>-?\d+)\)$/, "{end}, waiting {d} before the restart", "{end}, пауза перед перезапуском — {d}"],
+  [/^(?<start>[\s\S]+); next attempt in (?<d>\S+)$/, "{start}, next attempt in {d}", "{start}, наступна спроба через {d}"],
+  ...startProblems,
   [/^fetching source code from Git$/, "Downloading the code from Git", "Завантаження коду з Git"],
   [/^building: (?<text>[\s\S]+)$/, "Building: {text}", "Збирання: {text}"],
   [/^0\/0 nodes are available/, "No computers are connected", "Жодного комп'ютера не підключено"],

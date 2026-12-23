@@ -166,6 +166,10 @@ const texts = [
   // instances
   ["process exited with code 0", "Процес успішно завершився", "The process finished successfully"],
   ["process exited with code 3", "Процес завершився з кодом 3", "The process exited with code 3"],
+  ['exec: "pyton": executable file not found in %PATH%; next attempt in 30s', "На комп'ютері немає програми pyton, наступна спроба через 30 с", "There is no program called pyton on the computer, next attempt in 30 s"],
+  ["host port 80 is already in use; next attempt in 1m0s", "Порт 80 на комп'ютері вже зайнятий, наступна спроба через 1 хв", "Port 80 on the computer is already taken, next attempt in 1 min"],
+  ['exec: "pyton": executable file not found in %PATH%', "На комп'ютері немає програми pyton", "There is no program called pyton on the computer"],
+  ["the log file cannot be written: open C:\\logs\\a.log: Access is denied.; next attempt in 2s", "Не вдалося записати файл логу: open C:\\logs\\a.log: Access is denied., наступна спроба через 2 с", "The log file cannot be written: open C:\\logs\\a.log: Access is denied., next attempt in 2 s"],
   ["back-off 40s restarting process (Exited, exit code 1)", "Процес завершився з кодом 1, пауза перед перезапуском — 40 с", "The process exited with code 1, waiting 40 s before the restart"],
   ["fetching source code from Git", "Завантаження коду з Git", "Downloading the code from Git"],
   ["building: npm ci && npm run build", "Збирання: npm ci && npm run build", "Building: npm ci && npm run build"],

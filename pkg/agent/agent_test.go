@@ -138,6 +138,25 @@ func TestWorkerRestartsCrashingProcess(t *testing.T) {
 	}
 }
 
+// A mistake in the command was reported like a crash. What is wrong was only
+// in the events.
+func TestStatusSaysWhyAnAppCannotStart(t *testing.T) {
+	missing := func(s *api.PodSpec) { s.Command = []string{"flotilla-no-such-program"} }
+	const why = `exec: "flotilla-no-such-program": executable file not found`
+
+	w, _ := testWorker(t, "", api.RestartAlways, missing)
+	waitFor(t, 10*time.Second, "the status", func() bool { return w.podStatus().Reason != "" })
+	if st := w.podStatus(); st.Reason != "StartError" || !strings.HasPrefix(st.Message, why) || !strings.Contains(st.Message, "; next attempt in ") {
+		t.Errorf("reason %q, message %q", st.Reason, st.Message)
+	}
+
+	w, _ = testWorker(t, "", api.RestartNever, missing)
+	waitFor(t, 10*time.Second, "the pod to fail", func() bool { return w.podStatus().Phase == api.PodFailed })
+	if st := w.podStatus(); !strings.HasPrefix(st.Message, why) {
+		t.Errorf("message of a job %q", st.Message)
+	}
+}
+
 func TestWorkerReadinessAndStop(t *testing.T) {
 	w, _ := testWorker(t, "http", api.RestartAlways, func(s *api.PodSpec) {
 		s.ReadinessProbe = &api.Probe{HTTPGet: &api.HTTPGetAction{Path: "/healthz", Port: "http"}, PeriodSeconds: 1}
