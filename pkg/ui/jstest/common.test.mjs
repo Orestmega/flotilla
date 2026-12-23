@@ -58,5 +58,10 @@ test("the search finds people's actions by the shown words and by the server's",
     assert.ok(!text.includes(fold("заборонено")));
     assert.ok(auditSearchText({ ...entry, allowed: false, code: 403 }).includes(fold("заборонено")));
     assert.ok(auditSearchText({ action: "login", resource: "session", allowed: true, code: 401 }).includes(fold("Невдалий вхід")));
+    // a sign-in to an account that does not exist, see noteSignIn() in pkg/auth/http.go
+    const stranger = { userKind: "", user: "unknown", action: "login", resource: "session", detail: "no account with this name", allowed: true, code: 401 };
+    for (const query of ["невідомо", "unknown", "немає акаунта", "no account"]) assert.ok(auditSearchText(stranger).includes(fold(query)), query);
+    // a person may really be called that
+    assert.ok(!auditSearchText({ ...stranger, userKind: "User", detail: "" }).includes(fold("невідомо")));
   });
 });

@@ -414,12 +414,15 @@ export function auditAction(e) {
   return t(`audit.action.${e.action}`, {}, e.action);
 }
 
+// Whoever holds the cluster token has no name, and neither has a sign-in to an account that does not exist.
+const auditActor = (e) => (e.userKind === "System" ? t("audit.system") : !e.userKind && e.user === "unknown" ? t("audit.unknown") : e.user);
+
 /** Everything about an audit entry a person may search for: what is shown and what the server wrote. */
 export function auditSearchText(e) {
   const result = !e.allowed ? t("audit.forbidden") : e.code >= 400 ? t("audit.failed") : "";
   return fold([
-    e.userKind === "System" ? t("audit.system") : e.user, auditAction(e), t(`audit.res.${e.resource}`, {}, ""), e.name, e.project, auditDetail(e.detail, e.resource), result,
-    e.action, e.resource, e.detail,
+    auditActor(e), auditAction(e), t(`audit.res.${e.resource}`, {}, ""), e.name, e.project, auditDetail(e.detail, e.resource), result,
+    e.user, e.action, e.resource, e.detail,
   ].join(" "));
 }
 
@@ -437,10 +440,9 @@ export function auditObject(e) {
 
 function auditWho(e) {
   const ico = e.userKind === "ServiceAccount" ? icon("terminal", 13) : e.userKind === "System" ? icon("server", 13) : null;
-  const name = e.userKind === "System" ? t("audit.system") : e.user;
-  const pic = ico ? h("span", { class: "avatar small sys" }, ico) : avatar(e.user || "?");
+  const pic = ico ? h("span", { class: "avatar small sys" }, ico) : avatar((e.userKind && e.user) || "?");
   pic.classList.add("small");
-  return h("div", { class: "name-cell" }, pic, h("span", null, name));
+  return h("div", { class: "name-cell" }, pic, h("span", null, auditActor(e)));
 }
 
 /** auditTable shows who changed what, newest first. */
@@ -470,7 +472,7 @@ export function activityList(events, entries, limit = 150) {
   return h("div", { class: "event-list" }, items.map(({ event: e, audit: a }) => a
     ? h("div", { class: `event-item person ${a.allowed ? "" : "warn"}`, "data-key": auditKey(a) },
       icon("user", 14),
-      h("div", { class: "row" }, h("b", null, t("audit.by", { who: a.userKind === "System" ? t("audit.system") : a.user })), h("span", null, auditAction(a).toLowerCase()),
+      h("div", { class: "row" }, h("b", null, t("audit.by", { who: auditActor(a) })), h("span", null, auditAction(a).toLowerCase()),
         !a.allowed ? pill(t("audit.forbidden"), "bad") : null),
       h("span", { class: "faint small nowrap", title: dateTime(a.time) }, age(a.time)),
       a.detail ? serverText("div", "ev-msg wrap mono", a.detail, auditDetail(a.detail, a.resource)) : null)

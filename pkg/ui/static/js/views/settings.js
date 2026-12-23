@@ -58,7 +58,7 @@ function generalTab() {
         segmented([["dark", t("settings.dark"), "moon"], ["light", t("settings.light"), "sun"]], () => document.documentElement.dataset.theme, setTheme)),
       h("div", { class: "card" }, h("h3", null, icon("globe", 15), t("settings.language")), segmented(languages, lang, setLanguage))),
     h("div", { class: "card" }, h("h3", null, icon("sparkles", 15), t("settings.about")), infoGrid([
-      [t("settings.version"), `${i.version || "?"} (${i.commit || "?"})`],
+      [t("settings.version"), (i.version || "?") + (i.commit && i.commit !== "unknown" ? ` (${i.commit})` : "")],
       [t("settings.system"), `${i.os}/${i.arch}`],
       [t("settings.dataDir"), i.dataDir ? h("code", null, i.dataDir) : null],
       [t("settings.gateway"), i.ingress ? h("code", null, i.ingress) : t("settings.gatewayOff")],
