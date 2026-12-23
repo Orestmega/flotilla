@@ -34,7 +34,7 @@ type rootOptions struct {
 // FLOTILLA_TOKEN), else from "flotilla login", else - for a flotilla on this
 // computer - from its data directory, so local commands just work.
 func (o *rootOptions) client() *client.Client {
-	tok := o.token
+	tok := tokenOrEnv(o.token)
 	if tok == "" {
 		tok = loadCLIConfig().Servers[serverKey(o.server)].Token
 	}
@@ -42,6 +42,15 @@ func (o *rootOptions) client() *client.Client {
 		tok, _ = auth.TokenFile(localDataDir())
 	}
 	return o.secure(client.New(o.server).WithStaticToken(tok))
+}
+
+// tokenOrEnv returns the value of a --token flag, or else FLOTILLA_TOKEN.
+// The variable must not be the default of the flag: --help prints defaults.
+func tokenOrEnv(flag string) string {
+	if flag != "" {
+		return flag
+	}
+	return os.Getenv("FLOTILLA_TOKEN")
 }
 
 // anonymousClient talks to the server without credentials (to log in).
@@ -136,7 +145,7 @@ this computer and open the dashboard in your browser.`,
 		def = "http://127.0.0.1:7070"
 	}
 	cmd.PersistentFlags().StringVarP(&opts.server, "server", "s", def, "flotilla API server URL (env FLOTILLA_SERVER)")
-	cmd.PersistentFlags().StringVar(&opts.token, "token", os.Getenv("FLOTILLA_TOKEN"), "cluster token (env FLOTILLA_TOKEN; found automatically on this computer)")
+	cmd.PersistentFlags().StringVar(&opts.token, "token", "", "cluster token (env FLOTILLA_TOKEN; found automatically on this computer)")
 	cmd.PersistentFlags().StringVar(&opts.ca, "ca-hash", os.Getenv("FLOTILLA_CA_HASH"), "fingerprint of an https server's certificate authority (env FLOTILLA_CA_HASH; saved by \"flotilla login\")")
 
 	cmd.AddGroup(

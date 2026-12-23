@@ -108,7 +108,7 @@ func newAgentCommand() *cobra.Command {
 			if cfg.HostIP == "" {
 				cfg.HostIP = outboundIP(serverURL)
 			}
-			tok := token
+			tok := tokenOrEnv(token)
 			if tok == "" && isLocalURL(serverURL) {
 				tok, _ = auth.TokenFile(localDataDir())
 			}
@@ -128,7 +128,7 @@ func newAgentCommand() *cobra.Command {
 	f := cmd.Flags()
 	f.StringVar(&serverURL, "server", envOr("FLOTILLA_SERVER", "http://127.0.0.1:7070"), "control plane URL")
 	f.StringVar(&caHash, "ca-hash", os.Getenv("FLOTILLA_CA_HASH"), "fingerprint of the server's certificate authority (sha256:..., shown in Settings → Computers)")
-	f.StringVar(&token, "token", os.Getenv("FLOTILLA_TOKEN"), "cluster token (shown in the dashboard under Settings)")
+	f.StringVar(&token, "token", "", "cluster token (env FLOTILLA_TOKEN; shown in the dashboard under Settings)")
 	f.StringVar(&name, "name", sanitizeNodeName(hostname), "node name")
 	f.StringVar(&labels, "labels", "", "node labels, e.g. zone=a,disk=ssd")
 	f.StringVar(&cpu, "cpu", "", "CPU available to apps, e.g. 2 or 1500m (default: all cores)")
