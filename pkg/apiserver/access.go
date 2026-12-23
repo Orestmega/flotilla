@@ -93,10 +93,18 @@ func protectBuiltin(cur api.Object) error {
 // more rights than the caller has.
 var errEscalation = errors.New("forbidden: this would give more rights than you have yourself")
 
-// admit looks at an object that the caller may create or update by the
-// rules of its kind, and refuses content the caller has no right to.
+// admit looks at the content of an object that the caller may create or
+// update as such. It removes or refuses what the caller has no right to.
 func (s *Server) admit(access Checker, obj api.Object) error {
 	switch o := obj.(type) {
+	case *api.Node:
+		// Agents register together with their status, which says where they
+		// listen. The control plane sends the cluster token to that address
+		// when it fetches logs, so only those who may report a status can
+		// set it.
+		if !access.Allowed("update", "nodes/status", "") {
+			api.ResetStatus(o)
+		}
 	case *api.Role:
 		if !access.Covers(o.Spec.Rules, "") { // it may be bound to anybody, anywhere
 			return errEscalation

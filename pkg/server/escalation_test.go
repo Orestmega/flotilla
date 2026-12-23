@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -98,5 +99,43 @@ func TestNobodyGivesMoreThanTheyHave(t *testing.T) {
 		if err := refused[name](boss); err != nil {
 			t.Errorf("a cluster admin may not %s: %v", name, err)
 		}
+	}
+}
+
+// The control plane sends the cluster token to an agent when it fetches
+// logs. Admins may manage computers but not see that token, so they must not
+// be able to invent an agent that receives it.
+func TestAdminCannotInventAnAgent(t *testing.T) {
+	ctx := context.Background()
+	p := newPeople(t)
+	ops := p.add("ops", api.RoleAdmin, "")
+	received := make(chan string, 10)
+	fake := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { received <- r.Header.Get("Authorization") }))
+	defer fake.Close()
+
+	node := func(name string) *api.Node {
+		return &api.Node{
+			TypeMeta: api.TypeMeta{Kind: api.KindNode},
+			Metadata: api.ObjectMeta{Name: name},
+			Status:   api.NodeStatus{State: api.NodeReady, Address: fake.Listener.Addr().String()},
+		}
+	}
+	p.must(ops.Create(ctx, "nodes", node("created"), nil))
+	p.must(p.post(ops, "/api/v1/apply", node("applied"), nil))
+	for _, name := range []string{"created", "applied"} {
+		pod := &api.Pod{Metadata: api.ObjectMeta{Name: name}, Spec: api.PodSpec{NodeName: name, Command: []string{"x"}}}
+		p.must(ops.Create(ctx, "pods", pod, nil))
+		if err := ops.Do(ctx, http.MethodGet, "/api/v1/pods/"+name+"/log", nil, nil); err == nil {
+			t.Errorf("%s: logs were fetched from the invented agent", name)
+		}
+	}
+	if len(received) > 0 {
+		t.Errorf("the invented agent received the cluster token: %v", strings.HasSuffix(<-received, p.cp.Token()))
+	}
+
+	// Real agents register with their address, using the cluster token.
+	p.must(p.system.Create(ctx, "nodes", node("real"), nil))
+	if n, err := store.Get[api.Node](p.cp.store, "real"); err != nil || n.Status.Address == "" {
+		t.Errorf("agent registration lost its address: %+v %v", n, err)
 	}
 }
