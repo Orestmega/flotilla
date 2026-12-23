@@ -40,9 +40,11 @@ var ExtraResources = []string{
 	"users",           // dashboard accounts
 	"serviceaccounts", // API tokens for scripts and CI
 	"invites",         // sign-up links
-	"clustertoken",    // the token agents join with
+	clusterToken,      // the token agents join with
 	"audit",           // who changed what
 }
+
+const clusterToken = "clustertoken"
 
 // ClusterScoped reports whether objects of a resource belong to the cluster
 // as a whole, so only cluster-wide bindings can grant access to them.
@@ -68,7 +70,8 @@ type RoleSpec struct {
 	Rules       []PolicyRule `json:"rules"`
 }
 
-// PolicyRule allows verbs on resources ("*" matches everything).
+// PolicyRule allows verbs on resources ("*" matches everything, except that
+// reading everything does not include the cluster token).
 type PolicyRule struct {
 	Resources []string `json:"resources"`
 	Verbs     []string `json:"verbs"`
@@ -76,6 +79,11 @@ type PolicyRule struct {
 
 // Allows reports whether the rule permits verb on resource.
 func (r PolicyRule) Allows(verb, resource string) bool {
+	if resource == clusterToken && !slices.Contains(r.Resources, resource) && !slices.Contains(r.Verbs, "*") {
+		// With this token one can do everything. A role that may only look
+		// at everything must not turn into full control that way.
+		return false
+	}
 	return matches(r.Verbs, verb) && matches(r.Resources, resource)
 }
 

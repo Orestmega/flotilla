@@ -139,3 +139,26 @@ func TestAdminCannotInventAnAgent(t *testing.T) {
 		t.Errorf("agent registration lost its address: %+v %v", n, err)
 	}
 }
+
+// With the cluster token one can do everything, so a role that may only
+// look at everything must not include it.
+func TestReadingEverythingIsNotFullControl(t *testing.T) {
+	ctx := context.Background()
+	p := newPeople(t)
+	p.role("auditor", []string{"get", "list", "watch"}, "*")
+	p.role("keeper", []string{"get"}, "clustertoken")
+	auditor, keeper, boss := p.add("auditor", "auditor", ""), p.add("keeper", "keeper", ""), p.add("boss", api.RoleClusterAdmin, "")
+	token := func(c *client.Client) int { return p.code(c.Do(ctx, http.MethodGet, "/api/auth/token", nil, nil)) }
+	if code := token(auditor); code != http.StatusForbidden {
+		t.Errorf("a read-only role got the cluster token (%d)", code)
+	}
+	if code := p.code(auditor.List(ctx, "secrets", client.ListOptions{}, nil)); code != http.StatusOK {
+		t.Errorf("a role that reads everything cannot list secrets: %d", code)
+	}
+	if code := token(keeper); code != http.StatusOK {
+		t.Errorf("a role that names the cluster token cannot read it: %d", code)
+	}
+	if code := token(boss); code != http.StatusOK {
+		t.Errorf("a cluster admin cannot read the cluster token: %d", code)
+	}
+}
