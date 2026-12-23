@@ -224,6 +224,13 @@ func (s *Server) handlePodLog(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusUnauthorized {
+		// The agent does not know the cluster token. Passed on as it is, this
+		// would tell the caller that their own session is over.
+		writeError(w, http.StatusBadGateway, "AgentRefused",
+			fmt.Sprintf("the agent on computer %s has an old cluster token; restart it with the current one", node.Metadata.Name))
+		return
+	}
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	w.Header().Set("X-Accel-Buffering", "no")
 	w.WriteHeader(resp.StatusCode)

@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -47,29 +48,6 @@ func bearer(token string) func(*http.Request) {
 	return func(r *http.Request) { r.Header.Set("Authorization", "Bearer "+token) }
 }
 
-// chattyAgent registers a computer whose agent never stops writing the log
-// of the pod "app" on it.
-func (p *people) chattyAgent() {
-	p.t.Helper()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		for r.Context().Err() == nil {
-			_, _ = io.WriteString(w, "still running\n")
-			w.(http.Flusher).Flush()
-			time.Sleep(20 * time.Millisecond)
-		}
-	}))
-	p.t.Cleanup(srv.Close)
-	ctx := context.Background()
-	p.must(p.system.Create(ctx, "nodes", &api.Node{
-		Metadata: api.ObjectMeta{Name: "pc"},
-		Status:   api.NodeStatus{State: api.NodeReady, Address: srv.Listener.Addr().String()},
-	}, nil))
-	p.must(p.system.Create(ctx, "pods", &api.Pod{
-		Metadata: api.ObjectMeta{Name: "app"},
-		Spec:     api.PodSpec{NodeName: "pc", Command: []string{"x"}},
-	}, nil))
-}
-
 // Taking somebody's access away must also end what they are looking at right
 // now: an open dashboard gets every change as it happens, and an open log
 // goes on for as long as the app runs.
@@ -77,7 +55,13 @@ func TestStreamsEndWithTheAccess(t *testing.T) {
 	ctx := context.Background()
 	p := newPeople(t)
 	p.add("boss", api.RoleClusterAdmin, "")
-	p.chattyAgent()
+	p.agentAt(func(w http.ResponseWriter, r *http.Request) {
+		for r.Context().Err() == nil { // an app that never stops writing
+			_, _ = io.WriteString(w, "still running\n")
+			w.(http.Flusher).Flush()
+			time.Sleep(20 * time.Millisecond)
+		}
+	})
 
 	account := func(name string) string {
 		p.add(name, api.RoleView, "")
@@ -137,5 +121,34 @@ func TestStreamsEndWithTheAccess(t *testing.T) {
 			t.Errorf("the %s of somebody else ended too", name)
 		default:
 		}
+	}
+}
+
+// agentAt registers a computer with this agent and the pod "app" on it.
+func (p *people) agentAt(agent http.HandlerFunc) {
+	p.t.Helper()
+	srv := httptest.NewServer(agent)
+	p.t.Cleanup(srv.Close)
+	ctx := context.Background()
+	p.must(p.system.Create(ctx, "nodes", &api.Node{
+		Metadata: api.ObjectMeta{Name: "pc"},
+		Status:   api.NodeStatus{State: api.NodeReady, Address: srv.Listener.Addr().String()},
+	}, nil))
+	p.must(p.system.Create(ctx, "pods", &api.Pod{
+		Metadata: api.ObjectMeta{Name: "app"},
+		Spec:     api.PodSpec{NodeName: "pc", Command: []string{"x"}},
+	}, nil))
+}
+
+// When the cluster token is replaced, agents on other computers keep the
+// old one until they are restarted. The dashboard signs the user out when it
+// sees "unauthorized", so the answer of an agent must not look like that.
+func TestAgentWithAnOldTokenDoesNotSignTheUserOut(t *testing.T) {
+	p := newPeople(t)
+	viewer := p.add("viewer", api.RoleView, "")
+	p.agentAt(func(w http.ResponseWriter, _ *http.Request) { http.Error(w, "unauthorized", http.StatusUnauthorized) })
+	err := viewer.Do(context.Background(), http.MethodGet, "/api/v1/pods/app/log", nil, nil)
+	if code := p.code(err); code != http.StatusBadGateway || !strings.Contains(err.Error(), "pc") {
+		t.Errorf("got %d %v, want 502 with the name of the computer", code, err)
 	}
 }
