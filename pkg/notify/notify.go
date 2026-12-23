@@ -7,10 +7,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"sync"
@@ -124,7 +126,7 @@ func (n *Notifier) Test(ctx context.Context, name string) error {
 
 func (n *Notifier) send(ctx context.Context, ch *api.NotificationChannel, text string, payload map[string]any) error {
 	open := func(s string) (string, error) { return n.Secrets.Open(s) }
-	var url string
+	var address string
 	var body any
 	switch ch.Spec.Type {
 	case api.ChannelTelegram:
@@ -136,32 +138,32 @@ func (n *Notifier) send(ctx context.Context, ch *api.NotificationChannel, text s
 		if base == "" {
 			base = "https://api.telegram.org"
 		}
-		url = base + "/bot" + tok + "/sendMessage"
+		address = base + "/bot" + tok + "/sendMessage"
 		body = map[string]any{"chat_id": ch.Spec.TelegramChatID, "text": text, "disable_web_page_preview": true}
 	case api.ChannelDiscord:
 		u, err := open(ch.Spec.URL)
 		if err != nil {
 			return err
 		}
-		url, body = u, map[string]any{"content": text}
+		address, body = u, map[string]any{"content": text}
 	case api.ChannelSlack:
 		u, err := open(ch.Spec.URL)
 		if err != nil {
 			return err
 		}
-		url, body = u, map[string]any{"text": text}
+		address, body = u, map[string]any{"text": text}
 	default:
 		u, err := open(ch.Spec.URL)
 		if err != nil {
 			return err
 		}
 		payload["text"] = text
-		url, body = u, payload
+		address, body = u, payload
 	}
 	b, _ := json.Marshal(body)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(b))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, address, bytes.NewReader(b))
 	if err != nil {
-		return err
+		return fmt.Errorf("send failed: %w", withoutAddress(err))
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("User-Agent", "flotilla-notify")
@@ -171,26 +173,29 @@ func (n *Notifier) send(ctx context.Context, ch *api.NotificationChannel, text s
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return fmt.Errorf("send failed: %w", redact(err, ch))
+		return fmt.Errorf("send failed: %w", withoutAddress(err))
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 300 {
-		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		return fmt.Errorf("%s answered %d: %s", ch.Spec.Type, resp.StatusCode, strings.TrimSpace(string(msg)))
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		msg := strings.TrimSpace(string(b))
+		if len(req.URL.Path) > 1 { // some servers repeat it: "Cannot POST /hooks/..."
+			msg = strings.NewReplacer(req.URL.RequestURI(), "***", req.URL.Path, "***").Replace(msg)
+		}
+		return fmt.Errorf("%s answered %d: %s", ch.Spec.Type, resp.StatusCode, msg)
 	}
 	return nil
 }
 
-// redact removes secrets (bot tokens are part of the URL) from error messages.
-func redact(err error, ch *api.NotificationChannel) error {
-	msg := err.Error()
-	if i := strings.Index(msg, "/bot"); i >= 0 {
-		if j := strings.Index(msg[i:], "/sendMessage"); j > 0 {
-			msg = msg[:i] + "/bot***" + msg[i+j:]
-		}
+// withoutAddress returns what went wrong, but not where. The address is a
+// secret: it contains the token of the bot, or lets anybody write to the
+// webhook. The error is shown in the dashboard and written to the log.
+func withoutAddress(err error) error {
+	var ue *url.Error
+	if errors.As(err, &ue) {
+		return ue.Err
 	}
-	_ = ch
-	return fmt.Errorf("%s", msg)
+	return err
 }
 
 func (n *Notifier) recordResult(name string, sendErr error) {
