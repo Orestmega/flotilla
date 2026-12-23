@@ -105,6 +105,32 @@ function arrive(rows) {
   }
 }
 
+/**
+ * An app that is opened from a list takes its picture along: it flies to the
+ * head of the new page. takeOff(old page) returns land(new page).
+ */
+export function takeOff(from) {
+  const places = new Map();
+  if (from && !reduced()) {
+    for (const el of from.querySelectorAll(".name-cell > .avatar")) {
+      const at = el.getBoundingClientRect();
+      if (at.bottom > 0 && at.top < innerHeight) places.set(el.dataset.name, at);
+    }
+  }
+  return (page) => {
+    const el = page.querySelector(".page-title > .avatar"), a = places.get(el?.dataset.name);
+    if (!a) return;
+    // The page must not fade in as a whole now, only what is around the picture.
+    page.style.animation = "none";
+    seen.add(el.closest(".page-head"));
+    for (const x of page.querySelectorAll(".crumbs, .page-title > :not(.avatar), .page-head > .row, .page-head .sub, .tabs")) once(x, [{ opacity: 0 }, { opacity: 1 }], { duration: 380 });
+    const b = el.getBoundingClientRect(), flight = { duration: 460, easing: EASE };
+    const x = a.x + a.width / 2 - b.x - b.width / 2, y = a.y + a.height / 2 - b.y - b.height / 2;
+    el.animate({ transform: [`translate(${x}px, ${y}px) scale(${a.width / b.width})`, "none"] }, flight);
+    el.animate({ zIndex: [5, 5] }, flight); // above everything on its way
+  };
+}
+
 /** Watch the app for pages (and tab bodies, which are pages too) appearing. */
 export function initMotion(root) {
   if (!root || typeof root.animate !== "function") return;

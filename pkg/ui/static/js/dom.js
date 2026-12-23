@@ -166,7 +166,7 @@ export function avatar(name) {
   let hash = 0;
   for (const ch of name) hash = (hash * 31 + ch.charCodeAt(0)) >>> 0;
   const hue = hash % 360;
-  return h("span", { class: "avatar", style: { background: `linear-gradient(135deg, hsl(${hue} 70% 50%), hsl(${(hue + 40) % 360} 70% 40%))` } }, name.replace(/[^a-z0-9]/gi, "").slice(0, 2) || "?");
+  return h("span", { class: "avatar", "data-name": name, style: { background: `linear-gradient(135deg, hsl(${hue} 70% 50%), hsl(${(hue + 40) % 360} 70% 40%))` } }, name.replace(/[^a-z0-9]/gi, "").slice(0, 2) || "?");
 }
 
 /**

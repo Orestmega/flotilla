@@ -1,7 +1,7 @@
 // Entry point: authentication gate, layout, router, palette.
 import { get, post } from "./api.js";
 import { h, mount, patch, toast, setPermit, avatar, emptyState } from "./dom.js";
-import { initMotion, applyTheme, originOf, transition, beat } from "./motion.js";
+import { takeOff, initMotion, applyTheme, originOf, transition, beat } from "./motion.js";
 import { icon, logo, shipLoader } from "./icons.js";
 import { t, lang, setLang, languages } from "./i18n.js";
 import {
@@ -329,6 +329,7 @@ function route() {
   const path = currentPath();
   const m = match(path);
   const page = h("div", { class: "page" });
+  const land = takeOff(content.firstElementChild);
   mount(content, page);
   pageName = m ? nameOf(path, m.params) : "";
   if (!m) {
@@ -342,6 +343,7 @@ function route() {
     }
   }
   window.scrollTo(0, (entryKey && scrolls.get(entryKey)) || 0);
+  land(page);
   (page.querySelector("[autofocus]") || content).focus({ preventScroll: true }); // the keyboard continues from the new page
   renderShell();
   return undefined;
