@@ -1,8 +1,11 @@
 package server
 
 import (
+	"bufio"
+	"context"
 	"crypto/tls"
 	"errors"
+	"net/http"
 	"os"
 	"path/filepath"
 	"testing"
@@ -11,6 +14,55 @@ import (
 	"github.com/Orestmega/flotilla/pkg/pki"
 	"github.com/Orestmega/flotilla/pkg/store"
 )
+
+// openWatch opens an event stream the way a dashboard tab does.
+func openWatch(t *testing.T, cp *ControlPlane) *bufio.Reader {
+	t.Helper()
+	req, _ := http.NewRequest(http.MethodGet, cp.LocalURL()+"/api/v1/watch", nil)
+	req.Header.Set("Authorization", "Bearer "+cp.Token())
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = resp.Body.Close() })
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("watch: %s", resp.Status)
+	}
+	return bufio.NewReader(resp.Body)
+}
+
+// Windows gives a program five seconds when its window is closed. Waiting
+// for dashboards that will never hang up would waste most of them.
+func TestStopDoesNotWaitForOpenDashboards(t *testing.T) {
+	cp, stop := startControlPlane(t, nil)
+	stream := openWatch(t, cp)
+	start := time.Now()
+	stop()
+	if d := time.Since(start); d > 1500*time.Millisecond {
+		t.Errorf("stopping took %v with a dashboard open", d)
+	}
+	if err := waitForLine(stream, "never sent"); err == nil {
+		t.Error("the stream is still open")
+	}
+}
+
+// If the API cannot go on, Run has to say so instead of leaving a program
+// behind that looks alive but answers nobody.
+func TestRunEndsWhenTheListenerDies(t *testing.T) {
+	cp := newForRun(t, nil)
+	done := make(chan error, 1)
+	go func() { done <- cp.Run(context.Background()) }()
+	openWatch(t, cp) // it is up
+	_ = cp.ln.Close()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Error("Run returned no error")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Run hangs after the API stopped")
+	}
+}
 
 // Starting flotilla twice must not replace the certificates (and with them
 // the fingerprint every agent trusts) under the running one.

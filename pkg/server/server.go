@@ -7,11 +7,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"log/slog"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -275,16 +277,24 @@ func (cp *ControlPlane) info() map[string]any {
 	}
 }
 
-// Run serves the API and runs all control loops until ctx is cancelled.
+// Run serves the API and runs all control loops until ctx is cancelled or
+// the API cannot go on.
 func (cp *ControlPlane) Run(ctx context.Context) error {
 	defer cp.store.Close()
 	defer cp.audit.Close()
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
 	httpSrv := &http.Server{
 		Handler:           cp.Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
 		// Only connections without a request in progress are idle, so open
 		// event and log streams are not cut off.
 		IdleTimeout: 2 * time.Minute,
+		// Those streams end when flotilla stops. Without this it would wait
+		// for every open dashboard to hang up.
+		BaseContext: func(net.Listener) context.Context { return ctx },
+		ErrorLog:    log.New(httpErrors{cp.log}, "", 0),
 	}
 
 	var wg sync.WaitGroup
@@ -316,18 +326,31 @@ func (cp *ControlPlane) Run(ctx context.Context) error {
 	var runErr error
 	select {
 	case <-ctx.Done():
-	case err := <-errCh:
-		if !errors.Is(err, http.ErrServerClosed) {
-			runErr = err
-		}
+	case runErr = <-errCh:
+		cancel() // nobody can reach us any more: stop everything else too
 	}
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-	go func() { <-shutdownCtx.Done(); _ = httpSrv.Close() }() // long-lived watch streams
-	_ = httpSrv.Shutdown(shutdownCtx)
+	shutdownCtx, cancelShutdown := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancelShutdown()
+	if httpSrv.Shutdown(shutdownCtx) != nil {
+		_ = httpSrv.Close() // somebody is still in the middle of a request
+	}
 	wg.Wait()
 	cp.rec.Save() // what was recorded while everything stopped
 	return runErr
+}
+
+// httpErrors passes the messages of net/http on to our log. Failed TLS
+// handshakes are everyday noise (a browser that does not trust the
+// certificate yet, a port scanner); anything else deserves attention.
+type httpErrors struct{ log *slog.Logger }
+
+func (h httpErrors) Write(p []byte) (int, error) {
+	msg, level := strings.TrimSpace(string(p)), slog.LevelWarn
+	if strings.Contains(msg, "TLS handshake error") {
+		level = slog.LevelDebug
+	}
+	h.log.Log(context.Background(), level, msg)
+	return len(p), nil
 }
 
 func securityHeaders(next http.Handler) http.Handler {
