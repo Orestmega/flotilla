@@ -61,6 +61,9 @@ type Options struct {
 	// Access returns the access checker for a request's caller. Nil lets
 	// everyone do everything (tests and --insecure-no-auth).
 	Access func(r *http.Request) Checker
+	// StillValid reports whether the account behind an open request may
+	// still be used. Nil means always.
+	StillValid func(r *http.Request) bool
 }
 
 // Server is the HTTP API of the control plane.
@@ -526,6 +529,8 @@ func (s *Server) handleWatch(w http.ResponseWriter, r *http.Request) {
 
 	ping := time.NewTicker(15 * time.Second)
 	defer ping.Stop()
+	recheck := time.NewTicker(recheckInterval)
+	defer recheck.Stop()
 	for {
 		select {
 		case <-r.Context().Done():
@@ -535,6 +540,10 @@ func (s *Server) handleWatch(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			flusher.Flush()
+		case <-recheck.C:
+			if !s.stillValid(r) {
+				return
+			}
 			access = s.checker(r) // pick up role changes
 		case ev, ok := <-events:
 			if !ok {

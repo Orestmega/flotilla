@@ -208,7 +208,9 @@ func (s *Server) handlePodLog(w http.ResponseWriter, r *http.Request) {
 		scheme, httpc = "https", s.agentClient(fp)
 	}
 	target := fmt.Sprintf("%s://%s/pods/%s/log?%s", scheme, node.Status.Address, url.PathEscape(name), q.Encode())
-	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, target, nil)
+	ctx, cancel := s.whileAllowed(r, "get", "pods/log", api.ProjectOf(&pod.Metadata))
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "InternalError", err.Error())
 		return

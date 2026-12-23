@@ -201,6 +201,15 @@ func (h *HTTP) authenticate(r *http.Request) (id Identity, viaCookie, ok bool) {
 	return Identity{}, false, false
 }
 
+// StillValid reports whether the credentials of a request that was let in
+// earlier still belong to the same account. Requests that stay open for a
+// long time ask this now and then.
+func (h *HTTP) StillValid(r *http.Request) bool {
+	before, _ := IdentityFrom(r.Context())
+	now, _, ok := h.authenticate(r)
+	return ok && now == before
+}
+
 // setupAllowed: the first account (and a password after a reset) may only
 // be set from this computer, so nobody on the network can claim a freshly
 // started server.

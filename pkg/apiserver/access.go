@@ -1,10 +1,12 @@
 package apiserver
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
+	"time"
 
 	"github.com/Orestmega/flotilla/pkg/api"
 	"github.com/Orestmega/flotilla/pkg/auth"
@@ -38,6 +40,37 @@ func (s *Server) checker(r *http.Request) Checker {
 		return allowAll{}
 	}
 	return s.opts.Access(r)
+}
+
+// recheckInterval is how often an open stream looks at the rights of its
+// caller again. Without that, somebody whose account was deleted could go
+// on watching for as long as they keep the page open.
+const recheckInterval = 2 * time.Second
+
+func (s *Server) stillValid(r *http.Request) bool {
+	return s.opts.StillValid == nil || s.opts.StillValid(r)
+}
+
+// whileAllowed returns a context for a stream. It ends with the request, or
+// soon after the caller loses the account or the right the stream needs.
+func (s *Server) whileAllowed(r *http.Request, verb, resource, project string) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithCancel(r.Context())
+	go func() {
+		recheck := time.NewTicker(recheckInterval)
+		defer recheck.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-recheck.C:
+				if !s.stillValid(r) || !s.checker(r).Allowed(verb, resource, project) {
+					cancel()
+					return
+				}
+			}
+		}
+	}()
+	return ctx, cancel
 }
 
 // authorize answers 403 and returns false unless the caller may do verb on

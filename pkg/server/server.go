@@ -212,6 +212,11 @@ func (cp *ControlPlane) PasswordConfigured() bool { return cp.auth.Configured() 
 
 // Handler builds the HTTP handler (exposed for tests).
 func (cp *ControlPlane) Handler() http.Handler {
+	h := auth.NewHTTP(cp.auth, cp.authz)
+	stillValid := h.StillValid
+	if cp.cfg.DisableAuth {
+		stillValid = nil
+	}
 	api := apiserver.New(cp.store, cp.rec, cp.log.With("component", "apiserver"), apiserver.Options{
 		UI:          ui.Handler(),
 		AgentToken:  cp.Token,
@@ -222,6 +227,7 @@ func (cp *ControlPlane) Handler() http.Handler {
 		GitPull:     func(ctx context.Context, name string) (string, error) { return cp.git.Pull(ctx, name, "manual") },
 		NotifyTest:  cp.notifier.Test,
 		Access:      cp.access,
+		StillValid:  stillValid,
 		Audit:       cp.audit,
 	})
 	if cp.cfg.DisableAuth {
@@ -239,7 +245,6 @@ func (cp *ControlPlane) Handler() http.Handler {
 		mux.Handle("/", api)
 		return securityHeaders(cp.requireTLSFromNetwork(cp.auditRequests(mux)))
 	}
-	h := auth.NewHTTP(cp.auth, cp.authz)
 	mux := http.NewServeMux()
 	mux.Handle("/api/auth/", h.Handler())
 	mux.HandleFunc("GET /ca.crt", cp.serveCA)
