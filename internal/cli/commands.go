@@ -14,6 +14,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/Orestmega/flotilla/internal/text"
 	"github.com/Orestmega/flotilla/pkg/api"
 	"github.com/Orestmega/flotilla/pkg/client"
 )
@@ -231,16 +232,9 @@ func rolloutHistory(cmd *cobra.Command, c *client.Client, name string) error {
 			cause = "<none>"
 		}
 		command := strings.Join(append(append([]string{}, rs.Spec.Template.Spec.Command...), rs.Spec.Template.Spec.Args...), " ")
-		fmt.Fprintf(w, "%s\t%s\t%d\t%s\t%s\n", rev, rs.Metadata.Name, rs.Spec.Replicas, summarizeText(command, 50), cause)
+		fmt.Fprintf(w, "%s\t%s\t%d\t%s\t%s\n", rev, rs.Metadata.Name, rs.Spec.Replicas, text.Shorten(command, 50), cause)
 	}
 	return w.Flush()
-}
-
-func summarizeText(s string, n int) string {
-	if len(s) <= n {
-		return s
-	}
-	return s[:n-3] + "..."
 }
 
 func newEventsCommand(opts *rootOptions) *cobra.Command {

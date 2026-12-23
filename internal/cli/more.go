@@ -11,6 +11,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/Orestmega/flotilla/internal/text"
 	"github.com/Orestmega/flotilla/pkg/api"
 )
 
@@ -130,7 +131,7 @@ func moreTable(kind string, objs []api.Object) (*table, bool) {
 			if r.Metadata.Labels[api.LabelBuiltin] == "true" {
 				builtin = "yes"
 			}
-			t.rows = append(t.rows, []string{r.Metadata.Name, builtin, strconv.Itoa(len(r.Spec.Rules)), summarizeText(r.Spec.Description, 60), humanAge(r.Metadata.CreationTimestamp)})
+			t.rows = append(t.rows, []string{r.Metadata.Name, builtin, strconv.Itoa(len(r.Spec.Rules)), text.Shorten(r.Spec.Description, 60), humanAge(r.Metadata.CreationTimestamp)})
 		}
 	case api.KindRoleBinding:
 		t.headers = []string{"NAME", "ROLE", "WHERE", "SUBJECTS", "AGE"}

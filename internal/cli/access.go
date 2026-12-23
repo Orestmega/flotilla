@@ -14,6 +14,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/Orestmega/flotilla/internal/text"
 	"github.com/Orestmega/flotilla/pkg/auth"
 	"github.com/Orestmega/flotilla/pkg/pki"
 )
@@ -433,7 +434,7 @@ func newAuditCommand(opts *rootOptions) *cobra.Command {
 				if len(ts) >= 19 {
 					ts = strings.Replace(ts[:19], "T", " ", 1)
 				}
-				fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", ts, e.User, e.Action, obj, summarizeText(e.Detail, 50), result)
+				fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", ts, e.User, e.Action, obj, text.Shorten(e.Detail, 50), result)
 			}
 			return tw.Flush()
 		},

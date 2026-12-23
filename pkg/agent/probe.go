@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/Orestmega/flotilla/internal/text"
 	"github.com/Orestmega/flotilla/pkg/api"
 )
 
@@ -121,7 +122,7 @@ func runProbe(ctx context.Context, p *api.Probe, ports map[string]int, dir strin
 		cmd := exec.CommandContext(ctx, p.Exec.Command[0], p.Exec.Command[1:]...)
 		cmd.Dir = dir
 		if out, err := cmd.CombinedOutput(); err != nil {
-			return fmt.Errorf("exec %v: %v: %s", p.Exec.Command, err, truncate(string(out), 200))
+			return fmt.Errorf("exec %v: %v: %s", p.Exec.Command, err, text.Shorten(string(out), 200))
 		}
 		return nil
 	}
@@ -136,11 +137,4 @@ func resolvePort(port string, ports map[string]int) (int, error) {
 		return n, nil
 	}
 	return 0, fmt.Errorf("unknown port %q", port)
-}
-
-func truncate(s string, n int) string {
-	if len(s) <= n {
-		return s
-	}
-	return s[:n] + "..."
 }

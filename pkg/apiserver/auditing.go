@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/Orestmega/flotilla/internal/text"
 	"github.com/Orestmega/flotilla/pkg/api"
 	"github.com/Orestmega/flotilla/pkg/audit"
 )
@@ -147,8 +148,5 @@ func short(s string) string {
 	if s == "" {
 		return "—"
 	}
-	if len(s) > 40 {
-		return s[:37] + "..."
-	}
-	return s
+	return text.Shorten(s, 40)
 }
