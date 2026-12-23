@@ -8,7 +8,7 @@ import {
   state, deployment, daemonset, appPods, appReplicaSets, appServices, appStatus, revision, serviceURL, usageOf, autoscaler, podUsage, podStatus, projOf, watchAudit,
 } from "../state.js";
 import {
-  pageHeader, breadcrumb, appStatusPill, podStatusPill, readyDots, tabs, urlTab, eventsTable, activityList, openLogs, metricsCard, usageText, totals, noMatches, notThere,
+  pageHeader, breadcrumb, appStatusPill, podStatusPill, readyDots, tabs, urlTab, eventsTable, activityList, openLogs, logsTab, metricsCard, usageText, totals, noMatches, notThere,
   addressLink, askAndDelete, serverText,
 } from "./common.js";
 
@@ -145,6 +145,7 @@ export function renderDetail(root, { name }) {
   const opened = performance.now();
   const releaseAudit = watchAudit(); // the events tab also shows who changed what
   const metrics = metricsCard(t("metrics.appUsage"), `/api/v1/metrics/deployments/${enc(name)}`);
+  const logs = logsTab("deployments", name);
 
   function draw() {
     const d = deployment(name);
@@ -157,6 +158,7 @@ export function renderDetail(root, { name }) {
     const hpa = autoscaler(name);
     const tb = tabs([
       ["overview", t("apps.tabOverview"), () => overviewTab(d), "home"],
+      ["logs", t("pods.logs"), logs, "terminal"],
       ["history", t("apps.tabHistory"), () => historyTab(d), "undo"],
       ["events", t("apps.tabEvents"), () => eventsTab(d), "activity"],
       ["yaml", "YAML", () => yamlTab(d), "file"],
@@ -352,6 +354,7 @@ async function remove(d, svcs, hpa) {
 export function renderDaemonSet(root, { name }) {
   let activeTab = urlTab();
   const opened = performance.now();
+  const logs = logsTab("daemonsets", name);
   function draw() {
     const d = daemonset(name);
     if (!d) {
@@ -364,6 +367,7 @@ export function renderDaemonSet(root, { name }) {
       ["overview", t("apps.tabOverview"), () => h("div", null,
         h("div", { class: "card" }, h("h3", null, icon("layers", 15), t("ds.perNode")), instancesTable(pods)),
         h("div", { class: "grid-2" }, settingsCard(d.spec.template.spec), envCard(d.spec.template.spec))), "home"],
+      ["logs", t("pods.logs"), logs, "terminal"],
       ["events", t("apps.tabEvents"), () => eventsTable(state.events.filter((e) => e.involvedObject.name === name || e.involvedObject.name.startsWith(name + "-"))), "activity"],
     ], activeTab, (k) => { activeTab = k; draw(); });
     patch(root,

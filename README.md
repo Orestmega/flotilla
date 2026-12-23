@@ -51,7 +51,7 @@ go build -o bin/ ./cmd/flotilla && ./bin/flotilla
 | **Notifications** | Telegram, Discord, Slack or webhook alerts when an app crashes, a computer goes offline, a job fails or a rollout finishes |
 | **Projects** | Group apps, jobs and settings and switch between them |
 | **Several computers** | Other machines join with one command; work is spread across them; "on every computer" apps; failover when a computer goes offline |
-| **Polished dashboard** | Dark and light themes, command palette (Ctrl+K), Ukrainian and English, live updates, detail pages with logs and events |
+| **Polished dashboard** | Dark and light themes, command palette (Ctrl+K), Ukrainian and English, live updates, detail pages with events and searchable live logs of a whole app |
 | **Accounts & RBAC** | User accounts, invite links, service accounts with API tokens, and Kubernetes-style roles (`view`, `edit`, `admin`, `cluster-admin` or your own) given cluster-wide or per project |
 | **Cluster map** | A live picture of every computer, the instances on it and the traffic from services and routes to them; highlights overloaded computers and apps that live on one computer only |
 | **Audit log** | Who changed what (dashboard, CLI or API), with what changed (`replicas: 2 → 3`) and refused attempts; kept on disk, merged with events on each app's timeline |
