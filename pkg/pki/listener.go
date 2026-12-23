@@ -24,7 +24,7 @@ type SniffListener struct {
 
 // NewSniffListener wraps ln.
 func NewSniffListener(ln net.Listener, cfg *tls.Config) *SniffListener {
-	l := &SniffListener{Listener: ln, cfg: cfg, conns: make(chan net.Conn), errc: make(chan error, 1), done: make(chan struct{})}
+	l := &SniffListener{Listener: ln, cfg: cfg, conns: make(chan net.Conn), errc: make(chan error), done: make(chan struct{})}
 	go l.acceptLoop()
 	return l
 }
@@ -32,11 +32,18 @@ func NewSniffListener(ln net.Listener, cfg *tls.Config) *SniffListener {
 func (l *SniffListener) acceptLoop() {
 	for {
 		c, err := l.Listener.Accept()
-		if err != nil {
-			l.errc <- err
+		if err == nil {
+			go l.classify(c)
+			continue
+		}
+		// Hand the error to the server and carry on: it knows which errors
+		// pass (too many open files), waits a little and calls Accept
+		// again, or gives up and closes the listener.
+		select {
+		case l.errc <- err:
+		case <-l.done:
 			return
 		}
-		go l.classify(c)
 	}
 }
 
@@ -68,6 +75,8 @@ func (l *SniffListener) Accept() (net.Conn, error) {
 		return c, nil
 	case err := <-l.errc:
 		return nil, err
+	case <-l.done:
+		return nil, net.ErrClosed
 	}
 }
 
@@ -83,3 +92,13 @@ type peekedConn struct {
 }
 
 func (c *peekedConn) Read(p []byte) (int, error) { return c.r.Read(p) }
+
+// CloseWrite ends our half of the connection. net/http looks for this
+// method to finish an answer it gives before reading the whole request; if
+// it just closed the connection, the client could lose that answer.
+func (c *peekedConn) CloseWrite() error {
+	if tcp, ok := c.Conn.(interface{ CloseWrite() error }); ok {
+		return tcp.CloseWrite()
+	}
+	return nil
+}
