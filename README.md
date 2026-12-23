@@ -1,7 +1,7 @@
 # ⛵ flotilla
 
 [![CI](https://github.com/Orestmega/flotilla/actions/workflows/ci.yml/badge.svg)](https://github.com/Orestmega/flotilla/actions/workflows/ci.yml)
-![Go](https://img.shields.io/badge/go-1.25+-00ADD8?logo=go)
+![Go](https://img.shields.io/badge/go-1.26+-00ADD8?logo=go)
 ![License](https://img.shields.io/badge/license-MIT-blue)
 
 **flotilla runs your programs and looks after them.** It is a small orchestrator
@@ -41,8 +41,9 @@ go build -o bin/ ./cmd/flotilla && ./bin/flotilla
 | | |
 |---|---|
 | **One-click templates** | Static website, Python or Node.js app, Telegram bot, website from GitHub, scheduled folder backup, demo app, or any program |
-| **Zero-downtime updates & rollback** | Every change is a new version rolled out instance by instance, with live progress, history and a *Roll back* button |
+| **Zero-downtime updates & rollback** | Every change is a new version rolled out instance by instance, with live progress, a history that says what changed, and a *Roll back* button that first shows what it will change |
 | **Self-healing** | Crashed processes restart with back-off; failed health checks restart instances and take them out of traffic; memory limits restart runaway processes |
+| **Logs of a whole app** | All its instances in one live stream, a colour for each, with search, a filter for errors and warnings, terminal colours and download |
 | **Live metrics & autoscaling** | CPU and memory charts for the cluster, every app, instance and computer; autoscaling adds and removes instances by load |
 | **Jobs & schedules** | Run scripts once or on a cron schedule (with a human-readable description), with retries, history and logs |
 | **Config & secrets** | Shared settings and secrets (encrypted on disk) as environment variables or files; persistent, temporary and host folders |
@@ -51,7 +52,8 @@ go build -o bin/ ./cmd/flotilla && ./bin/flotilla
 | **Notifications** | Telegram, Discord, Slack or webhook alerts when an app crashes, a computer goes offline, a job fails or a rollout finishes |
 | **Projects** | Group apps, jobs and settings and switch between them |
 | **Several computers** | Other machines join with one command; work is spread across them; "on every computer" apps; failover when a computer goes offline |
-| **Polished dashboard** | Dark and light themes, command palette (Ctrl+K), Ukrainian and English, live updates, detail pages with events and searchable live logs of a whole app |
+| **Polished dashboard** | Dark and light themes, command palette (Ctrl+K), Ukrainian and English, live updates, detail pages with events and usage |
+| **YAML editor** | Colours and line numbers; a mistake is marked on its line and explained in plain words |
 | **Accounts & RBAC** | User accounts, invite links, service accounts with API tokens, and Kubernetes-style roles (`view`, `edit`, `admin`, `cluster-admin` or your own) given cluster-wide or per project |
 | **Cluster map** | A live picture of every computer, the instances on it and the traffic from services and routes to them; highlights overloaded computers and apps that live on one computer only |
 | **Audit log** | Who changed what (dashboard, CLI or API), with what changed (`replicas: 2 → 3`) and refused attempts; kept on disk, merged with events on each app's timeline |
@@ -80,8 +82,8 @@ Everything is also scriptable through the `flotilla` CLI and a REST API.
 
 ## How it works
 
-flotilla has the same architecture as Kubernetes, scaled down to a size you can
-read in a weekend (~10k lines of Go, plus tests):
+flotilla has the same architecture as Kubernetes, scaled down to a size that one
+person can still read (about 18,000 lines of Go, plus tests):
 
 ```mermaid
 flowchart LR
@@ -291,7 +293,7 @@ spec:
         spec:
           command: ["python", "backup.py"]
           envFrom: [{secretRef: {name: backup-creds}}]
-          volumes: [{name: archive, persistent: {}}]   # path in 
+          volumes: [{name: archive, persistent: {}}]   # path in $FLOTILLA_VOLUME_ARCHIVE
 ---
 kind: Secret                          # encrypted at rest; ConfigMap is the same, unencrypted
 metadata: {name: backup-creds}
@@ -382,6 +384,7 @@ internal/
   demoapp/           built-in demo web app (`flotilla demo-app`)
   sysinfo/           memory detection for Windows, macOS, Linux
   atomicfile/        crash-safe file replacement
+  text/              shortens texts, hides passwords in addresses
   proctree/          ends an app together with every process it has started
 examples/            example manifests
 test/e2e/            full in-process cluster test with real processes
@@ -391,6 +394,7 @@ test/e2e/            full in-process cluster test with real processes
 
 ```bash
 make test         # unit + end-to-end tests
+make test-ui      # tests of the dashboard (Node.js 22+)
 make race         # with the race detector
 make lint         # golangci-lint
 make run          # build and start flotilla
@@ -418,6 +422,10 @@ macOS and Linux (amd64/arm64) and publishes them on GitHub Releases.
   two agents with real processes. It checks spreading, load balancing, log
   streaming and that a rolling update completes **without a single failed
   request**.
+
+- **Dashboard** tests check translations (every text exists in both languages,
+  with the right plural forms), the merging of live logs, the comparison of
+  versions and the explanations of YAML mistakes.
 
 CI runs everything on Linux, macOS and Windows.
 
