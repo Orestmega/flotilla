@@ -243,3 +243,21 @@ func TestPortAllocator(t *testing.T) {
 		t.Fatalf("released port not reused: %d %v", p, err)
 	}
 }
+
+// On Windows a program may listen on all addresses although another one uses
+// the same port on 127.0.0.1. All requests then go to the other one.
+func TestPortOfAnotherProgramIsNotGiven(t *testing.T) {
+	other, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	port := other.Addr().(*net.TCPAddr).Port
+	if a := newPortAllocator(port, port); a.reserve(port) {
+		t.Error("an app got the port of another program")
+	}
+	_ = other.Close()
+	if a := newPortAllocator(port, port); !a.reserve(port) {
+		t.Error("the port is free now, but no app gets it")
+	}
+}

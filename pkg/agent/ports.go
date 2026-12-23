@@ -55,12 +55,16 @@ func (a *portAllocator) release(p int) {
 	delete(a.used, p)
 }
 
-// portFree checks that nothing is listening on the port.
+// portFree checks that nothing is listening on the port. It asks twice,
+// because on Windows a program can listen on all addresses while another one
+// has the same port on 127.0.0.1, where it would get all requests.
 func portFree(p int) bool {
-	ln, err := net.Listen("tcp", ":"+strconv.Itoa(p))
-	if err != nil {
-		return false
+	for _, host := range []string{"", "127.0.0.1"} {
+		ln, err := net.Listen("tcp", net.JoinHostPort(host, strconv.Itoa(p)))
+		if err != nil {
+			return false
+		}
+		_ = ln.Close()
 	}
-	_ = ln.Close()
 	return true
 }
