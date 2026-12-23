@@ -1,4 +1,9 @@
-* text=auto
-*.sh text eol=lf
-*.go text eol=lf
+# Same line endings on every system: gofmt wants LF, and mixed endings
+# made patches and merges between Windows and Linux needlessly noisy.
+* text=auto eol=lf
 *.jpg binary
+*.png binary
+*.gif binary
+*.ico binary
+*.bat text eol=crlf
+*.cmd text eol=crlf
