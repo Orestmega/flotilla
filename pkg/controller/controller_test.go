@@ -417,7 +417,10 @@ func TestEndpointsExcludePodsOnNotReadyNodes(t *testing.T) {
 
 	// n1 stops heartbeating: past the grace period, but before eviction.
 	h.deadNodes["n1"] = true
-	h.now = h.now.Add(15 * time.Second)
+	for range 3 {
+		h.now = h.now.Add(5 * time.Second)
+		h.nodes.ReconcileAll(context.Background())
+	}
 	h.kubelets()
 	h.nodes.ReconcileAll(context.Background())
 	if n := endpointNodes(); n["n1"] != 0 || n["n2"] == 0 {

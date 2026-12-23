@@ -22,7 +22,14 @@ type NodeLifecycleController struct {
 	EvictionTimeout time.Duration
 	// Now is the clock (overridable in tests).
 	Now func() time.Time
+
+	listening time.Time // since when agents could report without a break
+	lastPass  time.Time
 }
+
+// maxPause is the longest time between two passes, normally one second. If
+// it takes longer, flotilla was off or its computer was asleep.
+const maxPause = 5 * time.Second
 
 // Run starts the reconcile loop. It resyncs often because the controller
 // reacts to the passage of time rather than to changes.
@@ -44,13 +51,23 @@ func (c *NodeLifecycleController) ReconcileAll(ctx context.Context) {
 		c.Log.Error("list nodes", "err", err)
 		return
 	}
-	now := c.now()
+	// Without Round, Go would measure the pause with a clock that stops while
+	// a Linux or macOS computer sleeps.
+	now := c.now().Round(0)
+	if now.Sub(c.lastPass) > maxPause {
+		c.listening = now
+	}
+	defer func() { c.lastPass = c.now().Round(0) }()
+	silence := func(n *api.Node) time.Duration {
+		return min(n.HeartbeatAge(now), now.Sub(c.listening))
+	}
+
 	var pods []*api.Pod
 	for _, n := range nodes {
-		age := n.HeartbeatAge(now)
-		if n.IsReady() && age > c.GracePeriod {
+		if n.IsReady() && silence(n) > c.GracePeriod {
+			age := n.HeartbeatAge(now)
 			_, err := store.Mutate[api.Node](c.Store, n.Metadata.Name, func(cur *api.Node) error {
-				if cur.HeartbeatAge(now) <= c.GracePeriod {
+				if silence(cur) <= c.GracePeriod {
 					return store.ErrNoChange // heartbeat arrived meanwhile
 				}
 				cur.Status.State = api.NodeNotReady
@@ -64,7 +81,7 @@ func (c *NodeLifecycleController) ReconcileAll(ctx context.Context) {
 				n.Status.State = api.NodeNotReady
 			}
 		}
-		if !n.IsReady() && age > c.GracePeriod+c.EvictionTimeout {
+		if !n.IsReady() && silence(n) > c.GracePeriod+c.EvictionTimeout {
 			if pods == nil {
 				if pods, err = store.List[api.Pod](c.Store); err != nil {
 					c.Log.Error("list pods", "err", err)
