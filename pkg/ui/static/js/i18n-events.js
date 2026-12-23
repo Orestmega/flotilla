@@ -5,9 +5,9 @@
 //
 //   eventTitle(e), eventMessage(e)    an event: "BackOff" → "Перезапуск"
 //   translateServerText(text)         a status message or an API error
-//   auditDetail(text)                 what an action of a person changed
+//   auditDetail(text, resource)       what an action of a person changed
 //   changeNote(text)                  the note of an app's version
-import { dict, fill, goDuration, lang, t } from "./i18n.js";
+import { dict, fill, fmtDuration, goDuration, lang, t } from "./i18n.js";
 
 const local = (en, uk) => (lang() === "uk" ? uk : en);
 
@@ -453,16 +453,126 @@ const details = [
   // deployment/web created, service/web unchanged
   [/^(?<all>[a-z]+\/\S+ (?:created|configured|unchanged|failed)(?:, [\s\S]*)?)$/,
     ({ all }) => all.replace(/ (created|configured|unchanged|failed)(?=,|$)/g, (_, action) => " " + t(`form.result.${action}`))],
-  // replicas: 2 → 3, env MODE: a → b, +2 more
-  [/^(?<all>[\s\S]* → [\s\S]*|[\s\S]* changed(?:, [\s\S]*)?)$/, ({ all }) => local(
-    all.replace(/(^|, )replicas: /g, "$1instances: ").replace(/(^|, )suspend: \S+ → true/, "$1paused").replace(/(^|, )suspend: true → [^\s,]+/, "$1resumed"),
-    all.replace(/(^|, )replicas: /g, "$1екземпляри: ").replace(/(^|, )suspend: \S+ → true/, "$1призупинено").replace(/(^|, )suspend: true → [^\s,]+/, "$1відновлено")
-      .replace(/(^|, )schedule: /g, "$1розклад: ").replace(/(^|, )env ([^\s:,]+)/g, "$1змінна $2").replace(/ changed(?=,|$)/g, " змінено").replace(/, \+(\d+) more$/, ", ще $1"))],
 ];
 
-/** auditDetail("replicas: 2 → 3") → "екземпляри: 2 → 3". */
-export function auditDetail(text) {
-  return text ? translate(details, text) ?? text : "";
+// The rest are changed fields: "replicas: 2 → 3, env MODE: a → b, +2 more", or
+// "telegramToken changed" where values are secret. First the changes that read
+// better as a word than as "before → after".
+const switches = [
+  [/^(?:suspend|unschedulable): \S+ → true$/, "paused", "призупинено"],
+  [/^(?:suspend|unschedulable): true → \S+$/, "resumed", "відновлено"],
+  [/^source\.git\.pollIntervalSeconds: — → \S+$/, "automatic deployment turned on", "автоматичне розгортання ввімкнено"],
+  [/^source\.git\.pollIntervalSeconds: \S+ → —$/, "automatic deployment turned off", "автоматичне розгортання вимкнено"],
+  [/^disabled changed$/, "turned on or off", "увімкнено або вимкнено"],
+  [/^subjects (?<name>\S+)\.kind: — → \S+$/, "added {name}", "додано {name}"],
+  [/^subjects (?<name>\S+)\.kind: \S+ → —$/, "removed {name}", "прибрано {name}"],
+];
+
+// The other fields, by their path in the object, named as in the forms. Fields
+// that only YAML has keep their names.
+const fields = [
+  [/^replicas$/, "instances", "екземпляри"],
+  [/^(?:command|args)\[\d+\]$/, "command", "команда"],
+  [/^workingDir$/, "working folder", "робоча тека"],
+  [/^env (?<name>\w+)$/, "variable {name}", "змінна {name}"],
+  [/^env (?<name>\w+)\.valueFrom\.configMapKeyRef\.name$/, "variable {name} from config", "змінна {name} з конфігу"],
+  [/^env (?<name>\w+)\.valueFrom\.secretKeyRef\.name$/, "variable {name} from secret", "змінна {name} із секрету"],
+  [/^env (?<name>\w+)\.valueFrom\.\w+\.key$/, "key of variable {name}", "ключ змінної {name}"],
+  [/^envFrom\[\d+\]\.configMapRef\.name$/, "all values from config", "усі значення з конфігу"],
+  [/^envFrom\[\d+\]\.secretRef\.name$/, "all values from secret", "усі значення із секрету"],
+  [/^volumes (?<name>[\w-]+)\.hostPath$/, "folder {name}", "тека {name}"],
+  [/^volumes (?<name>[\w-]+)\.configMap$/, "folder {name} from config", "тека {name} з конфігу"],
+  [/^volumes (?<name>[\w-]+)\.secret$/, "folder {name} from secret", "тека {name} із секрету"],
+  [/^resources\.requests\.cpu$/, "reserved CPU", "резерв процесора"],
+  [/^resources\.requests\.memory$/, "reserved memory", "резерв пам'яті"],
+  [/^resources\.limits\.cpu$/, "CPU limit", "ліміт процесора"],
+  [/^resources\.limits\.memory$/, "memory limit", "ліміт пам'яті"],
+  [/^(?:liveness|readiness)Probe\.httpGet\.path$/, "page to check", "сторінка для перевірки"],
+  [/^(?:liveness|readiness)Probe\.\w+\.port$/, "port to check", "порт для перевірки"],
+  [/^(?:liveness|readiness)Probe\.exec\.command\[\d+\]$/, "command to check", "команда для перевірки"],
+  [/^(?:liveness|readiness)Probe\.initialDelaySeconds$/, "first check after", "перша перевірка через"],
+  [/^(?:liveness|readiness)Probe\.periodSeconds$/, "check every", "перевіряти раз на"],
+  [/^(?:liveness|readiness)Probe\.timeoutSeconds$/, "wait for an answer", "чекати на відповідь"],
+  [/^(?:liveness|readiness)Probe\.failureThreshold$/, "failed checks in a row", "невдалих перевірок поспіль"],
+  [/^(?:liveness|readiness)Probe\.successThreshold$/, "successful checks in a row", "успішних перевірок поспіль"],
+  [/^source\.git\.url$/, "repository URL", "адреса репозиторію"],
+  [/^source\.git\.branch$/, "branch", "гілка"],
+  [/^source\.git\.commit$/, "commit", "коміт"],
+  [/^source\.git\.subdir$/, "subfolder", "підтека"],
+  [/^source\.git\.build$/, "build command", "команда збирання"],
+  [/^source\.git\.pollIntervalSeconds$/, "check for new commits every", "перевіряти нові коміти раз на"],
+  [/^nodeSelector\.(?<name>.+)$/, "only computers with label {name}", "лише комп'ютери з міткою {name}"],
+  [/^restartPolicy$/, "when the program stops", "коли програма зупиниться"],
+  [/^strategy\.type$/, "how to update", "як оновлювати"],
+  [/^strategy\.rollingUpdate\.maxSurge$/, "extra instances during an update", "додаткових екземплярів під час оновлення"],
+  [/^strategy\.rollingUpdate\.maxUnavailable$/, "instances that may be down during an update", "скільки екземплярів можна зупинити під час оновлення"],
+  [/^minReplicas$/, "minimum instances", "мінімум екземплярів"],
+  [/^maxReplicas$/, "maximum instances", "максимум екземплярів"],
+  [/^targetCPUPercent$/, "target CPU, %", "бажане навантаження процесора, %"],
+  [/^targetMemoryPercent$/, "target memory, %", "бажане використання пам'яті, %"],
+  [/^schedule$/, "schedule", "розклад"],
+  [/^concurrencyPolicy$/, "if the previous run is still going", "якщо попередній запуск ще триває"],
+  [/^backoffLimit$/, "retries", "повторні спроби"],
+  [/^successfulJobsHistoryLimit$/, "successful runs to keep", "скільки успішних запусків зберігати"],
+  [/^failedJobsHistoryLimit$/, "failed runs to keep", "скільки невдалих запусків зберігати"],
+  [/^ports(?:\[\d+\]| [\w-]+)\.(?:port|hostPort)$/, "port", "порт"],
+  [/^ports(?:\[\d+\]| [\w-]+)\.targetPort$/, "instance port", "порт екземпляра"],
+  [/^selector\.(?<name>.+)$/, "instance label {name}", "мітка екземплярів {name}"],
+  [/^rules\[\d+\]\.host$/, "host name", "домен"],
+  [/^rules\[\d+\]\.paths\[\d+\]\.path$/, "path", "шлях"],
+  [/^rules\[\d+\]\.paths\[\d+\]\.service$/, "service", "сервіс"],
+  [/^rules\[\d+\]\.paths\[\d+\]\.port$/, "port", "порт"],
+  [/^rules\[\d+\]\.paths\[\d+\]\.stripPrefix$/, "strip path", "прибрати шлях"],
+  [/^rules\[\d+\]\.resources\[\d+\]$/, "what the role applies to", "на що діє роль"],
+  [/^rules\[\d+\]\.verbs\[\d+\]$/, "allowed actions", "дозволені дії"],
+  [/^role$/, "role", "роль"],
+  [/^description$/, "description", "опис"],
+  [/^color$/, "color", "колір"],
+  [/^url$/, "address", "адреса"],
+  [/^telegramToken$/, "bot token", "токен бота"],
+  [/^telegramChatID$/, "chat ID", "ID чату"],
+  [/^events\[\d+\]$/, "when to notify", "коли повідомляти"],
+  [/^labels\.flotilla\.io\/project$/, "project", "проєкт"],
+  [/^labels\.(?<name>.+)$/, "label {name}", "мітка {name}"],
+];
+
+// Fields whose values have names in the forms.
+const options = { restartPolicy: "form.restart.", "strategy.type": "form.strategy.", concurrencyPolicy: "jobs.concurrency.", role: "role." };
+
+// Values may contain ", " too, so a part ends only where the next one begins.
+const NEXT_PART = /, (?=\+\d+ more$|[^\s,:→]+(?: [^\s,:→]+)?(?:: [^→]* → | changed(?:,|$)))/;
+
+function change(part, own) {
+  const [, n] = /^\+(\d+) more$/.exec(part) || [];
+  if (n) return fill(local("{n} more {n|change|changes}", "ще {n} {n|зміна|зміни|змін}"), { n });
+  const [, path, rest] = /^(.+?)(: [\s\S]* → [\s\S]*| changed)$/.exec(part) || [];
+  if (!path) return part;
+  const word = own ? undefined : translate(switches, part);
+  if (word !== undefined) return word;
+  const field = path.replace(/^jobTemplate\.spec\.(?:template\.spec\.)?/, "");
+  const name = own ? undefined : translate(fields, field);
+  if (rest === " changed") return (name ?? path) + local(" changed", ": змінено");
+  if (name === undefined) return part;
+  if (options[field]) return name + rest.replace(/[\w-]+/g, (value) => t(options[field] + value, {}, value));
+  if (field.endsWith("Seconds")) return name + rest.replace(/\d+/g, fmtDuration);
+  if (/^: (?:—|true|false) → (?:—|true|false)$/.test(rest)) return name + rest.replace("true", local("yes", "так")).replace("false", local("no", "ні"));
+  return name + rest;
+}
+
+/**
+ * auditDetail("replicas: 2 → 3", "deployments") → "екземпляри: 2 → 3".
+ * The keys of configs and secrets are people's own words, so they stay.
+ */
+export function auditDetail(text, resource) {
+  if (!text) return "";
+  const own = resource === "configmaps" || resource === "secrets";
+  const known = own ? undefined : translate(details, text);
+  if (known !== undefined) return known;
+  const parts = text.split(NEXT_PART);
+  // another way to update brings its own settings along
+  const method = !own && parts.some((part) => part.startsWith("strategy.type: "));
+  const shown = method ? parts.filter((part) => !part.startsWith("strategy.rollingUpdate.")) : parts;
+  return [...new Set(shown.map((part) => change(part, own)))].join(", ");
 }
 
 const notes = [
@@ -480,5 +590,5 @@ export function changeNote(text) {
 }
 
 /** For tests: every table of rules, to check that both languages use the same groups. */
-export const tables = { reasons, messages, formProblems, problems, details, notes, events: Object.values(events).flatMap((e) => e.slice(2)) };
+export const tables = { reasons, messages, formProblems, problems, details, switches, fields, notes, events: Object.values(events).flatMap((e) => e.slice(2)) };
 export const eventReasons = Object.keys(events);

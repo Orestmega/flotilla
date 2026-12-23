@@ -323,10 +323,6 @@ test("details of the audit log", () => {
     ["turned off", "вимкнено", "turned off"],
     ["new password", "новий пароль", "new password"],
     ["started backup-manual-1766579000", "запущено backup-manual-1766579000", "started backup-manual-1766579000"],
-    ["suspend: false → true", "призупинено", "paused"],
-    ["suspend: true → false", "відновлено", "resumed"],
-    ["schedule: 0 3 * * * → 0 4 * * *", "розклад: 0 3 * * * → 0 4 * * *", "schedule: 0 3 * * * → 0 4 * * *"],
-    ["env MODE: dev → prod, command changed, +2 more", "змінна MODE: dev → prod, command змінено, ще 2", "env MODE: dev → prod, command changed, +2 more"],
     ["deployment/web created, service/web unchanged", "deployment/web створено, service/web без змін", "deployment/web created, service/web unchanged"],
     ["something new", "something new", "something new"],
     ["", "", ""],
@@ -336,6 +332,57 @@ test("details of the audit log", () => {
     inLang("en", () => assert.equal(auditDetail(text), en));
   }
   assert.equal(auditDetail(undefined), "");
+});
+
+test("changed fields in the audit log are named as in the forms", () => {
+  // written by a real server while the objects were edited, see describeChange() in auditing.go
+  const cases = [
+    ["unschedulable: — → true", "призупинено", "paused"],
+    ["unschedulable: true → —", "відновлено", "resumed"],
+    ["suspend: — → true", "призупинено", "paused"],
+    ["jobTemplate.spec.template.spec.command[2]: echo a → echo b, suspend: true → —", "команда: echo a → echo b, відновлено", "command: echo a → echo b, resumed"],
+    ["env MODE: — → dev, env VERSION: — → v1, beta, workingDir: — → C:\\sites\\web",
+      "змінна MODE: — → dev, змінна VERSION: — → v1, beta, робоча тека: — → C:\\sites\\web",
+      "variable MODE: — → dev, variable VERSION: — → v1, beta, working folder: — → C:\\sites\\web"],
+    ["env MODE: dev → —, env MODE.valueFrom.secretKeyRef.key: — → TOKEN, env MODE.valueFrom.secretKeyRef.name: — → bot-token",
+      "змінна MODE: dev → —, ключ змінної MODE: — → TOKEN, змінна MODE із секрету: — → bot-token",
+      "variable MODE: dev → —, key of variable MODE: — → TOKEN, variable MODE from secret: — → bot-token"],
+    ["volumes conf.configMap: — → settings, volumes data.hostPath: — → C:\\data", "тека conf з конфігу: — → settings, тека data: — → C:\\data", "folder conf from config: — → settings, folder data: — → C:\\data"],
+    ["resources.limits.memory: — → 512Mi, resources.requests.cpu: — → 250m", "ліміт пам'яті: — → 512Mi, резерв процесора: — → 250m", "memory limit: — → 512Mi, reserved CPU: — → 250m"],
+    ["livenessProbe.failureThreshold: — → 3, livenessProbe.httpGet.path: — → /, livenessProbe.httpGet.port: — → http, livenessProbe.initialDelaySeconds: — → 10, +5 more",
+      "невдалих перевірок поспіль: — → 3, сторінка для перевірки: — → /, порт для перевірки: — → http, перша перевірка через: — → 10 с, ще 5 змін",
+      "failed checks in a row: — → 3, page to check: — → /, port to check: — → http, first check after: — → 10 s, 5 more changes"],
+    ["strategy.rollingUpdate.maxSurge: 25% → —, strategy.rollingUpdate.maxUnavailable: 25% → —, strategy.type: RollingUpdate → Recreate",
+      "як оновлювати: По одному, без простою → Зупинити всі, потім запустити нові", "how to update: One by one, without downtime → Stop all, then start new"],
+    ["source.git.pollIntervalSeconds: — → 60", "автоматичне розгортання ввімкнено", "automatic deployment turned on"],
+    ["source.git.pollIntervalSeconds: 60 → 300", "перевіряти нові коміти раз на: 1 хв → 5 хв", "check for new commits every: 1 min → 5 min"],
+    ["concurrencyPolicy: Allow → Replace, schedule: 0 3 * * * → 0 4 * * 1,2",
+      "якщо попередній запуск ще триває: Запускати паралельно → Зупинити старий запуск, розклад: 0 3 * * * → 0 4 * * 1,2",
+      "if the previous run is still going: Run in parallel → Stop the old run, schedule: 0 3 * * * → 0 4 * * 1,2"],
+    ["maxReplicas: 3 → 6, minReplicas: 1 → 2, targetCPUPercent: 70 → 50", "максимум екземплярів: 3 → 6, мінімум екземплярів: 1 → 2, бажане навантаження процесора, %: 70 → 50", "maximum instances: 3 → 6, minimum instances: 1 → 2, target CPU, %: 70 → 50"],
+    ["ports[0].port: 34160 → 34161, ports[0].targetPort: — → http, selector.app: web → shop", "порт: 34160 → 34161, порт екземпляра: — → http, мітка екземплярів app: web → shop", "port: 34160 → 34161, instance port: — → http, instance label app: web → shop"],
+    ["rules[0].host: — → blog.local, rules[0].paths[0].stripPrefix: — → true", "домен: — → blog.local, прибрати шлях: — → так", "host name: — → blog.local, strip path: — → yes"],
+    ["disabled changed, url changed", "увімкнено або вимкнено, адреса: змінено", "turned on or off, address changed"],
+    ["subjects ivan.kind: User → —", "прибрано ivan", "removed ivan"],
+    ["role: view → edit", "роль: Глядач → Редактор", "role: Viewer → Editor"],
+    ["labels.flotilla.io/project: — → home", "проєкт: — → home", "project: — → home"],
+    // a field that only YAML has keeps its name
+    ["revisionHistoryLimit: 10 → 5", "revisionHistoryLimit: 10 → 5", "revisionHistoryLimit: 10 → 5"],
+  ];
+  for (const [text, uk, en] of cases) {
+    inLang("uk", () => assert.equal(auditDetail(text), uk));
+    inLang("en", () => assert.equal(auditDetail(text), en));
+  }
+});
+
+test("the keys of configs and secrets are people's own words", () => {
+  const config = "description: one → one, two: three → four, replicas: 2 → 3, url: http://a → http://b";
+  inLang("uk", () => {
+    assert.equal(auditDetail(config, "configmaps"), config);
+    assert.equal(auditDetail("suspend: true → no, +1 more", "configmaps"), "suspend: true → no, ще 1 зміна");
+    assert.equal(auditDetail("TOKEN changed, url changed", "secrets"), "TOKEN: змінено, url: змінено");
+  });
+  inLang("en", () => assert.equal(auditDetail("TOKEN changed, url changed", "secrets"), "TOKEN changed, url changed"));
 });
 
 test("notes of versions: flotilla's own are translated, people's are not", () => {
