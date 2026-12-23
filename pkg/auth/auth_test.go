@@ -211,7 +211,7 @@ func TestServiceAccounts(t *testing.T) {
 
 func TestInvites(t *testing.T) {
 	s, _ := newStore(t)
-	tok, info, err := s.CreateInvite("edit", "shop", "admin", time.Hour)
+	tok, info, err := s.CreateInvite("edit", "shop", System, time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -228,7 +228,7 @@ func TestInvites(t *testing.T) {
 	if _, err := s.AcceptInvite(tok, "taras", "password1"); !errors.Is(err, ErrInviteInvalid) {
 		t.Fatalf("an invite works once: %v", err)
 	}
-	expired, _, _ := s.CreateInvite("view", "", "admin", time.Hour)
+	expired, _, _ := s.CreateInvite("view", "", System, time.Hour)
 	s.now = func() time.Time { return time.Now().Add(2 * time.Hour) }
 	if _, ok := s.LookupInvite(expired); ok {
 		t.Fatal("expired invite accepted")
@@ -255,11 +255,18 @@ func (f *fakeAccess) Allowed(id Identity, verb, resource, _ string) bool {
 	}
 	return false
 }
-func (f *fakeAccess) MayGive(id Identity, _, _ string) bool { return f.Allowed(id, "*", "*", "") }
+func (f *fakeAccess) MayGive(id Identity, _, _ string) bool {
+	return id == System || f.Allowed(id, "*", "*", "")
+}
 func (f *fakeAccess) MayActAs(id, other Identity) bool {
 	return f.roles[other.Name] == "" || f.Allowed(id, "*", "*", "")
 }
-func (f *fakeAccess) Grants(id Identity) []Grant { return []Grant{{Role: f.roles[id.Name]}} }
+func (f *fakeAccess) Grants(id Identity) []Grant {
+	if f.roles[id.Name] == "" {
+		return nil
+	}
+	return []Grant{{Role: f.roles[id.Name]}}
+}
 func (f *fakeAccess) Bind(s Identity, role, project string) error {
 	if f.roles == nil {
 		f.roles = map[string]string{}

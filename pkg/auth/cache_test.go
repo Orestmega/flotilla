@@ -144,7 +144,7 @@ func TestConcurrentReadsAndChanges(t *testing.T) {
 		}()
 	}
 	for range 20 {
-		_, inv, err := s.CreateInvite("view", "", "orest", time.Hour)
+		_, inv, err := s.CreateInvite("view", "", System, time.Hour)
 		if err != nil {
 			t.Error(err)
 		}
@@ -165,7 +165,7 @@ func TestReadsWhileAnotherProcessWrites(t *testing.T) {
 	done := make(chan error, 1)
 	go func() {
 		for range 60 {
-			if _, _, err := other.CreateInvite("view", "", "orest", time.Hour); err != nil {
+			if _, _, err := other.CreateInvite("view", "", System, time.Hour); err != nil {
 				done <- err
 				return
 			}

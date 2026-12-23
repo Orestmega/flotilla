@@ -33,6 +33,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -145,13 +146,27 @@ type tokenRecord struct {
 }
 
 type inviteRecord struct {
-	ID        string    `json:"id"`
-	Hash      string    `json:"hash"`
-	Role      string    `json:"role"`
-	Project   string    `json:"project,omitempty"`
-	CreatedBy string    `json:"createdBy,omitempty"`
-	Created   time.Time `json:"created"`
-	Expires   time.Time `json:"expires"`
+	ID        string `json:"id"`
+	Hash      string `json:"hash"`
+	Role      string `json:"role"`
+	Project   string `json:"project,omitempty"`
+	CreatedBy string `json:"createdBy,omitempty"`
+	// CreatedByKind is missing in invites made by version 0.1.0.
+	CreatedByKind string    `json:"createdByKind,omitempty"`
+	Created       time.Time `json:"created"`
+	Expires       time.Time `json:"expires"`
+}
+
+// creator is who made the invite.
+func (r *inviteRecord) creator() Identity {
+	kind := r.CreatedByKind
+	if kind == "" {
+		kind = KindUser
+		if r.CreatedBy == System.Name {
+			kind = KindSystem
+		}
+	}
+	return Identity{Kind: kind, Name: r.CreatedBy}
 }
 
 // UserInfo describes an account (without secrets).
@@ -179,10 +194,12 @@ type InviteInfo struct {
 	CreatedBy string    `json:"createdBy,omitempty"`
 	Created   time.Time `json:"created"`
 	Expires   time.Time `json:"expires"`
+
+	creator Identity
 }
 
 func (r *inviteRecord) info() InviteInfo {
-	return InviteInfo{ID: r.ID, Role: r.Role, Project: r.Project, CreatedBy: r.CreatedBy, Created: r.Created, Expires: r.Expires}
+	return InviteInfo{ID: r.ID, Role: r.Role, Project: r.Project, CreatedBy: r.CreatedBy, Created: r.Created, Expires: r.Expires, creator: r.creator()}
 }
 
 // ---------------------------------------------------------------- store
@@ -546,7 +563,23 @@ func (s *Store) SetDisabled(name string, disabled bool) error {
 	})
 }
 
-// DeleteUser removes an account and its personal tokens.
+// Active reports whether an account exists and is not turned off.
+func (s *Store) Active(id Identity) bool { return s.load().active(id) }
+
+func (d *fileData) active(id Identity) bool {
+	switch id.Kind {
+	case KindSystem:
+		return true
+	case KindUser:
+		u := d.Users[id.Name]
+		return u != nil && !u.Disabled
+	case KindServiceAccount:
+		return d.ServiceAccounts[id.Name] != nil
+	}
+	return false
+}
+
+// DeleteUser removes an account, its personal tokens and its invites.
 func (s *Store) DeleteUser(name string) error {
 	return s.update(func(d *fileData) error {
 		if d.Users[name] == nil {
@@ -554,8 +587,15 @@ func (s *Store) DeleteUser(name string) error {
 		}
 		delete(d.Users, name)
 		d.Tokens = dropTokens(d.Tokens, KindUser, name)
+		d.dropInvites(Identity{Kind: KindUser, Name: name})
 		return nil
 	})
+}
+
+// dropInvites deletes the invites of an account that is removed. They must
+// not count again if somebody else gets an account with that name.
+func (d *fileData) dropInvites(creator Identity) {
+	d.Invites = slices.DeleteFunc(d.Invites, func(r *inviteRecord) bool { return r.creator() == creator })
 }
 
 func dropTokens(list []*tokenRecord, kind, name string) []*tokenRecord {
@@ -624,7 +664,8 @@ func (s *Store) RotateServiceAccountToken(name string) (string, error) {
 	return tok, err
 }
 
-// DeleteServiceAccount removes a service account and its tokens.
+// DeleteServiceAccount removes a service account, its tokens and its
+// invites.
 func (s *Store) DeleteServiceAccount(name string) error {
 	return s.update(func(d *fileData) error {
 		if d.ServiceAccounts[name] == nil {
@@ -632,6 +673,7 @@ func (s *Store) DeleteServiceAccount(name string) error {
 		}
 		delete(d.ServiceAccounts, name)
 		d.Tokens = dropTokens(d.Tokens, KindServiceAccount, name)
+		d.dropInvites(Identity{Kind: KindServiceAccount, Name: name})
 		return nil
 	})
 }
@@ -693,17 +735,11 @@ func (s *Store) LookupToken(tok string) (Identity, bool) {
 		if subtle.ConstantTimeCompare([]byte(t.Hash), []byte(h)) != 1 {
 			continue
 		}
-		switch t.Kind {
-		case KindUser:
-			if u := d.Users[t.Name]; u == nil || u.Disabled {
-				return Identity{}, false
-			}
-		case KindServiceAccount:
-			if d.ServiceAccounts[t.Name] == nil {
-				return Identity{}, false
-			}
+		id := Identity{Kind: t.Kind, Name: t.Name}
+		if !d.active(id) {
+			return Identity{}, false
 		}
-		return Identity{Kind: t.Kind, Name: t.Name}, true
+		return id, true
 	}
 	return Identity{}, false
 }
@@ -724,10 +760,11 @@ func (s *Store) RegenerateToken() (string, error) {
 
 // CreateInvite makes a one-time sign-up link that gives the new account
 // role (in project, or the whole cluster). It returns the secret token.
-func (s *Store) CreateInvite(role, project, createdBy string, ttl time.Duration) (string, InviteInfo, error) {
+func (s *Store) CreateInvite(role, project string, by Identity, ttl time.Duration) (string, InviteInfo, error) {
 	tok := newToken("inv_")
 	now := s.now().UTC()
-	rec := &inviteRecord{ID: randomString(6), Hash: hashToken(tok), Role: role, Project: project, CreatedBy: createdBy, Created: now, Expires: now.Add(ttl)}
+	rec := &inviteRecord{ID: randomString(6), Hash: hashToken(tok), Role: role, Project: project,
+		CreatedBy: by.Name, CreatedByKind: by.Kind, Created: now, Expires: now.Add(ttl)}
 	err := s.update(func(d *fileData) error {
 		d.Invites = append(pruneInvites(d.Invites, now), rec)
 		return nil

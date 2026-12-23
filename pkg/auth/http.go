@@ -349,14 +349,27 @@ func (h *HTTP) revokeCurrentToken(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
+// honoured reports whether an invite still counts. It is worth no more than
+// the rights of whoever made it: otherwise somebody whose access was taken
+// away could come back with a link they made for themselves.
+func (h *HTTP) honoured(inv InviteInfo) bool {
+	by := inv.creator
+	return h.Access != nil && h.Store.Active(by) && h.allowed(by, "create", "invites", "") && h.Access.MayGive(by, inv.Role, inv.Project)
+}
+
+func (h *HTTP) findInvite(token string) (InviteInfo, error) {
+	inv, ok := h.Store.LookupInvite(token)
+	if !ok || !h.honoured(inv) {
+		return InviteInfo{}, ErrInviteInvalid
+	}
+	return inv, nil
+}
+
 func (h *HTTP) lookupInvite(w http.ResponseWriter, r *http.Request) {
 	var info InviteInfo
-	if !h.attempt(w, r, inviteLinks, func() error {
-		var ok bool
-		if info, ok = h.Store.LookupInvite(r.URL.Query().Get("token")); !ok {
-			return ErrInviteInvalid
-		}
-		return nil
+	if !h.attempt(w, r, inviteLinks, func() (err error) {
+		info, err = h.findInvite(r.URL.Query().Get("token"))
+		return err
 	}) {
 		return
 	}
@@ -370,8 +383,17 @@ func (h *HTTP) join(w http.ResponseWriter, r *http.Request) {
 	}
 	name := strings.TrimSpace(strings.ToLower(req.Username))
 	noteActor(r, KindUser, name, name)
+	user := Identity{Kind: KindUser, Name: name}
 	var info InviteInfo
 	if !h.attempt(w, r, inviteLinks, func() (err error) {
+		if info, err = h.findInvite(req.Token); err != nil {
+			return err
+		}
+		if len(h.Access.Grants(user)) > 0 {
+			// Somebody gave this name roles before the account existed.
+			// They are not meant for whoever picks it first.
+			return ErrExists
+		}
 		info, err = h.Store.AcceptInvite(req.Token, name, req.Password)
 		return err
 	}) {
@@ -380,11 +402,9 @@ func (h *HTTP) join(w http.ResponseWriter, r *http.Request) {
 	if e := audit.From(r.Context()); e != nil {
 		e.Project, e.Detail = info.Project, "role: "+info.Role
 	}
-	if h.Access != nil {
-		if err := h.Access.Bind(Identity{Kind: KindUser, Name: name}, info.Role, info.Project); err != nil {
-			h.storeError(w, err)
-			return
-		}
+	if err := h.Access.Bind(user, info.Role, info.Project); err != nil {
+		h.storeError(w, err)
+		return
 	}
 	h.setCookie(w, r, name)
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
@@ -643,9 +663,11 @@ type inviteRequest struct {
 }
 
 func (h *HTTP) listInvites(w http.ResponseWriter, _ *http.Request) {
-	items := h.Store.Invites()
-	if items == nil {
-		items = []InviteInfo{}
+	items := []InviteInfo{}
+	for _, inv := range h.Store.Invites() {
+		if h.honoured(inv) {
+			items = append(items, inv)
+		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})
 }
@@ -665,7 +687,7 @@ func (h *HTTP) createInvite(w http.ResponseWriter, r *http.Request) {
 	}
 	ttl = min(ttl, maxInviteTTL)
 	me, _ := IdentityFrom(r.Context())
-	tok, info, err := h.Store.CreateInvite(req.Role, req.Project, me.Name, ttl)
+	tok, info, err := h.Store.CreateInvite(req.Role, req.Project, me, ttl)
 	if err != nil {
 		h.storeError(w, err)
 		return
