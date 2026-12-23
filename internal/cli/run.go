@@ -79,7 +79,7 @@ func newAgentCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "agent",
 		Short: "Join this computer to a flotilla cluster as a node",
-		Example: `  flotilla agent --server http://192.168.1.10:7070 --token flt_...
+		Example: `  flotilla agent --server https://192.168.1.10:7070 --token flt_... --ca-hash sha256:...
   flotilla agent --server https://192.168.1.10:7070 --token flt_... --ca-hash sha256:... --labels zone=b --cpu 2`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -88,10 +88,10 @@ func newAgentCommand() *cobra.Command {
 			if strings.HasPrefix(serverURL, "https://") && cfg.CAHash == "" && isLocalURL(serverURL) {
 				cfg.CAHash = localCAHash()
 			}
-			if strings.HasPrefix(serverURL, "http://") && !isLocalURL(serverURL) {
-				fmt.Fprintln(cmd.ErrOrStderr(), "warning: plain http:// to another computer sends the cluster token unencrypted; use https:// with --ca-hash (shown in the dashboard under Settings → Computers)")
+			err := checkPlainHTTP(cmd, serverURL, "the cluster token")
+			if err != nil {
+				return fmt.Errorf("%w --ca-hash ... (the dashboard shows the whole command under Settings → Computers)", err)
 			}
-			var err error
 			if cfg.Labels, err = api.ParseLabels(labels); err != nil {
 				return fmt.Errorf("invalid --labels: %w", err)
 			}

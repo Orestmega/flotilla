@@ -132,11 +132,14 @@ func newLoginCommand(opts *rootOptions) *cobra.Command {
 		Long: `Sign in with your dashboard account. The CLI gets a personal token that
 is saved on this computer, so later commands run with your role.`,
 		Example: `  flotilla login
-  flotilla login --server http://192.168.1.10:7070 --username olena`,
+  flotilla login --server https://192.168.1.10:7070 --username olena`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			out := cmd.OutOrStdout()
-			var err error
+			err := checkPlainHTTP(cmd, opts.server, "your password")
+			if err != nil {
+				return err
+			}
 			if username == "" {
 				if username, err = prompt(out, "User name: "); err != nil {
 					return err

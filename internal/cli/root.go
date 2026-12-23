@@ -88,6 +88,25 @@ func (o *rootOptions) secure(c *client.Client) *client.Client {
 	return c
 }
 
+// checkPlainHTTP must run before the first request with a password or token.
+//
+// A flotilla server accepts plain http:// only from its own computer. But it
+// can refuse a request only after it has received it, and by then everybody
+// on the network could have read it. So ask first, without the secret.
+func checkPlainHTTP(cmd *cobra.Command, server, secret string) error {
+	rest, plain := strings.CutPrefix(strings.ToLower(server), "http://")
+	if !plain || isLocalURL(server) {
+		return nil
+	}
+	err := client.New(server).Do(cmd.Context(), http.MethodGet, "/api/auth/status", nil, nil)
+	var ae *client.APIError
+	if errors.As(err, &ae) && ae.Reason == "HTTPSRequired" {
+		return fmt.Errorf("the server accepts only encrypted connections from other computers: use --server https://%s", rest)
+	}
+	fmt.Fprintf(cmd.ErrOrStderr(), "warning: plain http:// to another computer sends %s unencrypted\n", secret)
+	return nil
+}
+
 // localCAHash is the fingerprint of the CA of a flotilla on this computer.
 func localCAHash() string {
 	b, err := os.ReadFile(filepath.Join(localDataDir(), pki.Dir, "ca.crt"))
