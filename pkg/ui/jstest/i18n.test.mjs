@@ -118,7 +118,7 @@ test("every key is defined once", () => {
 
 test("Ukrainian texts use one apostrophe, «these quotes» and no letters of another alphabet", () => {
   for (const [key, text] of Object.entries(dict.uk)) {
-    assert.doesNotMatch(text, /[’ʼ‘`"]/, key);
+    assert.doesNotMatch(text.replace('"{value}"', ""), /[’ʼ‘`"]/, key); // in the hint how to quote a value in YAML
     assert.doesNotMatch(text, /[ыэъё]/i, key);
     for (const [word] of text.matchAll(/[\p{L}']+/gu)) {
       assert.ok(!/\p{Script=Cyrillic}/u.test(word) || !/\p{Script=Latin}/u.test(word), `${key}: ${word}`);

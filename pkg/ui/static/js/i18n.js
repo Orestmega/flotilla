@@ -2,6 +2,7 @@
 import { extra } from "./i18n-extra.js";
 import { accessText } from "./i18n-access.js";
 import { ui } from "./i18n-ui.js";
+import { codeText } from "./i18n-code.js";
 
 export const languages = [["uk", "Українська"], ["en", "English"]];
 
@@ -440,6 +441,8 @@ Object.assign(dict.en, accessText.en);
 Object.assign(dict.uk, accessText.uk);
 Object.assign(dict.en, ui.en);
 Object.assign(dict.uk, ui.uk);
+Object.assign(dict.en, codeText.en);
+Object.assign(dict.uk, codeText.uk);
 
 let current = localStorage.getItem("flotilla.lang") || (navigator.language || "en").slice(0, 2);
 if (!dict[current]) current = navigator.language?.startsWith("ru") ? "uk" : "en";

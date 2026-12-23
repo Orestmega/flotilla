@@ -3,10 +3,10 @@ import { post, put, del, get, enc } from "../api.js";
 import { h, mount, iconButton, splitCommand, joinCommand, parseKV, fmtKV, toast } from "../dom.js";
 import { icon } from "../icons.js";
 import { t } from "../i18n.js";
-import { translateServerText } from "../i18n-events.js";
 import { deployment, daemonset, service, state, autoscaler, PROJECT_LABEL } from "../state.js";
 import { pageHeader, breadcrumb, errorBox, gone, field, fieldGroup, segmented, submitForm } from "./common.js";
 import { added } from "./config.js";
+import { yamlEditor } from "../code.js";
 
 const NAME_RE = /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/;
 let preset = null;
@@ -420,52 +420,39 @@ spec:
 `;
 
 function buildYaml(pane, existing, kind, svc, hpa) {
-  const area = h("textarea", {
-    class: "code-editor", spellcheck: "false", rows: 28,
-    onkeydown: (e) => {
-      if (e.key === "Tab") {
-        e.preventDefault();
-        const { selectionStart: s, selectionEnd: end, value } = area;
-        area.value = value.slice(0, s) + "  " + value.slice(end);
-        area.selectionStart = area.selectionEnd = s + 2;
-      }
-    },
-  });
-  area.value = existing ? t("common.loading") : `${t("form.yamlComment")}\n${TEMPLATE}`;
-  if (existing) {
-    const resource = kind === "DaemonSet" ? "daemonsets" : "deployments";
-    Promise.all([
-      get(`/api/v1/${resource}/${enc(existing.metadata.name)}?format=manifest`),
-      svc ? get(`/api/v1/services/${enc(svc.metadata.name)}?format=manifest`) : null,
-      hpa ? get(`/api/v1/autoscalers/${enc(hpa.metadata.name)}?format=manifest`) : null,
-    ]).then((parts) => { area.value = parts.filter(Boolean).join("---\n"); })
-      .catch((e) => { area.value = "# " + e.message; });
-  }
-  const result = h("div");
+  const editor = yamlEditor({ onApply: () => apply.click() });
   const apply = h("button", {
-    class: "btn primary",
+    class: "btn primary", disabled: true,
     onclick: async () => {
-      mount(result);
       apply.disabled = true;
       try {
-        const res = await post("/api/v1/apply", area.value, { contentType: "application/yaml" });
+        const res = await post("/api/v1/apply", editor.value(), { contentType: "application/yaml" });
         const first = res.results.find((r) => r.kind === "Deployment" || r.kind === "DaemonSet");
         toast(t("form.applied"));
         location.hash = first ? `#/${first.kind === "DaemonSet" ? "daemonsets" : "apps"}/${enc(first.name)}` : "#/apps";
       } catch (err) {
-        const results = err.body?.results;
-        mount(result, results ? h("div", { class: "alert bad" }, h("ul", null, results.map((r) =>
-          h("li", null, `${t("kind." + r.kind, {}, r.kind)} ${r.name}: `, r.error ? translateServerText(r.error) : t("form.result." + r.action))))) : errorBox(err));
+        editor.fail(err);
       } finally {
         apply.disabled = false;
       }
     },
   }, icon("check", 15), t("form.apply"));
+
+  let text = `${t("form.yamlComment")}\n${TEMPLATE}`;
+  if (existing) {
+    const resource = kind === "DaemonSet" ? "daemonsets" : "deployments";
+    text = Promise.all([
+      get(`/api/v1/${resource}/${enc(existing.metadata.name)}?format=manifest`),
+      svc ? get(`/api/v1/services/${enc(svc.metadata.name)}?format=manifest`) : null,
+      hpa ? get(`/api/v1/autoscalers/${enc(hpa.metadata.name)}?format=manifest`) : null,
+    ]).then((parts) => parts.filter(Boolean).join("---\n"));
+  }
+  editor.load(text).then(() => { apply.disabled = false; }, editor.fail);
+
   mount(pane,
     h("div", { class: "card" },
       h("p", { class: "hint" }, t("form.yamlHint")),
-      area,
-      result,
+      editor.el,
       h("div", { class: "row" }, apply, h("a", { class: "btn", href: existing ? `#/${kind === "DaemonSet" ? "daemonsets" : "apps"}/${enc(existing.metadata.name)}` : "#/apps" }, t("common.cancel")))));
 }
 

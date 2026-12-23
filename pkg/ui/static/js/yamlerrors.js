@@ -29,9 +29,10 @@ export function explain(text, error) {
       return r.error.replace(/^invalid object: /, "").split("; ").map((message) => ({ object, message, ...atPath(own, message) }));
     });
   }
-  const [, number, , message] = /^document (\d+)( \(\w+\))?: (.*)$/s.exec(error.message) || [];
+  const said = error.body?.message || error.message; // error.message is translated
+  const [, number, , message] = /^document (\d+)( \(\w+\))?: (.*)$/s.exec(said) || [];
   const doc = docs[number - 1];
-  if (!doc) return [{ line: -1, message: error.message, hint: error.message === "the manifest is empty" ? "empty" : "" }];
+  if (!doc) return [{ line: -1, message: said, hint: said === "the manifest is empty" ? "empty" : "" }];
   const own = entries.filter((e) => e.doc === Number(number));
   return [message.startsWith("yaml: ") ? inText(text.split("\n"), doc, own, message.slice(6)) : inObject(own, doc, message)];
 }
@@ -120,6 +121,22 @@ function inObject(entries, doc, problem) {
   return at(null, message === "missing kind" ? "missingKind" : message.includes("into Go value of type") ? "notObject" : "");
 }
 
+// What the validation of the server says most often, and the hints for it.
+const RULES = [
+  [/^(required|at least one)/, "required"],
+  [/lower case alphanumeric/, "name"],
+  [/^invalid environment variable name/, "envName"],
+  [/^invalid (key|value)/, "label"],
+  [/^duplicate/, "duplicate"],
+  [/^must not be negative/, "negative"],
+  [/^must be at least (?<n>\d+)/, "atLeast"],
+  [/^must be between (?<from>\d+) and (?<to>\d+)/, "between"],
+  [/^must be (?<values>\w+(, \w+)* or \w+)$/, "oneOf"],
+  [/is not declared in spec\.ports/, "noPort"],
+  [/does not match template labels/, "selector"],
+  [/must not exceed the limit/, "limit"],
+];
+
 // Mistakes that the validation of an object finds: "spec.ports[0].port: must be …".
 function atPath(entries, message) {
   const [, path, text] = /^((?:metadata|spec|data)[\w.[\]-]*): (.*)$/s.exec(message) || [];
@@ -137,5 +154,8 @@ function atPath(entries, message) {
   // Often the message quotes the value: then its line can be found inside that part.
   const quoted = /"([^"]+)"/.exec(text)?.[1];
   const entry = (quoted && inside.find((e) => e.value === quoted || last(e.path) === quoted)) || inside[0];
-  return { line: entry ? entry.line : -1, hint: text === "required" ? "required" : "", vars: { name: last(steps) } };
+  const [rule, hint] = RULES.find(([pattern]) => pattern.test(text)) || [/$/, ""];
+  const vars = { name: last(steps), value: quoted, ...rule.exec(text).groups };
+  if (vars.values) vars.values = vars.values.replace(" or ", ", "); // "or" is English
+  return { line: entry ? entry.line : -1, hint, vars };
 }

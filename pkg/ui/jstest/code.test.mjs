@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { tokenize, tokenizeLine, outline, documents, check, plainType, toYAML, START } from "../static/js/yaml.js";
 import { indent, outdent, backspace, toggleComment, newline, replacement } from "../static/js/textedit.js";
 import { explain } from "../static/js/yamlerrors.js";
+import { codeText } from "../static/js/i18n-code.js";
 
 const lines = (...l) => l.join("\n");
 
@@ -319,6 +320,8 @@ const APP = lines(
   "      ports:", "        - name: http", "      readinessProbe:", "        tcpSocket: {port: http}", "");
 const SERVICE = lines("---", "", "kind: Service", "metadata:", "  name: web", "spec:", "  ports:", "    - port: 99999", "");
 
+const worded = (hint) => assert.ok(!hint || codeText.en["code.hint." + hint], "no wording for " + hint);
+
 // The messages below are real answers, with the line (from 1) a person would point at.
 test("YAML mistakes are found where they were made", () => {
   const cases = [
@@ -342,6 +345,7 @@ test("YAML mistakes are found where they were made", () => {
   for (const [line, hint, a, b, message] of cases) {
     const [p, ...more] = explain(APP.replace(a, () => b), { message: `document 1: yaml: ${message}` });
     assert.deepEqual([p.line + 1, p.hint, more.length], [line, hint, 0], message);
+    worded(hint);
     assert.equal(p.message, message.replace(/^line \d+: /, ""), "without the server's line number, which may be another one");
   }
 });
@@ -361,6 +365,7 @@ test("fields are found by their name or path", () => {
   for (const [line, hint, a, b, message] of cases) {
     const [p] = explain(APP.replace(a, () => b), { message: `document 1 (Deployment): ${message}` });
     assert.deepEqual([p.line + 1, p.hint], [line, hint], message);
+    worded(hint);
   }
   assert.deepEqual(explain(APP.replace('"2"', "2"), { message: `document 1 (Deployment): ${cases[1][4]}` })[0].vars, { name: "value", value: "2" });
   assert.deepEqual(explain(APP, { message: 'document 1: unknown kind "Deployment"' }).map((p) => [p.line, p.hint]), [[1, "unknownKind"]]);
@@ -381,15 +386,46 @@ test("each object has its own result", () => {
   ];
   const problems = explain(`# only a comment\n---\n${APP}${SERVICE}---\nkind: Role`, { body: { results } });
   assert.deepEqual(problems.map((p) => [p.line + 1, p.hint, p.object, p.action]), [
-    [8, "", "Deployment web", undefined],
-    [20, "", "Deployment web", undefined], // the line with the port, not the one with "readinessProbe:"
+    [8, "negative", "Deployment web", undefined],
+    [20, "noPort", "Deployment web", undefined], // the line with the port, not the one with "readinessProbe:"
     [10, "required", "Deployment web", undefined], // missing: the line of what it belongs to
-    [28, "", "Service web", undefined],
+    [28, "between", "Service web", undefined],
     [0, undefined, "Role x", "created"],
   ]);
   assert.equal(problems[2].vars.name, "workingDir");
   const [denied] = explain(APP, { body: { results: [{ kind: "Deployment", name: "web", action: "failed", error: "forbidden: you may not update deployments in the cluster" }] } });
   assert.deepEqual([denied.line + 1, denied.hint], [4, "forbidden"]);
+});
+
+test("the usual messages of the validation have a hint", () => {
+  const cases = [
+    ["spec.schedule: required", "required", { name: "schedule" }],
+    ["spec.ports: at least one port is required", "required", { name: "ports" }],
+    ["metadata.name: \"Web\" must consist of lower case alphanumerics, '-' or '.', and start and end with an alphanumeric", "name", { value: "Web" }],
+    ['spec.template.spec.env[0].name: invalid environment variable name "1A"', "envName", { value: "1A" }],
+    ['metadata.labels: invalid value "a b" for key "team"', "label", { value: "a b" }],
+    ['spec.template.spec.ports[1].name: duplicate port name "http"', "duplicate", { value: "http" }],
+    ["spec.minReplicas: must be at least 1", "atLeast", { name: "minReplicas", n: "1" }],
+    ["spec.ports[0].port: must be between 1 and 65535", "between", { name: "port", from: "1", to: "65535" }],
+    ["spec.template.spec.restartPolicy: must be Always, OnFailure or Never", "oneOf", { name: "restartPolicy", values: "Always, OnFailure, Never" }],
+    ["spec.strategy.type: must be RollingUpdate or Recreate", "oneOf", { values: "RollingUpdate, Recreate" }],
+    ['spec.selector: app=a does not match template labels app=b', "selector", {}],
+    ["spec.template.spec.resources: memory request must not exceed the limit", "limit", {}],
+    ["spec.template.spec.source.git.subdir: must stay inside the repository", "", {}],
+  ];
+  for (const [error, hint, vars] of cases) {
+    const [p] = explain(APP, { body: { results: [{ kind: "Deployment", name: "web", action: "failed", error: "invalid object: " + error }] } });
+    assert.equal(p.hint, hint, error);
+    worded(hint);
+    for (const [k, v] of Object.entries(vars)) assert.equal(p.vars[k], v, error);
+  }
+});
+
+test("both languages have the same wordings, with the same values in them", () => {
+  const { en, uk } = codeText;
+  const values = (s) => (s.match(/\{\w+\}/g) || []).sort();
+  assert.deepEqual(Object.keys(en), Object.keys(uk));
+  for (const key of Object.keys(en)) assert.deepEqual(values(en[key]), values(uk[key]), key);
 });
 
 test("other errors have no line", () => {
