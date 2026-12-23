@@ -8,6 +8,7 @@ const GAP = 8;
 
 let tip = null;
 let target = null;
+let waiting = null; // the element whose tooltip comes next
 let timer = null;
 let watcher = null;
 let hiddenAt = -Infinity;
@@ -50,7 +51,7 @@ function show(el) {
 
 function hide() {
   clearTimeout(timer);
-  timer = null;
+  timer = waiting = null;
   if (!target) return;
   if (target.getAttribute("aria-describedby") === tip.id) target.removeAttribute("aria-describedby");
   clearInterval(watcher);
@@ -64,6 +65,7 @@ function consider(el, delay) {
   if (next === target && next) return;
   const warm = target || performance.now() - hiddenAt < STAY_WARM;
   hide();
+  waiting = next;
   if (next) timer = setTimeout(show, warm ? 40 : delay, next);
 }
 
@@ -78,6 +80,7 @@ export function initTooltips() {
   document.addEventListener("pointerdown", hide, true);
   document.addEventListener("keydown", (e) => { if (e.key === "Escape") hide(); }, true);
   document.documentElement.addEventListener("pointerleave", hide);
-  window.addEventListener("scroll", hide, { capture: true, passive: true });
+  // Only scrolling that moves the element itself: a log scrolls all the time while it grows.
+  window.addEventListener("scroll", (e) => { if (e.target.contains(target || waiting)) hide(); }, { capture: true, passive: true });
   window.addEventListener("blur", hide);
 }
