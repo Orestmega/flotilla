@@ -45,12 +45,28 @@ func treeUsage(ctx context.Context, pid int32) (cpuSeconds float64, rss uint64, 
 		rss += privateMemory(ctx, p)
 		if children, err := p.ChildrenWithContext(ctx); err == nil {
 			for _, c := range children {
-				walk(c, depth+1)
+				if !olderThan(ctx, c, p) {
+					walk(c, depth+1)
+				}
 			}
 		}
 	}
 	walk(p, 0)
 	return cpuSeconds, rss, nil
+}
+
+// olderThan tells that a process cannot be a child of the other one, because
+// it was there first. Windows never forgets the number of a parent, but gives
+// it to a new process when the parent has ended. An app with such a number
+// would seem to have started the programs of a stranger, and could be stopped
+// for the memory that they use.
+func olderThan(ctx context.Context, child, parent *process.Process) bool {
+	c, err := child.CreateTimeWithContext(ctx)
+	if err != nil {
+		return false
+	}
+	p, err := parent.CreateTimeWithContext(ctx)
+	return err == nil && c < p
 }
 
 // metricsLoop samples resource usage, enforces memory limits and reports
