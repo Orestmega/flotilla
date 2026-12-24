@@ -27,8 +27,8 @@ export const broughtBack = (versions, v) => versions.some((x) => x.rev < v.rev &
 // ------------------------------------------------------------ settings
 
 const RESTARTED = "flotilla.io/restartedAt"; // new with every "Restart"
-const PROJECT = "flotilla.io/project";
-const GENERATED = new Set(["pod-template-hash", RESTARTED]); // not set by a person
+// Not set by a person in the template. The project is that of the whole app.
+const GENERATED = new Set(["pod-template-hash", "flotilla.io/project", RESTARTED]);
 
 // The server's defaults: writing one of them down changes nothing.
 const CHECK_DEFAULTS = { initialDelaySeconds: 0, periodSeconds: 5, timeoutSeconds: 1, failureThreshold: 3, successThreshold: 1 };
@@ -123,9 +123,7 @@ export function diffTemplates(before, after) {
   compare("restartPolicy", a.restartPolicy, b.restartPolicy);
   compare("gracePeriod", String(a.terminationGracePeriodSeconds), String(b.terminationGracePeriodSeconds));
   compareAll("nodeSelector", byKey(a.nodeSelector), byKey(b.nodeSelector));
-  const labels = [before?.metadata?.labels, after?.metadata?.labels];
-  compare("project", labels[0]?.[PROJECT], labels[1]?.[PROJECT]);
-  compareAll("label", ...labels.map((l) => byKey(l, new Set([...GENERATED, PROJECT]))));
+  compareAll("label", byKey(before?.metadata?.labels, GENERATED), byKey(after?.metadata?.labels, GENERATED));
   compareAll("annotation", byKey(before?.metadata?.annotations, GENERATED), byKey(after?.metadata?.annotations, GENERATED));
 
   // Settings that are newer than this code are still mentioned, never dropped.

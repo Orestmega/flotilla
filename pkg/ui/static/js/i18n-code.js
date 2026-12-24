@@ -70,7 +70,7 @@ export const codeText = {
     "change.failureThreshold": "failed checks in a row", "change.successThreshold": "successful checks in a row",
     "change.cpu": "reserved CPU", "change.memory": "reserved memory", "change.cpuLimit": "CPU limit", "change.memoryLimit": "memory limit",
     "change.volume": "folder {name}", "change.restartPolicy": "when the program stops", "change.gracePeriod": "time to stop",
-    "change.nodeSelector": "only computers with label {name}", "change.project": "project", "change.label": "label {name}", "change.annotation": "annotation {name}",
+    "change.nodeSelector": "only computers with label {name}", "change.label": "label {name}", "change.annotation": "annotation {name}",
     "change.small": "small changes, see all settings", "change.restart": "only restarted, the settings are the same",
   },
   uk: {
@@ -142,7 +142,7 @@ export const codeText = {
     "change.failureThreshold": "невдалих перевірок поспіль", "change.successThreshold": "успішних перевірок поспіль",
     "change.cpu": "резерв процесора", "change.memory": "резерв пам'яті", "change.cpuLimit": "ліміт процесора", "change.memoryLimit": "ліміт пам'яті",
     "change.volume": "тека {name}", "change.restartPolicy": "коли програма зупиниться", "change.gracePeriod": "час на зупинку",
-    "change.nodeSelector": "лише комп'ютери з міткою {name}", "change.project": "проєкт", "change.label": "мітка {name}", "change.annotation": "анотація {name}",
+    "change.nodeSelector": "лише комп'ютери з міткою {name}", "change.label": "мітка {name}", "change.annotation": "анотація {name}",
     "change.small": "дрібні зміни, див. усі налаштування", "change.restart": "лише перезапуск, налаштування ті самі",
   },
 };

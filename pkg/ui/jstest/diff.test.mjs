@@ -121,7 +121,6 @@ test("resources, volumes, ports and the rest", () => {
     s.terminationGracePeriodSeconds = 30;
     s.nodeSelector = { zone: "a" };
     s.workingDir = "";
-    m.labels["flotilla.io/project"] = "shop";
     m.labels.tier = "front";
     m.annotations.note = "y";
   }), [
@@ -137,7 +136,6 @@ test("resources, volumes, ports and the rest", () => {
     ["change", "restartPolicy", undefined, "Always", "OnFailure"],
     ["change", "gracePeriod", undefined, "10", "30"],
     ["add", "nodeSelector", "zone", undefined, "a"],
-    ["add", "project", undefined, undefined, "shop"],
     ["add", "label", "tier", undefined, "front"],
     ["change", "annotation", "note", "x", "y"],
   ]);
@@ -153,7 +151,7 @@ test("a restart is a restart, not a changed annotation", () => {
   const again = "2026-01-02T10:00:00Z";
   assert.deepEqual(diff((s, m) => { m.annotations["flotilla.io/restartedAt"] = again; }), [["restart", "restart", undefined, undefined, again]]);
   assert.deepEqual(diff((s, m) => { delete m.annotations["flotilla.io/restartedAt"]; }), [], "going back to a version from before the restart");
-  assert.deepEqual(diff((s, m) => { m.labels["pod-template-hash"] = "ffff"; }), [], "generated");
+  assert.deepEqual(diff((s, m) => { m.labels["pod-template-hash"] = "ffff"; m.labels["flotilla.io/project"] = "shop"; }), [], "generated");
 });
 
 test("settings that this code does not know are mentioned", () => {

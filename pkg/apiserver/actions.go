@@ -115,8 +115,7 @@ func (s *Server) handleRollback(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "BadRequest", "no matching revision found in rollout history")
 		return
 	}
-	tmpl := api.DeepCopy(&target.Spec.Template)
-	delete(tmpl.Metadata.Labels, api.LabelPodTemplateHash)
+	tmpl := writtenTemplate(target)
 
 	updated, err := store.Mutate[api.Deployment](s.store, name, func(d *api.Deployment) error {
 		if api.JSONEqual(d.Spec.Template, *tmpl) {
@@ -139,6 +138,22 @@ func (s *Server) handleRollback(w http.ResponseWriter, r *http.Request) {
 	}
 	s.recorder.Eventf(api.KindDeployment, name, api.EventNormal, "DeploymentRollback", "Rolled back to revision %d", api.Revision(target))
 	writeJSON(w, http.StatusOK, updated)
+}
+
+// writtenTemplate returns the pod template of a revision as it was in the
+// deployment, without the labels that the deployment controller has added.
+// Only then does its hash lead back to the same replica set.
+func writtenTemplate(rs *api.ReplicaSet) *api.PodTemplate {
+	tmpl := api.DeepCopy(&rs.Spec.Template)
+	hash := tmpl.Metadata.Labels[api.LabelPodTemplateHash]
+	delete(tmpl.Metadata.Labels, api.LabelPodTemplateHash)
+	// The project is one of them, unless somebody wrote it into the template.
+	plain := api.DeepCopy(tmpl)
+	delete(plain.Metadata.Labels, api.LabelProject)
+	if api.TemplateHash(plain) == hash {
+		return plain
+	}
+	return tmpl
 }
 
 func (s *Server) revisionHistory(d *api.Deployment) ([]*api.ReplicaSet, error) {

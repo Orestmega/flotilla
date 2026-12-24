@@ -12,6 +12,7 @@ import (
 	"github.com/Orestmega/flotilla/pkg/api"
 	"github.com/Orestmega/flotilla/pkg/apiserver"
 	"github.com/Orestmega/flotilla/pkg/client"
+	"github.com/Orestmega/flotilla/pkg/controller"
 	"github.com/Orestmega/flotilla/pkg/events"
 	"github.com/Orestmega/flotilla/pkg/store"
 )
@@ -204,6 +205,48 @@ func TestNodeMachineTotals(t *testing.T) {
 	node.Status.Machine.CPU = -1
 	if err := c.UpdateStatus(ctx, "nodes", "n1", node, nil); err == nil {
 		t.Error("a negative total was accepted")
+	}
+}
+
+// The controller labels replica sets with the project of the app. A rollback
+// took that label over into the app, so its template was a new one: the old
+// version stayed in the history, next to a copy of itself.
+func TestRollbackFindsTheOldReplicaSetInAProject(t *testing.T) {
+	for name, own := range map[string]string{"only the app has the project": "", "the template has it too": "shop"} {
+		t.Run(name, func(t *testing.T) {
+			c, s := setup(t)
+			ctx := t.Context()
+			d := deployment("web", 1)
+			d.Metadata.Labels[api.LabelProject] = "shop"
+			if own != "" {
+				d.Spec.Template.Metadata.Labels = map[string]string{"app": "web", api.LabelProject: own}
+			}
+			var v1 api.Deployment
+			if err := c.Create(ctx, "deployments", d, &v1); err != nil {
+				t.Fatal(err)
+			}
+
+			ctrl := &controller.DeploymentController{Store: s, Recorder: events.NewRecorder(10), Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+			ctrl.ReconcileAll(ctx)
+			if _, err := store.Mutate[api.Deployment](s, "web", func(d *api.Deployment) error {
+				d.Spec.Template.Spec.Command = []string{"./app", "--new"}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			ctrl.ReconcileAll(ctx)
+			back, err := c.Rollback(ctx, "web", 1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !api.JSONEqual(back.Spec.Template, v1.Spec.Template) {
+				t.Errorf("template %+v, want %+v", back.Spec.Template, v1.Spec.Template)
+			}
+			ctrl.ReconcileAll(ctx)
+			if all, _ := store.List[api.ReplicaSet](s); len(all) != 2 {
+				t.Errorf("%d versions after the way back, want the 2 from before", len(all))
+			}
+		})
 	}
 }
 
