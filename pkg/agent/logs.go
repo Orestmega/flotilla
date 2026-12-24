@@ -36,12 +36,14 @@ func (a *Agent) requireToken(next http.Handler) http.Handler {
 	})
 }
 
+// logPath is the file with the output of a pod.
+func (a *Agent) logPath(pod string) string { return filepath.Join(a.logDir, pod+".log") }
+
 // handleLog serves the log file of a pod: ?tail=N limits the output to the
 // last N lines, ?follow=true keeps streaming new output.
 func (a *Agent) handleLog(w http.ResponseWriter, r *http.Request) {
 	name := filepath.Base(r.PathValue("name")) // no path traversal
-	path := filepath.Join(a.logDir, name+".log")
-	f, err := os.Open(path)
+	f, err := os.Open(a.logPath(name))
 	if err != nil {
 		http.Error(w, "no logs for pod "+name, http.StatusNotFound)
 		return

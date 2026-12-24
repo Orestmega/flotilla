@@ -319,11 +319,16 @@ func (a *Agent) sync(ctx context.Context) {
 		}
 		return
 	}
+	a.startAndStop(list.Items)
+	a.removeLeftovers(ctx, list.Items)
+}
 
+// startAndStop makes the running processes match the pods of this node.
+func (a *Agent) startAndStop(pods []*api.Pod) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	seen := map[string]bool{}
-	for _, pod := range list.Items {
+	for _, pod := range pods {
 		uid := pod.Metadata.UID
 		seen[uid] = true
 		w := a.workers[uid]
@@ -358,7 +363,7 @@ func (a *Agent) startWorker(pod *api.Pod) error {
 		nodeName: a.cfg.NodeName,
 		hostIP:   a.cfg.HostIP,
 		ports:    ports,
-		logPath:  filepath.Join(a.logDir, pod.Metadata.Name+".log"),
+		logPath:  a.logPath(pod.Metadata.Name),
 		log:      a.log.With("pod", pod.Metadata.Name),
 		onChange: func() { kick(a.statusKick) },
 		event: func(typ, reason, msg string) {
