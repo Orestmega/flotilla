@@ -3,7 +3,9 @@ package agent
 import (
 	"bytes"
 	"crypto/subtle"
+	"errors"
 	"io"
+	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -12,7 +14,11 @@ import (
 	"time"
 )
 
-const maxTailBytes = 2 << 20
+const (
+	maxTailBytes = 2 << 20
+	// maxLogBytes is how long a log may get before its older half is removed.
+	maxLogBytes = 20 << 20
+)
 
 func (a *Agent) httpHandler() http.Handler {
 	mux := http.NewServeMux()
@@ -57,8 +63,14 @@ func (a *Agent) handleLog(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-	offset, err := writeTail(w, f, tail)
+	a.logMu.RLock()
+	data, size, err := readTail(f, tail)
+	pos := a.logCut[name] + size // counted from the first line that there ever was
+	a.logMu.RUnlock()
 	if err != nil {
+		return
+	}
+	if _, err := w.Write(data); err != nil {
 		return
 	}
 	if r.URL.Query().Get("follow") != "true" {
@@ -78,9 +90,12 @@ func (a *Agent) handleLog(w http.ResponseWriter, r *http.Request) {
 		case <-ticker.C:
 		}
 		for {
-			n, err := f.ReadAt(buf, offset)
+			a.logMu.RLock()
+			cut := a.logCut[name]
+			n, err := f.ReadAt(buf, max(pos-cut, 0))
+			a.logMu.RUnlock()
 			if n > 0 {
-				offset += int64(n)
+				pos = max(pos, cut) + int64(n)
 				if _, werr := w.Write(buf[:n]); werr != nil {
 					return
 				}
@@ -95,21 +110,21 @@ func (a *Agent) handleLog(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// writeTail writes the last n lines of f (all if n < 0) and returns the
-// file offset reached.
-func writeTail(w io.Writer, f *os.File, n int) (int64, error) {
+// readTail returns the last n lines of f (all if n < 0) and the size of the
+// file.
+func readTail(f *os.File, n int) (data []byte, size int64, err error) {
 	info, err := f.Stat()
 	if err != nil {
-		return 0, err
+		return nil, 0, err
 	}
-	size := info.Size()
+	size = info.Size()
 	start := int64(0)
 	if size > maxTailBytes {
 		start = size - maxTailBytes
 	}
-	data := make([]byte, size-start)
+	data = make([]byte, size-start)
 	if _, err := f.ReadAt(data, start); err != nil && err != io.EOF {
-		return 0, err
+		return nil, 0, err
 	}
 	if start > 0 { // cut somewhere inside a line: begin with the next whole one
 		data = data[bytes.IndexByte(data, '\n')+1:]
@@ -117,8 +132,54 @@ func writeTail(w io.Writer, f *os.File, n int) (int64, error) {
 	if n >= 0 {
 		data = lastLines(data, n)
 	}
-	_, err = w.Write(data)
-	return size, err
+	return data, size, nil
+}
+
+// trimLogs keeps the logs of running pods from filling the disk.
+func (a *Agent) trimLogs() {
+	a.mu.Lock()
+	pods := make([]string, 0, len(a.workers))
+	for _, w := range a.workers {
+		pods = append(pods, w.pod.Metadata.Name)
+	}
+	a.mu.Unlock()
+	for _, pod := range pods {
+		if err := a.trimLog(pod, maxLogBytes); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			a.log.Debug("cannot shorten a log yet", "pod", pod, "err", err)
+		}
+	}
+}
+
+// trimLog removes the older half of a log that is longer than the limit. The
+// app writes to the file itself, but always at the end, so this can be done
+// while it runs: the newer half is copied to the front, and the file is cut
+// off behind it. Only what the app writes in the instant between the last
+// read and the cut is lost.
+func (a *Agent) trimLog(pod string, limit int64) error {
+	a.logMu.Lock() // nobody may read while the lines are moving
+	defer a.logMu.Unlock()
+	f, err := os.OpenFile(a.logPath(pod), os.O_RDWR, 0)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || info.Size() <= limit {
+		return err
+	}
+	from := info.Size() - limit/2
+	buf := make([]byte, 64<<10)
+	n, _ := f.ReadAt(buf, from)
+	from += int64(bytes.IndexByte(buf[:n], '\n') + 1) // begin with a whole line
+	size, err := io.Copy(io.NewOffsetWriter(f, 0), io.NewSectionReader(f, from, limit))
+	if err != nil {
+		return err
+	}
+	if err := f.Truncate(size); err != nil {
+		return err
+	}
+	a.logCut[pod] += from // whoever follows the log goes on at the right place
+	return nil
 }
 
 func lastLines(data []byte, n int) []byte {

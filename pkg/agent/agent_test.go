@@ -66,6 +66,10 @@ func TestMain(m *testing.M) {
 			os.Exit(1)
 		}
 		_ = child.Wait()
+	case mode == "chatty": // ends by itself if a test fails
+		for i, end := 0, time.Now().Add(20*time.Second); time.Now().Before(end); i++ {
+			fmt.Printf("line %09d\n", i)
+		}
 	case mode == "env":
 		fmt.Println(strings.Join(os.Environ(), "\n"))
 	default:
@@ -219,12 +223,12 @@ func TestHugeLogStartsAtAWholeLine(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer f.Close()
-	var out strings.Builder
-	if _, err := writeTail(&out, f, -1); err != nil {
+	data, _, err := readTail(f, -1)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if first, _, _ := strings.Cut(out.String(), "\n"); first+"\n" != line || out.Len() < maxTailBytes-len(line) {
-		t.Errorf("the first of %d bytes is a line of %d bytes, want %d", out.Len(), len(first)+1, len(line))
+	if first, _, _ := strings.Cut(string(data), "\n"); first+"\n" != line || len(data) < maxTailBytes-len(line) {
+		t.Errorf("the first of %d bytes is a line of %d bytes, want %d", len(data), len(first)+1, len(line))
 	}
 }
 

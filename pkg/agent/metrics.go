@@ -69,8 +69,8 @@ func olderThan(ctx context.Context, child, parent *process.Process) bool {
 	return err == nil && c < p
 }
 
-// metricsLoop samples resource usage, enforces memory limits and reports
-// usage to the control plane.
+// metricsLoop samples resource usage, enforces the limits of memory and logs,
+// and reports the usage to the control plane.
 func (a *Agent) metricsLoop(ctx context.Context) {
 	s := &sampler{last: map[int32]cpuSample{}}
 	_, _ = cpu.PercentWithContext(ctx, 0, false) // prime the node CPU counter
@@ -82,6 +82,7 @@ func (a *Agent) metricsLoop(ctx context.Context) {
 			return
 		case <-ticker.C:
 		}
+		a.trimLogs()
 		report := a.sample(ctx, s)
 		if err := a.client.Do(ctx, http.MethodPost, "/api/v1/metrics", report, nil); err != nil && ctx.Err() == nil {
 			a.log.Debug("report metrics failed", "err", err)

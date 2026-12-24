@@ -102,6 +102,9 @@ type Agent struct {
 	workers  map[string]*podWorker // by pod UID
 	reported map[string]api.PodStatus
 
+	logMu  sync.RWMutex
+	logCut map[string]int64 // bytes removed from the front of a log, by pod name
+
 	syncKick   chan struct{}
 	statusKick chan struct{}
 	wg         sync.WaitGroup
@@ -135,6 +138,7 @@ func New(cfg Config, log *slog.Logger) (*Agent, error) {
 		logDir:     logDir,
 		workers:    map[string]*podWorker{},
 		reported:   map[string]api.PodStatus{},
+		logCut:     map[string]int64{},
 		syncKick:   make(chan struct{}, 1),
 		statusKick: make(chan struct{}, 1),
 	}, nil
