@@ -21,8 +21,8 @@ export const START = Object.freeze({ flow: "", quote: "", min: 0, indent: 0, nod
 export const sameState = (a, b) => Object.keys(START).every((k) => a[k] === b[k]);
 
 // The server splits a manifest at these lines before it reads any YAML. A line
-// such as "--- # comment" is not one of them.
-const SEPARATOR = /^---[\t\f\r ]*$/;
+// with a value, such as "--- text", is not one of them.
+const SEPARATOR = /^---(?:[\t ]+#.*)?[\t\f\r ]*$/;
 const NULLS = /^(~|null|Null|NULL)$/;
 // YAML 1.1, as the server reads it: "yes", "on" and even "y" are booleans.
 const BOOLS = /^(y|Y|yes|Yes|YES|true|True|TRUE|on|On|ON|n|N|no|No|NO|false|False|FALSE|off|Off|OFF)$/;
@@ -121,8 +121,10 @@ export function tokenizeLine(line, state = START) {
   };
 
   if (SEPARATOR.test(line)) {
+    const comment = line.indexOf("#");
     add("marker", 3);
-    add("", line.length);
+    add("", comment < 0 ? line.length : comment);
+    add("comment", line.length);
     return { tokens, state: START };
   }
   if (inBlockText(line, state)) {
@@ -311,7 +313,7 @@ export function outline(text) {
         if (s[0] === "*") Object.assign(owner(n), { type: "alias", value: s });
         else if (anchor < 0) anchor = column;
       } else if (type === "marker") {
-        // "--- # comment" starts a new YAML document, but the server does not
+        // "--- text" starts a new YAML document, but the server does not
         // split the manifest there and only reads the first one of the two.
         if (blocks[0].entry.type) startDocument(-1);
       } else if (type !== "punct") {
@@ -340,6 +342,10 @@ export function outline(text) {
   return entries;
 }
 
+// "replicas:2" is a text. Without the space after the colon it is no key.
+// Addresses and paths, such as http://… and C:\…, are not meant.
+const GLUED = /^[A-Za-z][\w.-]*:[^\s:/\\]/;
+
 /**
  * check(text) → { line, problem: "tab" | "indent" } for the first line whose
  * indentation is certainly wrong, or null. It only speaks up when the server
@@ -348,6 +354,7 @@ export function outline(text) {
  */
 export function check(text) {
   let state = START;
+  let begin = null; // the last line that does not start with a key, without its dashes: { line, s }
   let blocks; // open lists and maps; full: their last key or item has its value
   let sure;
   const startDocument = () => {
@@ -376,14 +383,20 @@ export function check(text) {
     const words = wordsOf(tokens);
     const [first] = words;
     if (first && goesOn(first.column)) {
-      // Only a key cannot be a part of a text: that is a line indented too far.
-      if (words.some((w) => w.type === "key")) return { line: n, problem: "indent" };
+      // Only a key cannot be a part of a text: that is a line indented too
+      // far, or the text above was meant to be a key as well.
+      if (words.some((w) => w.type === "key")) return begin && GLUED.test(begin.s) ? { line: begin.line, problem: "space" } : { line: n, problem: "indent" };
     } else if (first) {
       const dash = first.type === "punct" && first.s === "-";
+      const lead = words.find((w) => w.s !== "-");
+      begin = lead && lead.type !== "key" ? { line: n, s: line.slice(lead.column) } : null;
       while (last(blocks).column > first.column) blocks.pop();
       if (last(blocks).list && !dash && blocks[blocks.length - 2].column === first.column) blocks.pop();
       const next = last(blocks).column === first.column && last(blocks).list === dash;
-      if (first.type !== "key" && !dash) sure = !next && !last(blocks).full;
+      if (first.type !== "key" && !dash) {
+        if (next && GLUED.test(line.slice(first.column))) return { line: n, problem: "space" };
+        sure = !next && !last(blocks).full;
+      }
       else if (!next && last(blocks).full) return { line: n, problem: "indent" };
 
       let depth = 0;   // of brackets
@@ -404,7 +417,7 @@ export function check(text) {
         } else if (type === "anchor" && s[0] !== "*") {
           if (anchor < 0) anchor = column;
         } else if (type === "marker" || (type === "punct" && !/^[|>]/.test(s))) {
-          sure = false; // "--- # comment", "? key", ": value": valid or not, not judged here
+          sure = false; // "--- text", "? key", ": value": valid or not, not judged here
         } else {
           last(blocks).full = true;
         }

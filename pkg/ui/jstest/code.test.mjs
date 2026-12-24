@@ -163,10 +163,11 @@ test("outline goes on after a mistake", () => {
 
 test("documents are counted like the server counts them", () => {
   assert.deepEqual(documents(MANIFEST), [{ start: 0, first: 1, end: 21 }, { start: 22, first: 23, end: 29 }]);
-  assert.deepEqual(documents("---\n# nothing\n--- \na: 1\n--- # no separator\nb: 1"), [
-    { start: 0, first: -1, end: 0 }, { start: 0, first: -1, end: 2 }, { start: 2, first: 3, end: 6 },
+  assert.deepEqual(documents("---\n# nothing\n--- \na: 1\n--- # the next\nb: 1\n--- text\nc: 1"), [
+    { start: 0, first: -1, end: 0 }, { start: 0, first: -1, end: 2 }, { start: 2, first: 3, end: 4 }, { start: 4, first: 5, end: 8 },
   ]);
-  assert.deepEqual(outline("a: 1\n--- # no separator\nb: 1\n---\nc: 1").map((e) => e.doc), [1, -1, 2], "the server never reads b");
+  assert.deepEqual(outline("a: 1\n--- text\nb: 1\n--- # the next\nc: 1").map((e) => e.doc), [1, -1, 2], "the server never reads b");
+  assert.deepEqual(tokenize("--- # the next")[0], [["marker", "---"], ["", " "], ["comment", "# the next"]]);
 });
 
 test("toYAML writes what the server would write", () => {
@@ -202,6 +203,20 @@ test("broken indentation is found at its line", () => {
     ["indent", 3, "a: |\n    text\n\n  b: 1"],
   ];
   for (const [problem, line, text] of broken) assert.deepEqual(check(text), { line, problem }, text);
+});
+
+test("a missing space after a colon is found at its own line", () => {
+  const glued = [
+    [1, "spec:\n  replicas:2\n  limit: 10"], // read as the text "replicas:2", so the line below looks wrong
+    [2, "spec:\n  limit: 10\n  replicas:2\n  x: 1"],
+    [0, "kind:Deployment\nmetadata:\n  name: a"],
+    [1, "env:\n- name:MODE\n  value: a"],
+    [2, "a: 1\nargs:\n  first:$(PORT)\n  second: 2"],
+  ];
+  for (const [line, text] of glued) assert.deepEqual(check(text), { line, problem: "space" }, text);
+  const fine = ["command:\n- node\n- a:b", "image: node:18\nurl: http://x", "dir:\n  C:\\apps\nb: 1", "note:\n  see chapter:two\nb: 1"];
+  for (const text of fine) assert.equal(check(text), null, text);
+  assert.deepEqual(check("image: node:18\n  tag: x"), { line: 1, problem: "indent" });
 });
 
 test("no false alarms", () => {

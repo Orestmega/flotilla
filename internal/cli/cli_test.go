@@ -46,6 +46,16 @@ spec:
 	}
 }
 
+// What followed "--- # comment" was left out, and nobody was told.
+func TestParseManifestReadsOnAfterACommentedSeparator(t *testing.T) {
+	for _, separator := range []string{"---", "--- # the settings", "---\t# the settings", "---  \r", "--- # the settings\r", "---\n# the settings"} {
+		objs, err := api.ParseManifest([]byte("kind: Deployment\nmetadata: {name: web}\n" + separator + "\nkind: ConfigMap\nmetadata: {name: web}\n"))
+		if err != nil || len(objs) != 2 {
+			t.Errorf("%q: %d objects (%v), want 2", separator, len(objs), err)
+		}
+	}
+}
+
 func TestParseManifestRejectsTypos(t *testing.T) {
 	_, err := api.ParseManifest([]byte("kind: Deployment\nmetadata: {name: web}\nspec:\n  replica: 3\n"))
 	if err == nil || !strings.Contains(err.Error(), "replica") {

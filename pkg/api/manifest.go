@@ -10,7 +10,8 @@ import (
 	"sigs.k8s.io/yaml"
 )
 
-var docSeparator = regexp.MustCompile(`(?m)^---\s*$`)
+// A comment may follow, as in "--- # the database".
+var docSeparator = regexp.MustCompile(`(?m)^---(?:[ \t]+#.*)?\s*$`)
 
 // ParseManifest parses a multi-document YAML (or JSON) manifest into
 // objects. Unknown fields are rejected to catch typos such as "replica:".
