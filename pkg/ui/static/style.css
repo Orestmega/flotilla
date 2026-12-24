@@ -945,8 +945,9 @@ button.tag:hover { border-color: var(--border-2); color: var(--text); }
 .map-node.hot { border-color: color-mix(in srgb, var(--bad) 55%, var(--border)); box-shadow: 0 0 0 3px color-mix(in srgb, var(--bad) 12%, transparent); }
 .map-node.down { opacity: .55; border-style: dashed; }
 .map-node.waiting { border-style: dashed; background: transparent; }
-.map-node-head { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; padding: 10px 12px; border-bottom: 1px solid var(--border); background: var(--panel-2); color: var(--text); text-decoration: none; }
+.map-node-head { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; padding: 10px 12px; border-bottom: 1px solid var(--border); background: var(--panel-2); color: var(--text); text-decoration: none; container: map-head / inline-size; }
 .map-meters { display: flex; gap: 10px; margin-left: auto; }
+@container map-head (max-width: 330px) { .map-meters { flex: 1 0 100%; gap: 16px; } } /* in every head, not only next to a long name */
 .map-meter { display: inline-flex; align-items: center; gap: 5px; font: 11px var(--mono); color: var(--muted); }
 .map-meter-label { color: var(--faint); }
 .map-meter .bar { --c: var(--ok); flex: none; width: 34px; height: 4px; margin: 0; background: var(--border); }
