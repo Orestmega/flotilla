@@ -112,13 +112,13 @@ function arrive(rows) {
 export function takeOff(from) {
   const places = new Map();
   if (from && !reduced()) {
-    for (const el of from.querySelectorAll(".name-cell > .avatar")) {
+    for (const el of from.querySelectorAll(".name-cell > .avatar[data-name]")) {
       const at = el.getBoundingClientRect();
       if (at.bottom > 0 && at.top < innerHeight) places.set(el.dataset.name, at);
     }
   }
   return (page) => {
-    const el = page.querySelector(".page-title > .avatar"), a = places.get(el?.dataset.name);
+    const el = page.querySelector(".page-title > .avatar"), a = el && places.get(el.dataset.name);
     if (!a) return;
     // The page must not fade in as a whole now, only what is around the picture.
     page.style.animation = "none";
