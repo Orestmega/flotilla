@@ -106,12 +106,15 @@ export function liveChart({ tone, label, format, axis = format, units, floor = 0
   const px = (t) => ((t - view.t0) / (view.t1 - view.t0)) * 100; // % of the width
   const py = (v) => (1 - Math.min(v, view.max) / view.max) * height; // pixels from the top
 
+  function explain(text) { waiting.textContent = text || ""; }
+
   function update(points, { now = 0, cap } = {}) {
     root.classList.toggle("no-data", points.length < 2);
     if (points.length < 2) {
       view = null;
       headNow.textContent = "";
       headPeak.textContent = "";
+      explain(words.waiting); // what was wrong before is over
       return;
     }
     const last = points[points.length - 1];
@@ -193,5 +196,5 @@ export function liveChart({ tone, label, format, axis = format, units, floor = 0
   });
   root.addEventListener("blur", () => { if (pointer === null) point(-1); });
 
-  return { el: root, head, update, explain: (text) => { waiting.textContent = text; } };
+  return { el: root, head, update, explain };
 }
