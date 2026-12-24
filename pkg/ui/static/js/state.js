@@ -66,11 +66,6 @@ export function setProject(name) {
   notify();
 }
 
-/** Labels to put on new objects (the current project). */
-export function projectLabels() {
-  return state.project ? { [PROJECT_LABEL]: state.project } : {};
-}
-
 // ------------------------------------------------------------ access (mirrors pkg/rbac)
 
 const PROJECT_RESOURCES = ["pods", "pods/log", "replicasets", "deployments", "services", "jobs", "cronjobs", "daemonsets",
