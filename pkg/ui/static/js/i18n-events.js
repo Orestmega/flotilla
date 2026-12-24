@@ -190,7 +190,11 @@ export const fold = (text) => String(text ?? "").toLowerCase().replace(/[’ʼ�
 
 // Lower case and without a full stop: "Не вдалося надіслати: немає відповіді вчасно".
 const reasons = [
+  // health check commands that take too long
+  [/^exec \[(?<cmd>.*?)\]: context deadline exceeded: (?<out>\S[\s\S]*)$/, "the command {cmd} did not finish in time: {out}", "команда {cmd} не завершилася вчасно: {out}"],
+  [/^exec \[(?<cmd>.*?)\]: context deadline exceeded/, "the command {cmd} did not finish in time", "команда {cmd} не завершилася вчасно"],
   // network
+  [/(?:unsupported|missing) protocol scheme|^invalid port|no Host in request URL|\bin URL\b/, "the address is not valid, it must start with http:// or https://", "неправильна адреса, вона має починатися з http:// або https://"],
   [/\bdial tcp (?<addr>\S+): .*refused/, "{addr} does not accept connections", "{addr} не приймає з'єднань"],
   [/\blookup (?<host>[^\s:]+)(?: on \S+)?: (?:no such host|server misbehaving|.*name resolution)/, "{host} was not found, check the address and the internet connection", "{host} не знайдено, перевірте адресу й інтернет"],
   [/\b(?:i\/o timeout|deadline exceeded|Client\.Timeout|failed to respond|handshake timeout)/, "no answer in time", "немає відповіді вчасно"],
