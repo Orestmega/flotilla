@@ -25,6 +25,7 @@ archives:
     name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
     files:
       - README.md
+      - CHANGELOG.md
       - LICENSE
       - docs/USER_GUIDE.uk.md
       - examples/*.yaml

@@ -17,7 +17,10 @@ Docker, no YAML required, and it runs on Windows, macOS and Linux.
 
 **Author:** [Orest Didukh](https://github.com/Orestmega)
 
-![dashboard](docs/dashboard.jpg)
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="docs/dashboard-light.jpg">
+  <img src="docs/dashboard-dark.jpg" alt="The dashboard: apps, computers, usage and what needs attention">
+</picture>
 
 > 🇺🇦 Посібник користувача українською: [docs/USER_GUIDE.uk.md](docs/USER_GUIDE.uk.md)
 
@@ -36,6 +39,10 @@ Building from source is a single command (requires Go 1.26+):
 go build -o bin/ ./cmd/flotilla && ./bin/flotilla
 ```
 
+**Updating:** stop flotilla, replace the file with the new one and start it again.
+Your apps, accounts and settings stay. [CHANGELOG.md](CHANGELOG.md) says what is
+new and what to know before you update.
+
 ## What you can do
 
 | | |
@@ -43,13 +50,14 @@ go build -o bin/ ./cmd/flotilla && ./bin/flotilla
 | **One-click templates** | Static website, Python or Node.js app, Telegram bot, website from GitHub, scheduled folder backup, demo app, or any program |
 | **Zero-downtime updates & rollback** | Every change is a new version rolled out instance by instance, with live progress, a history that says what changed, and a *Roll back* button that first shows what it will change |
 | **Self-healing** | Crashed processes restart with back-off; failed health checks restart instances and take them out of traffic; memory limits restart runaway processes |
+| **A reason for every failure** | The page of an app says why it does not run (wrong command, missing secret, crash, failed check), with its logs and the version that worked one click away |
 | **Logs of a whole app** | All its instances in one live stream, a colour for each, with search, a filter for errors and warnings, terminal colours and download |
 | **Live metrics & autoscaling** | CPU and memory charts for the cluster, every app, instance and computer; autoscaling adds and removes instances by load |
 | **Jobs & schedules** | Run scripts once or on a cron schedule (with a human-readable description), with retries, history and logs |
 | **Config & secrets** | Shared settings and secrets (encrypted on disk) as environment variables or files; persistent, temporary and host folders |
 | **Routes** | An HTTP gateway routes `host/path` to apps, so several apps share one address |
 | **Deploy from Git** | Point at a repository: flotilla clones, builds and runs it; *Pull latest* or auto-update rolls out new commits without downtime |
-| **Notifications** | Telegram, Discord, Slack or webhook alerts when an app crashes, a computer goes offline, a job fails or a rollout finishes |
+| **Notifications** | Telegram, Discord, Slack or webhook alerts when an app crashes, a computer goes offline, a job fails or a rollout finishes; the same alert repeats less and less often |
 | **Projects** | Group apps, jobs and settings and switch between them |
 | **Several computers** | Other machines join with one command; work is spread across them; "on every computer" apps; failover when a computer goes offline |
 | **Polished dashboard** | Dark and light themes, command palette (Ctrl+K), Ukrainian and English, live updates, detail pages with events and usage |
@@ -76,14 +84,24 @@ go build -o bin/ ./cmd/flotilla && ./bin/flotilla
 | Dashboard, GitOps, alerting | **built in** (separate add-ons in Kubernetes) |
 | One-click templates, single binary, runs on Windows | **built in** |
 | Containers, HA control plane, network policies, OIDC | not (yet) |
-<p align="center"><img src="docs/app.jpg" width="49%" alt="app page"> <img src="docs/new-app.jpg" width="49%" alt="new app form"></p>
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/logs.jpg" alt="The logs of an app"><br><sub>The logs of all instances of an app in one live stream</sub></td>
+    <td width="50%"><img src="docs/history.jpg" alt="The version history of an app"><br><sub>What every version has changed, and the way back</sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/yaml.jpg" alt="The YAML editor"><br><sub>The YAML editor</sub></td>
+    <td width="50%"><img src="docs/map.jpg" alt="The cluster map"><br><sub>The cluster map: computers, instances and traffic, live</sub></td>
+  </tr>
+</table>
 
 Everything is also scriptable through the `flotilla` CLI and a REST API.
 
 ## How it works
 
 flotilla has the same architecture as Kubernetes, scaled down to a size that one
-person can still read (about 18,000 lines of Go, plus tests):
+person can still read (about 19,000 lines of Go, plus tests):
 
 ```mermaid
 flowchart LR
@@ -424,8 +442,8 @@ macOS and Linux (amd64/arm64) and publishes them on GitHub Releases.
   request**.
 
 - **Dashboard** tests check translations (every text exists in both languages,
-  with the right plural forms), the merging of live logs, the comparison of
-  versions and the explanations of YAML mistakes.
+  with the right plural forms), the status that an app gets, the merging of live
+  logs, the comparison of versions and the explanations of YAML mistakes.
 
 CI runs everything on Linux, macOS and Windows.
 
