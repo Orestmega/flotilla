@@ -374,12 +374,23 @@ export function ownerHref(o) {
   return { Deployment: "#/apps/", DaemonSet: "#/daemonsets/", Job: "#/jobs/" }[o.kind] + encodeURIComponent(o.name);
 }
 
-export function appPods(name, kind = "Deployment") {
-  return (state.all.pods || []).filter((p) => {
-    const o = podOwner(p);
-    return o && o.kind === kind && o.name === name;
-  });
+// The instances of every app, "Deployment/web" -> pods. A list is replaced when
+// something in it changes, so the index is right for as long as both are the same.
+let index = {};
+function podsByApp() {
+  const { pods = [], replicasets = [] } = state.all;
+  if (index.pods !== pods || index.replicasets !== replicasets) {
+    const byApp = new Map();
+    for (const p of pods) {
+      const o = podOwner(p), key = o && `${o.kind}/${o.name}`;
+      if (key) byApp.set(key, [...(byApp.get(key) || []), p]);
+    }
+    index = { pods, replicasets, byApp };
+  }
+  return index.byApp;
 }
+
+export const appPods = (name, kind = "Deployment") => [...(podsByApp().get(`${kind}/${name}`) || [])];
 
 export function appReplicaSets(d) {
   return (state.all.replicasets || [])
@@ -404,28 +415,75 @@ export function servicePods(s) {
   return (state.all.pods || []).filter((p) => Object.entries(sel).every(([k, v]) => (p.metadata.labels || {})[k] === v));
 }
 
-/** healthy | updating | degraded | stopped */
+/** The instances of an app that run its newest version. */
+export function newestPods(d) {
+  const uid = appReplicaSets(d)[0]?.metadata.uid;
+  return appPods(d.metadata.name).filter((p) => (p.metadata.ownerReferences || []).some((r) => r.uid === uid));
+}
+
+/** healthy | starting | updating | stuck (the new version fails) | degraded | down | stopped */
 export function appStatus(d) {
   const want = d.spec.replicas ?? 1;
   const s = d.status;
   if (want === 0 && !s.replicas) return "stopped";
-  if ((s.observedGeneration || 0) < (d.metadata.generation || 0) || s.updatedReplicas < want || s.replicas > s.updatedReplicas) return "updating";
-  if (s.readyReplicas < want) return "degraded";
-  return "healthy";
+  const behind = (s.observedGeneration || 0) < (d.metadata.generation || 0) || s.updatedReplicas < want || s.replicas > s.updatedReplicas;
+  if (behind && s.revision > 1) return newestPods(d).some(podProblem) ? "stuck" : "updating"; // the first version replaces nothing
+  return readiness(d, "Deployment", want);
 }
 
 export function dsStatus(d) {
   const s = d.status;
   if (!s.desired) return "stopped";
   if (s.updated < s.desired) return "updating";
-  if (s.ready < s.desired) return "degraded";
-  return "healthy";
+  return readiness(d, "DaemonSet", s.desired);
 }
 
+function readiness(d, kind, want) {
+  const ready = readyCount(d, kind);
+  if (ready >= want) return "healthy";
+  const pods = appPods(d.metadata.name, kind);
+  const coming = pods.length ? pods.every((p) => ["Running", "Terminating"].includes(podStatus(p)) || isComing(p)) : within(START_MS, d.metadata.creationTimestamp);
+  if (coming) return "starting";
+  return ready ? "degraded" : "down";
+}
+
+/** How many instances of an app are ready. One that has just crashed does not count yet. */
+export function readyCount(d, kind = "Deployment") {
+  const ready = (kind === "DaemonSet" ? d.status.ready : d.status.readyReplicas) || 0;
+  const pods = appPods(d.metadata.name, kind); // none for somebody who may not see them
+  return pods.length ? Math.min(ready, pods.filter((p) => podStatus(p) === "Running").length) : ready;
+}
+
+/** What an instance is doing: "Running" is one that works, "Starting" one that is not ready. */
 export function podStatus(p) {
+  const s = p.status;
   if (p.metadata.deletionTimestamp) return "Terminating";
-  if (p.status.reason && !["Succeeded", "Failed"].includes(p.status.phase)) return p.status.reason;
-  return p.status.phase || "Pending";
+  if (s.reason && !["Succeeded", "Failed"].includes(s.phase)) return s.reason;
+  if (s.phase === "Running" && (!s.ready || onTrial(p))) return "Starting";
+  return s.phase || "Pending";
+}
+
+const STABLE_MS = 10_000; // an app that has crashed must run this long to count as well again, as in the agent
+const START_MS = 60_000; // a new instance that is not ready by then needs attention
+/** Is a time less than so long ago? The clocks of two computers may differ. */
+const within = (ms, ts) => Math.abs(Date.now() - new Date(ts)) < ms;
+
+/**
+ * An instance that has failed and is trying again. Most of them fail again, so
+ * it is no good news yet, and the page would jump at every attempt.
+ */
+function onTrial(p) {
+  const { phase, reason, ready, startedAt, lastExitCode: code } = p.status;
+  if (code == null) return false;
+  if (reason) return reason === "Preparing";
+  return phase === "Running" && code >= 0 && within(ready ? STABLE_MS : START_MS, startedAt);
+}
+
+/** An instance that is on its way for the first time: nothing is wrong so far. */
+function isComing(p) {
+  if (p.status.lastExitCode != null) return false;
+  const s = podStatus(p);
+  return s === "Preparing" || (s === "Starting" && within(START_MS, p.status.startedAt)) || (s === "Pending" && within(START_MS, p.metadata.creationTimestamp));
 }
 
 const DAY_MS = 86400_000;
@@ -446,15 +504,22 @@ function jobProblem(j) {
 export function problems() {
   const out = [];
   for (const n of state.nodes) if (n.status.state !== "Ready") out.push({ kind: "Node", name: n.metadata.name, reason: "NotReady", detail: n.status.message });
-  for (const p of state.pods) if (podProblem(p)) out.push({ kind: "Pod", name: p.metadata.name, reason: podStatus(p), detail: p.status.message, app: podOwner(p) });
+  for (const p of state.pods) {
+    const wrong = podProblem(p);
+    if (wrong) out.push({ kind: "Pod", name: p.metadata.name, ...wrong, app: podOwner(p) });
+  }
   for (const j of state.jobs) if (jobProblem(j)) out.push({ kind: "Job", name: j.metadata.name, reason: "Failed", detail: j.status.message });
   for (const c of state.notificationchannels) if (!c.spec.disabled && c.status?.lastError) out.push({ kind: "NotificationChannel", name: c.metadata.name, reason: "NotSent", detail: c.status.lastError });
   return out;
 }
 
+/** What is wrong with an instance: {reason, detail}, or null. */
 export function podProblem(p) {
-  return ["CrashLoopBackOff", "Unschedulable", "StartError"].includes(podStatus(p)) ||
-    (podStatus(p) === "Failed" && !(p.metadata.ownerReferences || []).some((r) => r.kind === "Job"));
+  const s = podStatus(p), { lastExitCode: code, message } = p.status;
+  if (s !== "Terminating" && onTrial(p)) return { reason: code < 0 ? "StartError" : "CrashLoopBackOff", detail: message || `process exited with code ${code}` };
+  const wrong = ["CrashLoopBackOff", "Unschedulable", "StartError"].includes(s) ||
+    (s === "Failed" && !(p.metadata.ownerReferences || []).some((r) => r.kind === "Job"));
+  return wrong ? { reason: s, detail: message } : null;
 }
 
 export function serviceURL(port) {

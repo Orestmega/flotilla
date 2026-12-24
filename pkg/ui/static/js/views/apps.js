@@ -4,7 +4,7 @@ import { h, mount, patch, age, dateTime, busy, toast, confirmDialog, copyButton,
 import { icon } from "../icons.js";
 import { t, fmtDuration } from "../i18n.js";
 import {
-  state, deployment, daemonset, appPods, appReplicaSets, appServices, appStatus, serviceURL, usageOf, autoscaler, podUsage, podStatus, projOf, watchAudit,
+  state, deployment, daemonset, appPods, appReplicaSets, appServices, appStatus, newestPods, readyCount, serviceURL, usageOf, autoscaler, podUsage, podStatus, podProblem, projOf, watchAudit,
 } from "../state.js";
 import {
   pageHeader, breadcrumb, appStatusPill, podStatusPill, readyDots, tabs, urlTab, eventsTable, activityList, openLogs, logsTab, metricsCard, usageText, totals, noMatches, notThere,
@@ -36,8 +36,8 @@ export function renderList(root) {
       return;
     }
     const rows = [
-      ...state.deployments.map((d) => ({ d, kind: "Deployment", href: `#/apps/${enc(d.metadata.name)}`, want: d.spec.replicas ?? 1, ready: d.status.readyReplicas })),
-      ...state.daemonsets.map((d) => ({ d, kind: "DaemonSet", href: `#/daemonsets/${enc(d.metadata.name)}`, want: d.status.desired, ready: d.status.ready })),
+      ...state.deployments.map((d) => ({ d, kind: "Deployment", href: `#/apps/${enc(d.metadata.name)}`, want: d.spec.replicas ?? 1, ready: readyCount(d) })),
+      ...state.daemonsets.map((d) => ({ d, kind: "DaemonSet", href: `#/daemonsets/${enc(d.metadata.name)}`, want: d.status.desired, ready: readyCount(d, "DaemonSet") })),
     ].filter((r) => r.d.metadata.name.toLowerCase().includes(query));
     const allPods = rows.flatMap((r) => appPods(r.d.metadata.name, r.kind));
     patch(sum, totals(t("totals.apps", { n: rows.length, pods: allPods.length }), usageOf(allPods, parseCPU, parseMem)));
@@ -176,12 +176,12 @@ export function renderDetail(root, { name }) {
         h("div", null, h("span", { class: "label" }, t("apps.instances")),
           h("div", { class: "scale" },
             hpa || !allow("update", "deployments", projOf(d)) ? null : iconButton("minus", t("ui.fewer"), (e) => scale(e.currentTarget, name, Math.max(0, want - 1)), "small icon-only"),
-            h("b", null, `${d.status.readyReplicas} / ${want}`),
+            h("b", null, `${readyCount(d)} / ${want}`),
             hpa ? h("span", { class: "tag accent" }, icon("zap", 11), t("apps.autoscaled")) : !allow("update", "deployments", projOf(d)) ? null : iconButton("plus", t("ui.oneMore"), (e) => scale(e.currentTarget, name, want + 1), "small icon-only"))),
         h("div", null, h("span", { class: "label" }, t("apps.version")), h("b", null, d.status.revision ? `v${d.status.revision}` : "—")),
         h("div", null, h("span", { class: "label" }, t("metrics.usage")), usageText(usageOf(appPods(name), parseCPU, parseMem))),
         h("div", null, h("span", { class: "label" }, t("apps.address")), h("div", null, addressLinks(d)))),
-      rolloutBanner(d),
+      rolloutBanner(d, () => root.querySelector('[data-tab="history"]').click()),
       tb);
   }
 
@@ -270,25 +270,36 @@ function gitCard(d, g) {
     ]));
 }
 
-/** An update in progress, or fewer ready instances than there should be. */
-function rolloutBanner(d) {
-  const want = d.spec.replicas ?? 1;
-  const s = d.status;
+/**
+ * An update in progress, code that is being fetched or built, or fewer ready
+ * instances than there should be: what is going on, why, and where to look.
+ */
+function rolloutBanner(d, toHistory) {
   const status = appStatus(d);
-  if (status !== "updating" && status !== "degraded") return null;
-  const text = status === "updating"
-    ? t("apps.updating", { rev: s.revision, updated: s.updatedReplicas, ready: s.readyReplicas, want })
-    : t("apps.degraded", { ready: s.readyReplicas, want });
-  // one mark per instance: the new version first, then what is left of the old one
-  const [newest] = appReplicaSets(d);
-  const marks = appPods(d.metadata.name).filter((p) => podStatus(p) !== "Terminating").map((p) => {
-    const fresh = (p.metadata.ownerReferences || []).some((r) => r.uid === newest?.metadata.uid);
-    return fresh ? (p.status.ready ? "ready" : "starting") : "";
-  }).sort((a, b) => ["ready", "starting", ""].indexOf(a) - ["ready", "starting", ""].indexOf(b));
+  const fresh = newestPods(d), failing = fresh.find(podProblem), preparing = fresh.find((p) => podStatus(p) === "Preparing");
+  const cls = { updating: "info", starting: preparing && "info", stuck: "warn", degraded: "warn", down: "bad" }[status];
+  if (!cls) return null;
+
+  const pods = appPods(d.metadata.name).filter((p) => podStatus(p) !== "Terminating");
+  const old = pods.some((p) => !fresh.includes(p) && podStatus(p) === "Running");
+  const want = d.spec.replicas ?? 1, ready = readyCount(d), rev = d.status.revision;
+  const text = {
+    updating: [t("apps.updating", { rev, updated: d.status.updatedReplicas, ready, want }), old && t("apps.updatingOld")],
+    stuck: [t("apps.stuck", { rev }), old && t("apps.stuckOld")],
+  }[status] || [t("apps.ready", { ready, want }), cls !== "info" && !failing && t("apps.degraded")];
+  const said = failing ? podProblem(failing).detail : preparing?.status.message;
+  // One mark per instance. They show the progress of an update, so the old
+  // ones are not lit, unless they are what keeps the app running.
+  const order = ["ready", "starting", ""];
+  const mark = (p) => (!fresh.includes(p) && status !== "stuck" ? "" : podStatus(p) === "Running" ? "ready" : "starting");
+  const marks = pods.map(mark).sort((a, b) => order.indexOf(a) - order.indexOf(b));
   while (marks.length < want) marks.push("");
-  return h("div", { class: `banner ${status === "updating" ? "info" : "warn"}` },
-    h("div", { class: "row" }, status === "updating" ? h("span", { class: "spinner" }) : icon("alert", 15), text),
-    h("div", { class: "rollout" }, marks.slice(0, 80).map((cls) => h("i", { class: cls }))));
+  return h("div", { class: `banner ${cls}` },
+    h("div", { class: "row" }, cls === "info" ? h("span", { class: "spinner" }) : icon("alert", 15),
+      h("div", { class: "spacer" }, h("div", null, text.filter(Boolean).join(" ")), said ? serverText("div", "banner-why", said) : null),
+      said && podStatus(failing || preparing) !== "Unschedulable" ? h("button", { class: "btn small", onclick: () => openLogs((failing || preparing).metadata.name) }, icon("terminal", 13), t("pods.logs")) : null,
+      status === "stuck" ? h("button", { class: "btn small", onclick: toHistory }, icon("undo", 13), t("apps.tabHistory")) : null),
+    marks.length > 1 ? h("div", { class: "rollout" }, marks.slice(0, 80).map((c) => h("i", { class: c }))) : null);
 }
 
 async function scale(btn, name, replicas) {

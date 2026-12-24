@@ -47,7 +47,7 @@ export function breadcrumb(...items) {
   return h("div", { class: "crumbs" }, items.filter(Boolean).map((it, i) => [i ? h("span", { class: "sep" }, "/") : null, typeof it === "string" ? h("span", null, it) : it]));
 }
 
-const appCls = { healthy: "ok", updating: "info", degraded: "warn", stopped: "muted" };
+const appCls = { healthy: "ok", starting: "info", updating: "info", stuck: "warn", degraded: "warn", down: "bad", stopped: "muted" };
 export function appStatusPill(d, kind = "Deployment") {
   const s = kind === "DaemonSet" ? dsStatus(d) : appStatus(d);
   return pill(t("status.app." + s), appCls[s]);
@@ -55,11 +55,8 @@ export function appStatusPill(d, kind = "Deployment") {
 
 export function podStatusPill(p) {
   const s = podStatus(p);
-  const cls = s === "Running" ? (p.status.ready ? "ok" : "warn")
-    : ["CrashLoopBackOff", "Failed", "Unschedulable", "StartError"].includes(s) ? "bad"
-    : s === "Succeeded" ? "muted" : s === "Preparing" ? "info" : "warn";
-  const label = s === "Running" && !p.status.ready ? t("status.pod.Starting") : t("status.pod." + s, {}, s);
-  return pill(label, cls, translateServerText(p.status.message) || undefined);
+  const cls = { Running: "ok", Succeeded: "muted", Preparing: "info", CrashLoopBackOff: "bad", Failed: "bad", Unschedulable: "bad", StartError: "bad" }[s] || "warn";
+  return pill(t("status.pod." + s, {}, s), cls, translateServerText(p.status.message) || undefined);
 }
 
 export function nodeStatusPill(n) {

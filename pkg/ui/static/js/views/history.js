@@ -5,7 +5,7 @@ import { h, age, dateTime, pill, iconButton, confirmDialog, busy, toast, joinCom
 import { icon } from "../icons.js";
 import { t, fmtDuration } from "../i18n.js";
 import { changeNote } from "../i18n-events.js";
-import { appReplicaSets, revision, projOf } from "../state.js";
+import { appReplicaSets, appStatus, revision, projOf } from "../state.js";
 import { codeView, diffView } from "../code.js";
 import { predecessor, broughtBack, diffTemplates, templateYAML, excerpt } from "../diff.js";
 
@@ -20,6 +20,7 @@ export function historyTab(d) {
     rs, uid: rs.metadata.uid, rev: revision(rs), template: rs.spec.template,
     created: Date.parse(rs.metadata.creationTimestamp), note: rs.metadata.annotations?.[NOTE],
   }));
+  const fails = ["stuck", "down"].includes(appStatus(d)); // then the current version is no good
   return h("div", { class: "card" },
     h("p", { class: "muted", style: { margin: 0 } }, t("apps.historyHint")),
     h("ol", { class: "versions" }, versions.map((v) => {
@@ -29,11 +30,11 @@ export function historyTab(d) {
       // A restart takes over the note of the version before: it says nothing about this one.
       const note = v.note === before?.note ? "" : changeNote(v.note);
       const commit = v.template.spec.source?.git?.commit?.slice(0, 7);
-      return h("li", { "data-key": v.uid, "aria-current": current && "true" },
+      return h("li", { class: current && fails && "fails", "data-key": v.uid, "aria-current": current && "true" },
         h("div", { class: "version-head" },
           h("div", { class: "version-title" }, [
             h("b", null, `v${v.rev}`),
-            current && pill(t("apps.current"), "ok plain"),
+            current && pill(t("apps.current"), fails ? "warn plain" : "ok plain"),
             back && h("span", { class: "tag" }, icon("undo", 11), t("history.broughtBack")),
             note && h("span", { class: "version-note" }, note),
             commit && !note?.includes(commit) && h("span", { class: "tag mono" }, icon("git", 11), commit),

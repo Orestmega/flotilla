@@ -3,7 +3,7 @@ import { post, enc } from "../api.js";
 import { h, patch, link, busy, meter, loadBar, share, parseCPU, parseMem, fmtCPU, fmtMem, toast, avatar, allow, pill } from "../dom.js";
 import { icon, shipLoader } from "../icons.js";
 import { t } from "../i18n.js";
-import { state, appStatus, dsStatus, appPods, appServices, serviceURL, usageOf, problems, machine, ownerHref } from "../state.js";
+import { state, appStatus, dsStatus, readyCount, appPods, appServices, serviceURL, usageOf, problems, machine, ownerHref } from "../state.js";
 import { pageHeader, appStatusPill, readyDots, eventsTable, nodeStatusPill, usageText, cpuChart, memChart, metricsNow, serverText } from "./common.js";
 
 const MOST_APPS = 8;
@@ -88,9 +88,9 @@ function stats() {
   const percent = (pct) => [Math.round(pct), h("small", null, "%")];
   return h("div", { class: "stats" },
     stat("apps", t("nav.apps"), "#/apps", [count(apps, "healthy"), h("small", null, ` / ${running}`)],
-      notes([[count(apps, "degraded"), "ui.statDegraded", "warn-text"], [count(apps, "updating"), "ui.statUpdating"], [count(apps, "stopped"), "ui.statStopped"]],
+      notes([[["stuck", "degraded", "down"].reduce((n, s) => n + count(apps, s), 0), "ui.statDegraded", "warn-text"], [count(apps, "updating"), "ui.statUpdating"], [count(apps, "starting"), "ui.statStarting"], [count(apps, "stopped"), "ui.statStopped"]],
         t(running ? "ui.statAppsWell" : "ui.statNoApps")),
-      strip(apps.map((s) => ({ healthy: "", updating: "info", degraded: "warn", stopped: "off" })[s]))),
+      strip(apps.map((s) => ({ healthy: "", starting: "info", updating: "info", stuck: "warn", degraded: "warn", down: "bad", stopped: "off" })[s]))),
     stat("server", t("nav.nodes"), "#/nodes", [online, h("small", null, ` / ${state.nodes.length}`)],
       notes([[state.nodes.length - online, "ui.statOffline", "bad-text"], [state.nodes.filter((n) => n.spec.unschedulable).length, "ui.statPaused"]], t("ui.statNodesWell")),
       strip(state.nodes.map((n) => (n.status.state !== "Ready" ? "bad" : n.spec.unschedulable ? "warn" : "")))),
@@ -125,10 +125,10 @@ function attention() {
 }
 
 function appsCard() {
-  const order = { degraded: 0, updating: 1, healthy: 2, stopped: 3 };
+  const order = { down: 0, degraded: 1, stuck: 2, updating: 3, starting: 4, healthy: 5, stopped: 6 };
   const all = [
-    ...state.deployments.map((d) => ({ d, kind: "Deployment", href: `#/apps/${enc(d.metadata.name)}`, want: d.spec.replicas ?? 1, ready: d.status.readyReplicas, status: appStatus(d) })),
-    ...state.daemonsets.map((d) => ({ d, kind: "DaemonSet", href: `#/daemonsets/${enc(d.metadata.name)}`, want: d.status.desired, ready: d.status.ready, status: dsStatus(d) })),
+    ...state.deployments.map((d) => ({ d, kind: "Deployment", href: `#/apps/${enc(d.metadata.name)}`, want: d.spec.replicas ?? 1, ready: readyCount(d), status: appStatus(d) })),
+    ...state.daemonsets.map((d) => ({ d, kind: "DaemonSet", href: `#/daemonsets/${enc(d.metadata.name)}`, want: d.status.desired, ready: readyCount(d, "DaemonSet"), status: dsStatus(d) })),
   ];
   // with many apps, the ones that need attention come first
   const rows = all.length > MOST_APPS ? [...all].sort((a, b) => order[a.status] - order[b.status]).slice(0, MOST_APPS) : all;

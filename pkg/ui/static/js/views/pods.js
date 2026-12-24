@@ -33,8 +33,8 @@ export function renderList(root) {
       if (query && !p.metadata.name.toLowerCase().includes(query) && !(podOwner(p)?.name || "").includes(query)) return false;
       if (nodeFilter && p.spec.nodeName !== nodeFilter) return false;
       if (filter === "running") return s === "Running";
-      if (filter === "problems") return podProblem(p) || (s === "Running" && !p.status.ready);
-      if (filter === "pending") return ["Pending", "Unschedulable", "Preparing"].includes(s);
+      if (filter === "problems") return podProblem(p) || s === "Starting";
+      if (filter === "pending") return ["Pending", "Unschedulable", "Preparing", "Starting"].includes(s);
       if (filter === "finished") return ["Succeeded", "Failed"].includes(s);
       return true;
     });
@@ -75,6 +75,7 @@ export function renderDetail(root, { name }) {
     const s = last.status;
     const lim = last.spec.resources?.limits?.memory;
     const ports = Object.entries(s.ports || {});
+    const wrong = podProblem(last), said = wrong?.detail || s.message;
     return patch(root,
       crumbs(),
       pageHeader([h("h1", null, name), p ? podStatusPill(p) : null], p ? null : t("pods.gone"),
@@ -85,7 +86,7 @@ export function renderDetail(root, { name }) {
           [t("pods.node"), last.spec.nodeName ? h("a", { href: `#/nodes/${enc(last.spec.nodeName)}` }, last.spec.nodeName) : t("pods.waiting")],
           [t("pods.address"), ports.length ? ports.map(([k, port]) => h("div", { class: "mono" }, `${k}: ${s.hostIP}:${port}`)) : null],
           [t("pods.started"), s.startedAt ? `${dateTime(s.startedAt)} (${age(s.startedAt)})` : null],
-          s.message ? [t("pods.status"), serverText("span", podProblem(last) ? "bad-text" : "", s.message)] : null,
+          said ? [t("pods.status"), serverText("span", wrong ? "bad-text" : "", said)] : null,
         ])),
         h("div", { class: "card" }, infoGrid([
           [t("metrics.usage"), p ? [usageText(podUsage(name)), lim ? h("span", { class: "faint small" }, ` · ${t("form.limit")} ${fmtMem(parseMem(lim))}`) : null] : null],

@@ -271,14 +271,18 @@ a.card:hover { text-decoration: none; border-color: var(--border-2); background:
 .summary > div > :last-child:not(.label) { min-height: 28px; display: flex; align-items: center; flex-wrap: wrap; }
 
 .banner { border-radius: var(--radius); padding: 12px 16px; margin-bottom: 16px; border: 1px solid; display: flex; flex-direction: column; gap: 8px; }
+.banner > .row { gap: 10px; }
+.banner > .row > .icon, .banner > .row > .spinner { align-self: flex-start; margin-top: 3px; }
 .banner > .row > .icon { color: var(--warn-fg); }
+.banner > .row > .spacer { min-width: 240px; }
+.banner-why { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
 /* a rolling update, one mark per instance: old ones turn into new ones */
-.rollout { display: flex; flex-wrap: wrap; gap: 4px; }
+.rollout { display: flex; flex-wrap: wrap; gap: 4px; margin-left: 25px; }
 .rollout i { width: 18px; height: 8px; border-radius: 3px; background: var(--border-2); transition: background .4s, opacity .4s; }
 .rollout i.starting { background: color-mix(in srgb, var(--accent) 55%, transparent); animation: pulse 1.2s ease-in-out infinite; }
 .rollout i.ready { background: var(--accent); }
-.banner.warn .rollout i.ready { background: var(--ok); }
-.banner.warn .rollout i.starting { background: var(--warn); }
+.banner:not(.info) .rollout i.ready { background: var(--ok); }
+.banner:not(.info) .rollout i.starting { background: var(--warn); }
 /* what needs attention: one row per problem */
 .attention { padding: 0; margin-bottom: 16px; border-color: color-mix(in srgb, var(--warn) 40%, transparent); overflow: hidden; display: grid; grid-template-columns: 36px minmax(140px, max-content) max-content minmax(0, 1fr) 34px; column-gap: 12px; }
 .attention > * { grid-column: 1 / -1; }
@@ -294,6 +298,8 @@ a.card:hover { text-decoration: none; border-color: var(--border-2); background:
 .attention-row .clip { font-size: 13px; }
 .banner.info { background: var(--accent-bg); border-color: color-mix(in srgb, var(--accent) 35%, transparent); }
 .banner.warn { background: var(--warn-bg); border-color: color-mix(in srgb, var(--warn) 40%, transparent); }
+.banner.bad { background: var(--bad-bg); border-color: color-mix(in srgb, var(--bad) 40%, transparent); }
+.banner.bad > .row > .icon { color: var(--bad-fg); }
 .alert { border-radius: var(--radius-sm); padding: 10px 14px; margin: 10px 0; border: 1px solid; }
 .alert ul { margin: 0; padding-left: 18px; }
 .page-head + .alert { margin: 0 0 16px; }
@@ -623,6 +629,7 @@ html:has(.code-editor) { scroll-padding-top: 64px; } /* the caret must not hide 
 .versions > li { position: relative; padding: 0 0 22px 28px; }
 .versions > li::before { content: ""; position: absolute; left: 3px; top: 7px; width: 10px; height: 10px; border: 2px solid var(--faint); border-radius: 50%; background: var(--panel); }
 .versions > [aria-current]::before { border-color: var(--ok); background: var(--ok); }
+.versions > .fails::before { border-color: var(--warn); background: var(--warn); }
 .versions > li::after { content: ""; position: absolute; left: 7.5px; top: 24px; bottom: -4px; width: 1px; background: var(--border-2); }
 .versions > li:last-child { padding-bottom: 4px; }
 .versions > li:last-child::after { display: none; }
@@ -760,7 +767,7 @@ html:has(.code-editor) { scroll-padding-top: 64px; } /* the caret must not hide 
    space that .content leaves at its end. */
 .merged { --around: 440px; }
 .page:has(> .page-head .sub) .merged { --around: 464px; }
-.page:has(> .banner) .merged { --around: 516px; }
+.page:has(> .banner) .merged { --around: 538px; }
 .merged .log-lines { height: clamp(300px, calc(100vh - var(--around)), 900px); }
 @media (min-width: 861px) { .merged { margin-bottom: -56px; } }
 

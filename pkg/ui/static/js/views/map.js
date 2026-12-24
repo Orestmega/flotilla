@@ -15,7 +15,7 @@ function podState(p) {
   const s = podStatus(p);
   if (s === "Terminating") return "term";
   if (["CrashLoopBackOff", "StartError", "Failed", "OOMKilled", "Unschedulable"].includes(s)) return "bad";
-  if (s === "Running" && p.status.ready) return "ok";
+  if (s === "Running") return "ok";
   return "start";
 }
 
