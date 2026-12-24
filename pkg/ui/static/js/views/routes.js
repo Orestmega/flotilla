@@ -81,7 +81,7 @@ export function renderForm(root, { name }) {
   mount(root,
     breadcrumb(h("a", { href: "#/routes" }, t("nav.routes")), existing ? existing.metadata.name : t("routes.new")),
     pageHeader(existing ? t("form.editTitle", { name: existing.metadata.name }) : t("routes.new"), t("routes.formHint")),
-    gatewayInfo(),
+    h("div", { class: "form" }, gatewayInfo()),
     h("form", {
       class: "form",
       onsubmit: async (e) => {
