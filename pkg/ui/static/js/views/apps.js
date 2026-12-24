@@ -263,9 +263,10 @@ function gitCard(d, g) {
     infoGrid([
       [t("git.repo"), h("a", { href: g.url.startsWith("http") ? g.url : null, target: "_blank", rel: "noopener" }, g.url)],
       [t("git.branch"), g.branch || "—"],
-      [t("git.commit"), g.commit ? h("code", null, g.commit.slice(0, 7)) : h("span", { class: "faint" }, t("git.resolving"))],
+      [t("git.commit"), g.commit ? h("code", null, g.commit.slice(0, 7)) : d.status.gitError ? null : h("span", { class: "faint" }, t("git.resolving"))],
       [t("git.auto"), g.pollIntervalSeconds ? t("git.every", { d: fmtDuration(g.pollIntervalSeconds) }) : t("git.manual")],
       g.build ? [t("git.build"), h("code", null, g.build)] : null,
+      d.status.gitError ? [t("git.error"), serverText("span", "warn-text", d.status.gitError.message)] : null,
     ]));
 }
 

@@ -398,6 +398,15 @@ type DeploymentStatus struct {
 	ReadyReplicas       int    `json:"readyReplicas"`
 	UnavailableReplicas int    `json:"unavailableReplicas"`
 	Phase               string `json:"phase,omitempty"` // Progressing | Complete
+	// GitError says why the newest commit could not be found. A check that
+	// goes well removes it.
+	GitError *GitError `json:"gitError,omitempty"`
+}
+
+// GitError is a failed look for the newest commit of a branch.
+type GitError struct {
+	Message    string `json:"message"`
+	Generation int64  `json:"generation"` // of the deployment that was looked at
 }
 
 func (*Deployment) GetKind() string              { return KindDeployment }

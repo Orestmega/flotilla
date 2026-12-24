@@ -61,6 +61,20 @@ func gitServer(repo string) string {
 	return host[strings.Index(host, "@")+1:]
 }
 
+// unpinnedRetry is how long to wait at least before looking again for a
+// commit that could not be found.
+const unpinnedRetry = 5 * time.Second
+
+// waitsForCommit tells that the commit of a deployment is still to be looked
+// up. Its instances are not started before that: they would fetch and build
+// the code of the branch, and then do it all again for the commit. If the
+// commit cannot be found they are started without it, because their computers
+// may reach a Git server that this one does not.
+func waitsForCommit(d *api.Deployment) bool {
+	g, e := gitSource(&d.Spec.Template.Spec), d.Status.GitError
+	return g != nil && g.Commit == "" && (e == nil || e.Generation != d.Metadata.Generation)
+}
+
 // GitController pins deployments built from Git to a commit and, if
 // polling is enabled, rolls out new commits automatically.
 type GitController struct {
@@ -73,7 +87,6 @@ type GitController struct {
 
 	mu       sync.Mutex
 	lastPoll map[string]time.Time
-	lastErr  map[string]string
 	asking   map[string]bool // by server
 }
 
@@ -100,7 +113,7 @@ func (c *GitController) startChecks(ctx context.Context) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.lastPoll == nil {
-		c.lastPoll, c.lastErr, c.asking = map[string]time.Time{}, map[string]string{}, map[string]bool{}
+		c.lastPoll, c.asking = map[string]time.Time{}, map[string]bool{}
 	}
 	due := map[string][]string{}
 	for _, d := range deps {
@@ -108,7 +121,11 @@ func (c *GitController) startChecks(ctx context.Context) {
 		if g == nil || c.asking[gitServer(g.URL)] {
 			continue
 		}
-		if g.Commit == "" || (g.PollIntervalSeconds > 0 && time.Since(c.lastPoll[name]) >= time.Duration(g.PollIntervalSeconds)*time.Second) {
+		every := time.Duration(g.PollIntervalSeconds) * time.Second
+		if g.Commit == "" {
+			every = unpinnedRetry
+		}
+		if waitsForCommit(d) || (every > 0 && time.Since(c.lastPoll[name]) >= every) {
 			due[gitServer(g.URL)] = append(due[gitServer(g.URL)], name)
 		}
 	}
@@ -132,19 +149,26 @@ func (c *GitController) check(ctx context.Context, name string) {
 	c.mu.Lock()
 	c.lastPoll[name] = time.Now()
 	c.mu.Unlock()
-	if _, err := c.Pull(ctx, name, "automatic"); err != nil && ctx.Err() == nil {
-		c.reportErr(name, err)
-	}
+	_, _ = c.Pull(ctx, name, "automatic") // an error is in the status now
 }
 
-func (c *GitController) reportErr(name string, err error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.lastErr[name] == err.Error() {
-		return
+// setError keeps the result of a check in the status of the deployment, where
+// the dashboard shows it. The same problem is reported only once.
+func (c *GitController) setError(name string, e *api.GitError) {
+	var news bool
+	_, err := store.Mutate[api.Deployment](c.Store, name, func(cur *api.Deployment) error {
+		news = false
+		old := cur.Status.GitError
+		if e == old || (e != nil && old != nil && *e == *old) {
+			return store.ErrNoChange
+		}
+		news = e != nil && (old == nil || old.Message != e.Message)
+		cur.Status.GitError = e
+		return nil
+	})
+	if err == nil && news {
+		c.Recorder.Eventf(api.KindDeployment, name, api.EventWarning, "GitError", "%s", e.Message)
 	}
-	c.lastErr[name] = err.Error()
-	c.Recorder.Eventf(api.KindDeployment, name, api.EventWarning, "GitError", "%v", err)
 }
 
 // Pull resolves the newest commit of a deployment's branch and, if it
@@ -165,8 +189,12 @@ func (c *GitController) Pull(ctx context.Context, name, cause string) (string, e
 	}
 	commit, err := resolve(ctx, g.URL, g.Branch)
 	if err != nil {
+		if ctx.Err() == nil {
+			c.setError(name, &api.GitError{Message: err.Error(), Generation: d.Metadata.Generation})
+		}
 		return "", err
 	}
+	c.setError(name, nil)
 	if commit == g.Commit {
 		return commit, nil
 	}
@@ -175,18 +203,19 @@ func (c *GitController) Pull(ctx context.Context, name, cause string) (string, e
 		if cg == nil || cg.Commit == commit {
 			return store.ErrNoChange
 		}
+		cur.Metadata.Annotations = api.CopyMap(cur.Metadata.Annotations)
+		// The first commit belongs to a change that somebody has just made,
+		// and maybe described.
+		if note := cur.Metadata.Annotations[api.AnnotationChangeCause]; cg.Commit != "" || note == "" || strings.HasPrefix(note, "commit ") {
+			cur.Metadata.Annotations[api.AnnotationChangeCause] = fmt.Sprintf("commit %s (%s)", short(commit), cause)
+		}
 		cg.Commit = commit
 		cur.Metadata.Generation++
-		cur.Metadata.Annotations = api.CopyMap(cur.Metadata.Annotations)
-		cur.Metadata.Annotations[api.AnnotationChangeCause] = fmt.Sprintf("commit %s (%s)", short(commit), cause)
 		return nil
 	})
 	if err != nil {
 		return "", err
 	}
-	c.mu.Lock()
-	delete(c.lastErr, name)
-	c.mu.Unlock()
 	c.Recorder.Eventf(api.KindDeployment, name, api.EventNormal, "NewCommit", "Deploying commit %s", short(commit))
 	return commit, nil
 }

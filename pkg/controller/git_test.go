@@ -2,6 +2,7 @@ package controller_test
 
 import (
 	"context"
+	"errors"
 	"net"
 	"os/exec"
 	"strings"
@@ -113,4 +114,107 @@ func TestSlowGitServerHoldsUpNobodyElse(t *testing.T) {
 		time.Sleep(50 * time.Millisecond)
 	}
 	t.Errorf("after five seconds: site has its commit: %v, ssh: %v", pinned("site"), pinned("ssh"))
+}
+
+// gitApp creates an app from a repository whose newest commit is *commit, or
+// cannot be found if that is empty.
+func gitApp(h *harness, commit *string) *controller.GitController {
+	h.t.Helper()
+	h.createDeployment("site", 1, func(d *api.Deployment) {
+		d.Metadata.Annotations = map[string]string{api.AnnotationChangeCause: "my first app"}
+		d.Spec.Template.Spec.Source = &api.SourceSpec{Git: &api.GitSource{URL: "https://example.com/site.git"}}
+	})
+	return &controller.GitController{Store: h.s, Recorder: h.rec, Log: quiet,
+		Resolve: func(context.Context, string, string) (string, error) {
+			if *commit == "" {
+				return "", errors.New("no such repository")
+			}
+			return *commit, nil
+		}}
+}
+
+func (h *harness) commitOf(rs *api.ReplicaSet) string { return rs.Spec.Template.Spec.Source.Git.Commit }
+
+// A new app was started at once, from the branch, and replaced a moment later
+// by a second version with the commit: the code was built twice.
+func TestGitAppIsStartedOnce(t *testing.T) {
+	h := newHarness(t, "n1")
+	commit := "1111111111111111111111111111111111111111"
+	gc := gitApp(h, &commit)
+	for range 3 {
+		h.step()
+	}
+	if rss := h.replicaSets("site"); len(rss) != 0 {
+		t.Fatalf("started before its commit is known: %+v", rss[0].Spec.Template.Spec.Source.Git)
+	}
+	gc.ReconcileAll(t.Context())
+	d := h.converge("site", nil)
+	rss := h.replicaSets("site")
+	if len(rss) != 1 || d.Status.Revision != 1 || h.commitOf(rss[0]) != commit {
+		t.Fatalf("%d versions, the newest is %d with commit %q", len(rss), d.Status.Revision, h.commitOf(rss[0]))
+	}
+	if note := rss[0].Metadata.Annotations[api.AnnotationChangeCause]; note != "my first app" {
+		t.Errorf("the note of the version is now %q", note)
+	}
+
+	// "flotilla apply" with a file that names no commit changes nothing either.
+	h.updateDeployment("site", func(d *api.Deployment) { d.Spec.Template.Spec.Source.Git.Commit = "" })
+	h.step()
+	gc.ReconcileAll(t.Context())
+	d = h.converge("site", nil)
+	if n := len(h.replicaSets("site")); n != 1 || d.Status.Revision != 1 {
+		t.Errorf("applying the same file again made %d versions, the newest is %d", n, d.Status.Revision)
+	}
+}
+
+// The computers of an app may reach a Git server that the control plane does
+// not, so the app is started all the same. Its status says what is wrong.
+func TestGitAppWithoutItsCommit(t *testing.T) {
+	h := newHarness(t, "n1")
+	commit := ""
+	gc := gitApp(h, &commit)
+	h.step()
+	for range 3 {
+		gc.ReconcileAll(t.Context())
+	}
+	d := h.converge("site", nil)
+	if e := d.Status.GitError; e == nil || e.Message != "no such repository" {
+		t.Errorf("git error = %+v", e)
+	}
+	if rss := h.replicaSets("site"); len(rss) != 1 || h.commitOf(rss[0]) != "" {
+		t.Errorf("versions: %+v", rss)
+	}
+	reported := func() (n int) {
+		for _, ev := range h.rec.List(api.KindDeployment, "site") {
+			if ev.Reason == "GitError" {
+				n += ev.Count
+			}
+		}
+		return n
+	}
+	if n := reported(); n != 1 {
+		t.Errorf("the problem was reported %d times", n)
+	}
+
+	// After a change of the address it is worth waiting again.
+	commit = "1111111111111111111111111111111111111111"
+	h.updateDeployment("site", func(d *api.Deployment) { d.Spec.Template.Spec.Source.Git.URL = "https://example.com/new.git" })
+	h.step()
+	if n := len(h.replicaSets("site")); n != 1 {
+		t.Errorf("%d versions before the new commit is known", n)
+	}
+	gc.ReconcileAll(t.Context())
+	d = h.converge("site", nil)
+	if d.Status.GitError != nil || d.Status.Revision != 2 || reported() != 1 {
+		t.Errorf("status %+v, error %+v", d.Status, d.Status.GitError)
+	}
+
+	// A look for updates that fails later leaves the app alone.
+	commit = ""
+	if _, err := gc.Pull(t.Context(), "site", "manual"); err == nil {
+		t.Error("no error")
+	}
+	if d = h.converge("site", nil); d.Status.GitError == nil || d.Status.Revision != 2 || reported() != 2 {
+		t.Errorf("status %+v, error %+v", d.Status, d.Status.GitError)
+	}
 }

@@ -72,6 +72,9 @@ func (c *DeploymentController) podsPerReplicaSet() map[string]int {
 }
 
 func (c *DeploymentController) reconcile(d *api.Deployment, rss []*api.ReplicaSet, podCount map[string]int) error {
+	if waitsForCommit(d) {
+		return nil
+	}
 	hash := api.TemplateHash(&d.Spec.Template)
 	var newRS *api.ReplicaSet
 	var olds []*api.ReplicaSet
@@ -297,6 +300,7 @@ func (c *DeploymentController) syncStatus(d *api.Deployment, newRS *api.ReplicaS
 		Revision:           api.Revision(newRS),
 		AvailableRevision:  d.Status.AvailableRevision,
 		UpdatedReplicas:    newRS.Status.Replicas,
+		GitError:           d.Status.GitError,
 	}
 	for _, rs := range all {
 		st.Replicas += rs.Status.Replicas
@@ -321,6 +325,7 @@ func (c *DeploymentController) syncStatus(d *api.Deployment, newRS *api.ReplicaS
 		if cur.Metadata.UID != d.Metadata.UID {
 			return store.ErrNoChange
 		}
+		st.GitError = cur.Status.GitError // the Git controller may have changed it just now
 		cur.Status = st
 		return nil
 	})

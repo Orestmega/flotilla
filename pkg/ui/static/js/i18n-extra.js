@@ -38,7 +38,7 @@ export const extra = {
     "git.branch": "Branch", "git.subdir": "Subfolder", "git.subdirHint": "Optional folder inside the repository.", "git.build": "Build command",
     "git.buildHint": "Runs once per commit before starting, e.g. npm install or pip install -r requirements.txt.",
     "git.autoDeploy": "Deploy new commits automatically (checks every minute)", "git.pull": "Pull latest", "git.commit": "Commit",
-    "git.auto": "Updates", "git.every": "automatic, every {d}", "git.manual": "manual (\"Pull latest\")", "git.resolving": "resolving…",
+    "git.auto": "Updates", "git.every": "automatic, every {d}", "git.manual": "manual (\"Pull latest\")", "git.resolving": "resolving…", "git.error": "Last check",
     "git.upToDate": "Already at the latest commit", "git.deploying": "Deploying commit {commit}…", "git.errRepo": "Please enter the repository URL.",
 
     "hpa.title": "Autoscaling", "hpa.active": "active", "hpa.enable": "Change the number of instances automatically",
@@ -177,7 +177,7 @@ export const extra = {
     "git.branch": "Гілка", "git.subdir": "Підтека", "git.subdirHint": "Тека всередині репозиторію (необов'язково).", "git.build": "Команда збирання",
     "git.buildHint": "Виконується один раз для кожного коміту перед запуском, напр. npm install або pip install -r requirements.txt.",
     "git.autoDeploy": "Автоматично розгортати нові коміти (перевірка щохвилини)", "git.pull": "Розгорнути останній коміт", "git.commit": "Коміт",
-    "git.auto": "Оновлення", "git.every": "автоматично, раз на {d}", "git.manual": "вручну («Розгорнути останній коміт»)", "git.resolving": "визначається…",
+    "git.auto": "Оновлення", "git.every": "автоматично, раз на {d}", "git.manual": "вручну («Розгорнути останній коміт»)", "git.resolving": "визначається…", "git.error": "Остання перевірка",
     "git.upToDate": "Уже розгорнуто останній коміт", "git.deploying": "Розгортання коміту {commit}…", "git.errRepo": "Введіть адресу репозиторію.",
 
     "hpa.title": "Автомасштабування", "hpa.active": "увімкнено", "hpa.enable": "Автоматично змінювати кількість екземплярів",
