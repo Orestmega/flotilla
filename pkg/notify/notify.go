@@ -23,8 +23,15 @@ import (
 	"github.com/Orestmega/flotilla/pkg/store"
 )
 
-// quiet suppresses repeats of the same alert for this long.
-const quiet = 5 * time.Minute
+// An app that crashes all night must not fill the chat. The same alert is
+// repeated after quiet at the earliest, and then less and less often, down to
+// once in longest. After a calm hour it is news again.
+const (
+	quiet   = 5 * time.Minute
+	longest = 6 * time.Hour
+	calm    = time.Hour
+	retry   = time.Minute // after a message that did not get through
+)
 
 // Notifier delivers events to the configured channels.
 type Notifier struct {
@@ -35,8 +42,15 @@ type Notifier struct {
 	// TelegramAPI is the Bot API base URL (overridable in tests).
 	TelegramAPI string
 
-	mu       sync.Mutex
-	lastSent map[string]time.Time
+	mu     sync.Mutex
+	alerts map[string]*alert
+	now    func() time.Time // for tests; nil means time.Now
+}
+
+type alert struct {
+	seen  time.Time     // when it was raised last
+	next  time.Time     // when it may be sent again
+	pause time.Duration // how long to wait after that
 }
 
 // Category maps an event to a notification category ("" = not notified).
@@ -79,12 +93,16 @@ func (n *Notifier) dispatch(cat string, ev api.Event) {
 		return
 	}
 	host, _ := os.Hostname()
+	subject := cat + "|" + n.root(ev.InvolvedObject)
+	if cat == api.NotifyDeploy {
+		subject += "|" + ev.Message // every version is news
+	}
 	text := fmt.Sprintf("%s flotilla · %s %s\n%s\n(%s)", icons[cat], strings.ToLower(ev.InvolvedObject.Kind), ev.InvolvedObject.Name, ev.Message, host)
 	for _, ch := range channels {
 		if ch.Spec.Disabled || !contains(ch.Spec.Events, cat) {
 			continue
 		}
-		key := ch.Metadata.Name + "|" + ev.InvolvedObject.Kind + "|" + ev.InvolvedObject.Name + "|" + cat
+		key := ch.Metadata.Name + "|" + subject
 		if !n.allow(key) {
 			continue
 		}
@@ -94,21 +112,77 @@ func (n *Notifier) dispatch(cat string, ev api.Event) {
 			"message": ev.Message, "type": ev.Type, "time": ev.LastTimestamp, "host": host,
 		})
 		cancel()
+		if err != nil {
+			n.failed(key)
+		}
 		n.recordResult(ch.Metadata.Name, err)
 	}
 }
 
+// root names what an object belongs to: the app of an instance, the cron job
+// of a run. All its instances and runs share their alerts.
+func (n *Notifier) root(ref api.ObjectReference) string {
+	kind, name := ref.Kind, ref.Name
+	for {
+		var o api.Object
+		switch kind {
+		case api.KindPod:
+			o = &api.Pod{}
+		case api.KindReplicaSet:
+			o = &api.ReplicaSet{}
+		case api.KindJob:
+			o = &api.Job{}
+		default:
+			return kind + "/" + name
+		}
+		if err := n.Store.Get(kind, name, o); err != nil || len(o.GetObjectMeta().OwnerReferences) == 0 {
+			return kind + "/" + name
+		}
+		owner := o.GetObjectMeta().OwnerReferences[0]
+		kind, name = owner.Kind, owner.Name
+	}
+}
+
+func (n *Notifier) time() time.Time {
+	if n.now != nil {
+		return n.now()
+	}
+	return time.Now()
+}
+
+// allow tells whether an alert that was just raised is to be sent.
 func (n *Notifier) allow(key string) bool {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	if n.lastSent == nil {
-		n.lastSent = map[string]time.Time{}
+	now := n.time()
+	a := n.alerts[key]
+	if a == nil || now.Sub(a.seen) > calm {
+		if n.alerts == nil {
+			n.alerts = map[string]*alert{}
+		}
+		for k, old := range n.alerts { // the ones that are over
+			if now.Sub(old.seen) > calm {
+				delete(n.alerts, k)
+			}
+		}
+		n.alerts[key] = &alert{seen: now, next: now.Add(quiet), pause: 3 * quiet}
+		return true
 	}
-	if t, ok := n.lastSent[key]; ok && time.Since(t) < quiet {
+	a.seen = now
+	if now.Before(a.next) {
 		return false
 	}
-	n.lastSent[key] = time.Now()
+	a.next, a.pause = now.Add(a.pause), min(3*a.pause, longest)
 	return true
+}
+
+// failed lets an alert that did not get through be sent again soon.
+func (n *Notifier) failed(key string) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if a := n.alerts[key]; a != nil {
+		a.next, a.pause = n.time().Add(retry), quiet
+	}
 }
 
 // Test sends a test message through the named channel.
