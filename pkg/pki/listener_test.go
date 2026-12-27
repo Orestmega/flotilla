@@ -132,7 +132,9 @@ func TestEarlyAnswerIsNotLost(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer c.Close()
-	fmt.Fprintf(c, "POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 10000000\r\n\r\n%s", strings.Repeat("x", 1<<20))
+	// Little enough to fit into the buffers of every system. Otherwise the
+	// client is still writing when the connection ends.
+	fmt.Fprintf(c, "POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 10000000\r\n\r\n%s", strings.Repeat("x", 60<<10))
 	_ = c.SetReadDeadline(time.Now().Add(5 * time.Second))
 	answer, err := io.ReadAll(c)
 	if err != nil || !strings.HasPrefix(string(answer), "HTTP/1.1 401") {

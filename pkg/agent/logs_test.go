@@ -75,7 +75,7 @@ func TestFollowALogThatIsShortened(t *testing.T) {
 
 // The app keeps the file open and does not know that it became shorter.
 func TestShortenALogWhileTheAppWrites(t *testing.T) {
-	const limit = 200_000
+	const limit, cuts = 200_000, 5
 	a, _ := testAgent(t)
 	log := openLog(t, a.logPath("app-1"))
 	cmd := exec.Command(os.Args[0])
@@ -89,7 +89,7 @@ func TestShortenALogWhileTheAppWrites(t *testing.T) {
 		_ = cmd.Wait()
 	}
 	defer stop()
-	for range 5 {
+	for range cuts {
 		waitFor(t, 15*time.Second, "a long log", func() bool {
 			info, err := os.Stat(a.logPath("app-1"))
 			return err == nil && info.Size() > limit
@@ -103,15 +103,23 @@ func TestShortenALogWhileTheAppWrites(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	last := -1
-	for _, line := range strings.Split(strings.TrimSuffix(string(b), "\n"), "\n") {
+	last, broken := -1, 0
+	for i, line := range strings.Split(strings.TrimSuffix(string(b), "\n"), "\n") {
 		var n int
-		if _, err := fmt.Sscanf(line, "line %09d", &n); err != nil || len(line) != len("line 000000000") || n <= last {
-			t.Fatalf("after line %d comes %.40q", last, line)
+		if _, err := fmt.Sscanf(line, "line %09d", &n); err != nil || len(line) != len("line 000000000") {
+			// The end of the file may be in the middle of a write: the rest of
+			// that line is what gets lost.
+			if broken++; i == 0 || broken > cuts {
+				t.Fatalf("after line %d comes %.40q", last, line)
+			}
+			continue
+		}
+		if n <= last {
+			t.Fatalf("after line %d comes line %d", last, n)
 		}
 		last = n
 	}
-	if a.logCut["app-1"] < 5*limit/2 {
+	if a.logCut["app-1"] < cuts*limit/2 {
 		t.Errorf("only %d bytes were removed", a.logCut["app-1"])
 	}
 }
