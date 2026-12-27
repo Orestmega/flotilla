@@ -26,6 +26,8 @@ func TestMain(m *testing.M) {
 	switch what, isParent := strings.CutPrefix(mode, "parent-"); {
 	case mode == "":
 		os.Exit(m.Run())
+	case programs[mode] != nil:
+		programs[mode]()
 	case mode == "child":
 		time.Sleep(20 * time.Second) // ends by itself if a test fails
 	case isParent:
@@ -44,6 +46,9 @@ func TestMain(m *testing.M) {
 		os.Exit(code)
 	}
 }
+
+// programs are more of them, for the tests of a single system.
+var programs = map[string]func(){}
 
 func parent(what string) *exec.Cmd {
 	cmd := exec.Command(os.Args[0])

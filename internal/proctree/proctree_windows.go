@@ -35,6 +35,11 @@ func Start(cmd *exec.Cmd) (*Tree, error) {
 	}
 	// Suspended, so that it cannot start a child before it belongs to the job.
 	cmd.SysProcAttr.CreationFlags |= windows.CREATE_NEW_PROCESS_GROUP | windows.CREATE_SUSPENDED
+	if _, err := windows.GetConsoleCP(); err != nil {
+		// flotilla runs in the background and has no console to share with the
+		// program. Without this flag Windows would open a window for it.
+		cmd.SysProcAttr.CreationFlags |= windows.CREATE_NO_WINDOW
+	}
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}
@@ -88,7 +93,9 @@ func (t *Tree) Kill() {
 		_ = windows.TerminateJobObject(t.job, 1)
 		return
 	}
-	_ = exec.Command("taskkill", "/T", "/F", "/PID", strconv.Itoa(t.pid)).Run()
+	kill := exec.Command("taskkill", "/T", "/F", "/PID", strconv.Itoa(t.pid))
+	kill.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_NO_WINDOW}
+	_ = kill.Run()
 }
 
 // Close ends what is left after the program itself has ended.
