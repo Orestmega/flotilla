@@ -51,6 +51,9 @@ things work differently now:
 - The dashboard looks tidier, reads better and moves more smoothly. An open page
   needs about a fifth of the processor time that it needed before, and a long
   list of instances opens at once.
+- The cluster map is drawn anew. Every instance is a dot on the edge of its
+  computer with a line of its own from its service, and next to it is what it
+  uses. Point at a service, an app or a computer to see only its connections.
 - The same alert repeats less and less often, from 5 minutes up to 6 hours. The
   instances of an app share their alerts, and so do the runs of a schedule.
 - A finished update is announced once, not after every crash, and repeated starts
@@ -61,6 +64,8 @@ things work differently now:
 - Health checks with a command get the settings of the app, including `PORT`, and
   end after their timeout.
 - The log of an instance is limited to about 20 MB.
+- If flotilla is started in the background, without a console, Windows no longer
+  opens a terminal window for every program it starts.
 
 ### Security
 

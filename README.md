@@ -63,7 +63,7 @@ new and what to know before you update.
 | **Polished dashboard** | Dark and light themes, command palette (Ctrl+K), Ukrainian and English, live updates, detail pages with events and usage |
 | **YAML editor** | Colours and line numbers; a mistake is marked on its line and explained in plain words |
 | **Accounts & RBAC** | User accounts, invite links, service accounts with API tokens, and Kubernetes-style roles (`view`, `edit`, `admin`, `cluster-admin` or your own) given cluster-wide or per project |
-| **Cluster map** | A live picture of every computer, the instances on it and the traffic from services and routes to them; highlights overloaded computers and apps that live on one computer only |
+| **Cluster map** | A live picture of every computer, the instances on it with what each of them uses, and the traffic from services and routes to them; marks overloaded computers and apps that live on one computer only |
 | **Audit log** | Who changed what (dashboard, CLI or API), with what changed (`replicas: 2 → 3`) and refused attempts; kept on disk, merged with events on each app's timeline |
 | **Secure by default** | HTTPS out of the box (flotilla runs its own certificate authority; agents and the CLI pin it like `kubeadm join`), no open sign-up (first account only from the computer running flotilla), token-protected API and agents, localhost-only unless you pass `--remote` |
 

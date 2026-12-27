@@ -1,6 +1,6 @@
-// The arithmetic behind the charts: axes, curves and the glide from one state
-// to the next. No imports and no DOM, so it can be tested with plain Node
-// (see pkg/ui/jstest).
+// The arithmetic behind the charts and the cluster map: axes, curves, the glide
+// from one state to the next, places. No imports and no DOM, so it can be tested
+// with plain Node (see pkg/ui/jstest).
 
 /**
  * niceScale(peak, {units, cap, lines}) picks a scale with round gridlines for
@@ -102,4 +102,27 @@ export function nearest(points, t) {
     else hi = mid;
   }
   return Math.abs(points[lo][0] - t) <= Math.abs(points[hi][0] - t) ? lo : hi;
+}
+
+/**
+ * stack([{want, size}], gap, room) puts blocks one below another, in this
+ * order, each with its middle as near as it gets to where it wants to be.
+ * Returns their tops, from 0 to room (or below, if they need more).
+ */
+export function stack(blocks, gap, room) {
+  let need = 0;
+  const least = blocks.map(({ size }) => { const top = need; need += size + gap; return top; }); // with no space to spare
+  // How far below that each would like to be. This may only grow from block to
+  // block; those for whom it does not stay together and share the difference.
+  const groups = [];
+  blocks.forEach(({ want, size }, i) => {
+    let g = { sum: want - size / 2 - least[i], n: 1 };
+    for (let above = groups.at(-1); above && above.sum / above.n > g.sum / g.n; above = groups.at(-1)) {
+      groups.pop();
+      g = { sum: above.sum + g.sum, n: above.n + g.n };
+    }
+    groups.push(g);
+  });
+  const most = Math.max(0, room - (need - gap));
+  return groups.flatMap((g) => Array(g.n).fill(Math.min(most, Math.max(0, g.sum / g.n)))).map((down, i) => least[i] + down);
 }

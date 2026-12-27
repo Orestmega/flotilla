@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { niceScale, timeTicks, splitGaps, smoothLine, glide, nearest } from "../static/js/chartmath.js";
+import { niceScale, timeTicks, splitGaps, smoothLine, glide, nearest, stack } from "../static/js/chartmath.js";
 
 const GB = 2 ** 30, MB = 2 ** 20;
 
@@ -83,4 +83,29 @@ test("the nearest measurement", () => {
   const pts = [[0, 1], [10, 1], [20, 1]];
   assert.deepEqual([-5, 4, 6, 14, 16, 99].map((t) => nearest(pts, t)), [0, 0, 1, 1, 2, 2]);
   assert.equal(nearest([[7, 1]], 3), 0);
+});
+
+const tops = (blocks, gap, room) => stack(blocks.map(([want, size]) => ({ want, size })), gap, room).map((y) => +y.toFixed(3));
+
+test("blocks with enough space stand where they want to be", () => {
+  assert.deepEqual(tops([[100, 40], [300, 60]], 10, 500), [80, 270]);
+  assert.deepEqual(tops([], 10, 500), []);
+});
+
+test("blocks that would overlap share the difference", () => {
+  assert.deepEqual(tops([[200, 40], [200, 40]], 10, 500), [155, 205]);
+  assert.deepEqual(tops([[200, 40], [200, 40], [200, 40]], 10, 500), [130, 180, 230]);
+  assert.deepEqual(tops([[300, 40], [100, 40]], 10, 500), [155, 205], "the order stays, whatever they want");
+});
+
+test("a block pushed away makes room for the ones after it", () => {
+  const y = tops([[50, 40], [60, 40], [105, 40], [400, 40]], 10, 500);
+  for (let i = 1; i < y.length; i++) assert.ok(y[i] - y[i - 1] >= 50 - 1e-6, `${y}`);
+  assert.equal(y[3], 380, "the last one is not disturbed");
+});
+
+test("blocks stay inside the room they have", () => {
+  assert.deepEqual(tops([[0, 40], [500, 40]], 10, 500), [0, 460]);
+  assert.deepEqual(tops([[490, 40], [500, 40]], 10, 500), [410, 460]);
+  assert.deepEqual(tops([[0, 40], [0, 40]], 10, 60), [0, 50], "too little room: one below another from the top");
 });
