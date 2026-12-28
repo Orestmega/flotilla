@@ -15,6 +15,8 @@ back with one click, and spreads traffic and work across copies and computers.
 Workloads are plain **OS processes**: a website, a bot, an API or a script. No
 Docker, no YAML required, and it runs on Windows, macOS and Linux.
 
+**Author:** [Orest Didukh](https://github.com/Orestmega)
+
 ![dashboard](docs/dashboard.jpg)
 
 > 🇺🇦 Посібник користувача українською: [docs/USER_GUIDE.uk.md](docs/USER_GUIDE.uk.md)
@@ -442,6 +444,11 @@ CI runs everything on Linux, macOS and Windows.
 - [ ] Run as a system service (`flotilla service install`) and a tray icon
 - [ ] Sign-in with GitHub / Google (OIDC)
 
+## Author
+
+Created and maintained by [Orest Didukh](https://github.com/Orestmega). Bugs and
+ideas are welcome in [issues](https://github.com/Orestmega/flotilla/issues).
+
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE) © 2026 Orest Didukh
